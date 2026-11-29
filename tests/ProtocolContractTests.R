@@ -768,7 +768,7 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
     },
     collection_recovery = function() testthat::test_that("retomada reaproveita respostas válidas sem reutilizar falhas, buscas ou outro protocolo", {
       fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
-      manager <- DatabaseManager$new(fixture$config, platform = "github", fresh = TRUE)
+      manager <- DatabaseManager$new(fixture$config, platform = "github")
       source <- AuditStore$new(manager$staging, fixture$config)
       source$start("github")
       urls <- paste0("https://api.github.com/repos/org/", c("valid", "invalid", "failed", "tampered", "missing"))
@@ -784,7 +784,7 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       source$finish("failed"); source$close()
       snapshot <- manager$preserve_failure()
       original_hash <- digest::digest(file = snapshot, algo = "sha256", serialize = FALSE)
-      recovered <- AuditStore$new(DatabaseManager$new(fixture$config, platform = "github", fresh = TRUE)$staging, fixture$config, recover = TRUE)
+      recovered <- AuditStore$new(DatabaseManager$new(fixture$config, platform = "github")$staging, fixture$config, recover = TRUE)
       on.exit(recovered$close(), add = TRUE)
       recovered$start("github")
       calls <- character()
@@ -819,7 +819,7 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
     }),
     hf_recovery = function() testthat::test_that("HF retoma metadados e cards e consulta Discussions novamente", {
       fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
-      manager <- DatabaseManager$new(fixture$config, platform = "huggingface", type = "dataset", fresh = TRUE)
+      manager <- DatabaseManager$new(fixture$config, platform = "huggingface", type = "dataset")
       source <- AuditStore$new(manager$staging, fixture$config)
       source$start("huggingface", type = "dataset")
       api <- "https://huggingface.co/api/datasets/org/demo"
@@ -1114,8 +1114,8 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
     }),
     storage = function() testthat::test_that("bancos oficiais são preservados até promoção explícita", {
       fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
-      github <- DatabaseManager$new(fixture$config, platform = "github", fresh = TRUE)
-      huggingface <- DatabaseManager$new(fixture$config, platform = "huggingface", fresh = TRUE)
+      github <- DatabaseManager$new(fixture$config, platform = "github")
+      huggingface <- DatabaseManager$new(fixture$config, platform = "huggingface")
       testthat::expect_false(identical(github$target, huggingface$target))
       testthat::expect_identical(github$target, fixture$config$database_path("github"))
       testthat::expect_identical(huggingface$target, fixture$config$database_path("huggingface"))
@@ -1134,13 +1134,14 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       target <- fixture$config$database_path("github")
       dir.create(target, recursive = TRUE)
       writeLines("old", file.path(target, "old.marker"))
-      manager <- DatabaseManager$new(fixture$config, platform = "github", fresh = TRUE)
+      manager <- DatabaseManager$new(fixture$config, platform = "github")
       writeLines("new", file.path(manager$staging, "new.marker"))
       testthat::expect_identical(readLines(file.path(target, "old.marker")), "old")
       manager$promote()
       testthat::expect_identical(readLines(file.path(target, "new.marker")), "new")
       testthat::expect_false(file.exists(file.path(target, "old.marker")))
-      pilot <- DatabaseManager$new(fixture$config, pilot = TRUE, fresh = TRUE)
+      testthat::expect_length(list.files(dirname(target), pattern = "^\\.github\\.previous-"), 0L)
+      pilot <- DatabaseManager$new(fixture$config, pilot = TRUE)
       testthat::expect_false(identical(pilot$target, target))
       lock <- RunLock$new(fixture$config$root)
       testthat::expect_true(file.exists(fixture$config$path(".run-lock/github/pid")))
@@ -1154,7 +1155,7 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       paths <- vapply(types, function(type) fixture$config$database_path("huggingface", type = type), "")
       testthat::expect_length(unique(paths), 4L)
       managers <- lapply(types, function(type) DatabaseManager$new(fixture$config,
-        platform = "huggingface", type = type, fresh = TRUE))
+        platform = "huggingface", type = type))
       testthat::expect_identical(vapply(managers, `[[`, "", "target"), unname(paths))
       testthat::expect_true(all(dir.exists(dirname(paths))))
       testthat::expect_length(unique(vapply(managers, `[[`, "", "staging")), 4L)
@@ -1194,7 +1195,7 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       }
       official_hashes <- vapply(official, function(path)
         digest::digest(file = config$path(path), algo = "sha256", serialize = FALSE), "")
-      safety_file <- config$path("inputs/data/pilot/legacy.sqlite")
+      safety_file <- config$path("inputs/data/pilot/opaque.data")
       dir.create(dirname(safety_file), recursive = TRUE, showWarnings = FALSE)
       writeBin(charToRaw("opaque legacy file kept for safety"), safety_file)
       safety_hash <- digest::digest(file = safety_file, algo = "sha256", serialize = FALSE)

@@ -16,7 +16,7 @@ FixtureFactory <- R6::R6Class("FixtureFactory",
       catalog <- CollectionCatalog$new(config)
 
       github_attempt <- catalog$begin("github", "full")
-      github_manager <- DatabaseManager$new(config, platform = "github", fresh = TRUE,
+      github_manager <- DatabaseManager$new(config, platform = "github",
         target_path = github_attempt$staging_path, staging_path = github_attempt$staging_path)
       github_store <- AuditStore$new(github_manager$staging, config)
       github_store$start("github")
@@ -36,7 +36,7 @@ FixtureFactory <- R6::R6Class("FixtureFactory",
         folder <- c(model = "models", dataset = "datasets", space = "spaces", kernel = "kernels")[[type]]
         type_path <- file.path(huggingface_attempt$staging_path, folder)
         type_manager <- DatabaseManager$new(config, platform = "huggingface", type = type,
-          fresh = TRUE, target_path = type_path, staging_path = type_path)
+          target_path = type_path, staging_path = type_path)
         type_store <- AuditStore$new(type_manager$staging, config)
         type_store$start("huggingface", type = type)
         type_store$finish("completed")

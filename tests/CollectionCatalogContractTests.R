@@ -8,7 +8,6 @@ CollectionCatalogContractTests <- R6::R6Class("CollectionCatalogContractTests",
       private$github_rotation()
       private$hf_type_matrix()
       private$latest_complete_archive()
-      private$adopt_migrated_model()
       private$incomplete_latest_blocks()
     }
   ),
@@ -129,31 +128,6 @@ CollectionCatalogContractTests <- R6::R6Class("CollectionCatalogContractTests",
         archived <- config$path(file.path(catalog$previous("huggingface")$path, "models", "generation.marker"))
         testthat::expect_identical(readLines(archived), "model")
         testthat::expect_identical(readLines(file.path(config$path(updated$target_path), "datasets", "generation.marker")), "dataset")
-      }),
-    adopt_migrated_model = function() testthat::test_that(
-      "modelo HF migrado e completo permanece ativo ao iniciar outro tipo", {
-        root <- tempfile("catalog-hf-migrated-"); dir.create(root)
-        on.exit(unlink(root, recursive = TRUE), add = TRUE)
-        config <- ProjectConfig$new(private$config$root)
-        config$root <- root
-        config$osi$licenses <- list(list(id = "MIT"), list(id = "Apache-2.0"))
-        model <- config$path("inputs/data/huggingface/models")
-        dir.create(model, recursive = TRUE)
-        writeLines("retained model", file.path(model, "marker.txt"))
-        catalog <- CollectionCatalog$new(config)
-        catalog$adopt_migrated("huggingface", "model-run", model, type = "model")
-        testthat::expect_null(catalog$latest("huggingface"))
-        attempt <- catalog$begin("huggingface", "type", "dataset")
-        testthat::expect_identical(readLines(file.path(attempt$staging_path, "models", "marker.txt")), "retained model")
-        dir.create(attempt$type_path, recursive = TRUE, showWarnings = FALSE)
-        writeLines("new dataset", file.path(attempt$type_path, "marker.txt"))
-        for (license in c("MIT", "Apache-2.0")) catalog$record_scope("huggingface", attempt$id,
-          type = "dataset", license = license, status = "completed")
-        catalog$register_type_path("huggingface", attempt$id, "dataset", attempt$target_type_path)
-        catalog$mark_attempt("huggingface", attempt$id, "completed")
-        catalog$activate("huggingface", attempt$id)
-        testthat::expect_identical(readLines(file.path(config$path("inputs/data/huggingface/models"), "marker.txt")), "retained model")
-        testthat::expect_identical(readLines(file.path(config$path("inputs/data/huggingface/datasets"), "marker.txt")), "new dataset")
       }),
     incomplete_latest_blocks = function() testthat::test_that(
       "tentativa incompleta não substitui nem seleciona a última coleta", {

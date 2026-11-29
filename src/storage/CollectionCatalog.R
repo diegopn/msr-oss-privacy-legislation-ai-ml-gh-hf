@@ -97,35 +97,6 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
       self$read()$platforms[[platform]]$latest
     },
     previous = function(platform) self$read()$platforms[[platform]]$previous,
-    adopt_migrated = function(platform, id, path, type = NULL, completed = TRUE) {
-      if (!isTRUE(completed)) return(invisible(FALSE))
-      private$validate_scope(platform, if (platform == "pilot") "pilot" else if (!is.null(type)) "type" else "full", type)
-      catalog <- self$read()
-      record <- catalog$platforms[[platform]]
-      relative <- private$relative(path)
-      scopes <- if (platform == "pilot") list() else lapply(private$expected_scopes(platform,
-        list(mode = if (is.null(type)) "full" else "type", type = type)), function(key) {
-          parts <- strsplit(key, "\034", fixed = TRUE)[[1L]]
-          list(type = parts[[1L]], license = parts[[2L]], status = "completed")
-        })
-      if (platform == "huggingface") {
-        record$types[[type]] <- list(path = relative, scopes = scopes)
-        if (private$complete_type_set(record$types)) {
-          type_paths <- lapply(record$types, `[[`, "path")
-          record$latest <- list(id = as.character(id), status = "completed", activated = private$tools$now(),
-            path = private$relative(private$absolute(private$config$settings$paths$huggingface_database)),
-            type_paths = type_paths, scopes = unlist(lapply(record$types, `[[`, "scopes"), recursive = FALSE))
-          record$previous <- NULL
-        }
-      } else {
-        record$latest <- list(id = as.character(id), status = "completed", activated = private$tools$now(),
-          path = relative, type_paths = list(), scopes = scopes)
-        record$previous <- NULL
-      }
-      catalog$platforms[[platform]] <- record
-      private$write_atomic(catalog)
-      invisible(TRUE)
-    },
     latest_attempt_complete = function(platform) {
       record <- self$read()$platforms[[platform]]
       is.null(record$attempt) && !is.null(record$latest) && identical(record$latest$status, "completed")
@@ -312,11 +283,6 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
       if (!is.null(path) && dir.exists(path) && unlink(path, recursive = TRUE) != 0L) {
         stop("Não foi possível descartar a coleta substituída.", call. = FALSE)
       }
-      invisible(TRUE)
-    },
-    remove_path = function(relative) {
-      path <- private$absolute(relative)
-      if (dir.exists(path) && unlink(path, recursive = TRUE) != 0L) stop("Não foi possível remover dados antigos do piloto.", call. = FALSE)
       invisible(TRUE)
     },
     type_folder = function(type) switch(as.character(type), model = "models", dataset = "datasets",

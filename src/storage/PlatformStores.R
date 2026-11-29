@@ -44,9 +44,9 @@ PlatformStores <- R6::R6Class("PlatformStores",
     },
     verify_integrity = function() {
       results <- vapply(private$unique_connections(), function(store) {
-        store$query("PRAGMA integrity_check")[[1L]]
-      }, "")
-      if (any(results != "ok")) stop("Banco com falha de integridade.", call. = FALSE)
+        isTRUE(store$verify_integrity())
+      }, logical(1))
+      if (any(!results)) stop("Dados Parquet com falha de integridade.", call. = FALSE)
       invisible(TRUE)
     },
     close = function() {

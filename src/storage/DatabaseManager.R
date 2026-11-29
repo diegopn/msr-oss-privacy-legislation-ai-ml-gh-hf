@@ -1,8 +1,8 @@
 DatabaseManager <- R6::R6Class("DatabaseManager",
   public = list(
     staging = NULL, target = NULL,
-    initialize = function(config, pilot = FALSE, fresh = FALSE, platform = NULL, type = NULL,
-                          target_path = NULL, source_path = NULL, staging_path = NULL) {
+    initialize = function(config, pilot = FALSE, platform = NULL, type = NULL,
+                          target_path = NULL, staging_path = NULL) {
       private$config <- config
       private$pilot <- isTRUE(pilot)
       if (!private$pilot && (length(platform) != 1L || !platform %in% c("github", "huggingface"))) {
@@ -17,45 +17,25 @@ DatabaseManager <- R6::R6Class("DatabaseManager",
       self$target <- if (is.null(target_path)) config$database_path(platform, type, private$pilot) else
         private$inside_project(target_path)
       self$staging <- if (is.null(staging_path)) private$new_staging_path() else private$inside_project(staging_path)
-      private$source_path <- if (is.null(source_path)) NULL else private$inside_project(source_path)
-      private$prepare_staging(isTRUE(fresh))
+      private$initialize_staging_directory()
     },
     promote = function() {
       target <- self$target
       if (identical(normalizePath(self$staging, mustWork = FALSE), normalizePath(target, mustWork = FALSE))) {
-        private$promoted <- TRUE
         return(invisible(target))
       }
       dir.create(dirname(target), recursive = TRUE, showWarnings = FALSE)
+      previous <- NULL
       if (dir.exists(target)) {
-        private$previous <- tempfile(paste0(".", basename(target), ".previous-"), dirname(target))
-        if (!file.rename(target, private$previous)) stop("Não foi possível preservar a coleta ativa.", call. = FALSE)
+        previous <- tempfile(paste0(".", basename(target), ".previous-"), dirname(target))
+        if (!file.rename(target, previous)) stop("Não foi possível preservar a coleta ativa.", call. = FALSE)
       }
-      private$had_target <- !is.null(private$previous)
       if (!file.rename(self$staging, target)) {
-        if (!is.null(private$previous)) file.rename(private$previous, target)
+        if (!is.null(previous)) file.rename(previous, target)
         stop("Não foi possível ativar a coleta Parquet.", call. = FALSE)
       }
-      private$promoted <- TRUE
-      if (private$pilot && !is.null(private$previous)) {
-        unlink(private$previous, recursive = TRUE, force = TRUE)
-        private$previous <- NULL
-      }
+      if (!is.null(previous)) unlink(previous, recursive = TRUE, force = TRUE)
       invisible(target)
-    },
-    rollback_promotion = function() {
-      if (!private$promoted) return(invisible(FALSE))
-      if (private$had_target && !is.null(private$previous) && dir.exists(private$previous)) {
-        if (dir.exists(self$target)) unlink(self$target, recursive = TRUE, force = TRUE)
-        if (!file.rename(private$previous, self$target)) {
-          stop("Falha ao restaurar a geração anterior: ", self$target, call. = FALSE)
-        }
-      } else if (!is.null(private$previous)) {
-        unlink(self$target, recursive = TRUE, force = TRUE)
-        file.rename(private$previous, self$target)
-      } else unlink(self$target, recursive = TRUE, force = TRUE)
-      private$promoted <- FALSE
-      invisible(TRUE)
     },
     preserve_failure = function() {
       if (!dir.exists(self$staging)) return(invisible(NULL))
@@ -66,17 +46,10 @@ DatabaseManager <- R6::R6Class("DatabaseManager",
     }
   ),
   private = list(
-    config = NULL, pilot = FALSE, platform = NULL, type = NULL, source_path = NULL,
-    previous = NULL, had_target = FALSE, promoted = FALSE,
+    config = NULL, pilot = FALSE, platform = NULL, type = NULL,
     new_staging_path = function() {
       label <- if (is.null(private$type)) private$platform else paste(private$platform, private$type, sep = "-")
       tempfile(paste0(".staging-", label, "-"), dirname(self$target))
-    },
-    prepare_staging = function(fresh) {
-      private$initialize_staging_directory()
-      source <- private$staging_source(fresh)
-      if (is.null(source)) return(invisible(TRUE))
-      private$copy_staging_source(source)
     },
     initialize_staging_directory = function() {
       dir.create(dirname(self$target), recursive = TRUE, showWarnings = FALSE)
@@ -85,19 +58,6 @@ DatabaseManager <- R6::R6Class("DatabaseManager",
       }
       if (!dir.exists(self$staging) && !dir.create(self$staging, recursive = TRUE, showWarnings = FALSE)) {
         stop("Não foi possível criar o staging Parquet.", call. = FALSE)
-      }
-      invisible(TRUE)
-    },
-    staging_source = function(fresh) {
-      if (fresh) return(NULL)
-      if (!is.null(private$source_path)) return(private$source_path)
-      if (dir.exists(self$target)) self$target else NULL
-    },
-    copy_staging_source = function(source) {
-      if (!dir.exists(source)) stop("Uma fonte Parquet precisa ser um diretório: ", source, call. = FALSE)
-      files <- list.files(source, all.files = TRUE, no.. = TRUE, full.names = TRUE)
-      if (length(files) && !file.copy(files, self$staging, recursive = TRUE)) {
-        stop("Não foi possível preparar staging a partir da geração anterior.", call. = FALSE)
       }
       invisible(TRUE)
     },

@@ -76,7 +76,6 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
         "O piloto substitui seus dados anteriores; coletas completas preservam histórico.",
         "Publicação é manual; nenhuma execução faz commit, push ou deploy."), collapse = "\n"), "\n")
     },
-    analyze = function(options) private$analyze_data(),
     collect = function(options) {
       if (options$mode == "pilot") return(private$collect_pilot())
       if (options$mode == "run") return(private$collect_complete())
@@ -90,7 +89,7 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
       succeeded <- FALSE
       on.exit(if (!succeeded) try(catalog$mark_attempt("huggingface", attempt$id, "failed"), silent = TRUE), add = TRUE)
       manager <- DatabaseManager$new(private$config, platform = "huggingface", type = type,
-        fresh = TRUE, target_path = attempt$type_path, staging_path = attempt$type_path)
+        target_path = attempt$type_path, staging_path = attempt$type_path)
       result <- private$collect_huggingface_bank(type, manager, catalog = catalog,
         attempt_id = attempt$id)
       catalog$mark_attempt("huggingface", attempt$id, "completed")
@@ -143,7 +142,7 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
         folder <- switch(type, model = "models", dataset = "datasets", space = "spaces", kernel = "kernels")
         stage <- file.path(attempt$staging_path, folder)
         manager <- DatabaseManager$new(private$config, platform = "huggingface", type = type,
-          fresh = TRUE, target_path = stage, staging_path = stage)
+          target_path = stage, staging_path = stage)
         private$collect_huggingface_bank(type, manager, recover = FALSE, catalog = catalog,
           attempt_id = attempt$id)
       }
@@ -157,7 +156,7 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
     collect_pilot = function() {
       catalog <- CollectionCatalog$new(private$config)
       attempt <- catalog$begin("pilot", "pilot")
-      manager <- DatabaseManager$new(private$config, pilot = TRUE, fresh = TRUE,
+      manager <- DatabaseManager$new(private$config, pilot = TRUE,
         target_path = attempt$staging_path, staging_path = attempt$staging_path)
       store <- AuditStore$new(manager$staging, private$config)
       succeeded <- FALSE
@@ -181,7 +180,7 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
     collect_platform_only = function(platform) {
       catalog <- CollectionCatalog$new(private$config)
       attempt <- catalog$begin(platform, "full")
-      manager <- DatabaseManager$new(private$config, platform = platform, fresh = TRUE,
+      manager <- DatabaseManager$new(private$config, platform = platform,
         target_path = attempt$staging_path, staging_path = attempt$staging_path)
       store <- AuditStore$new(manager$staging, private$config)
       succeeded <- FALSE

@@ -32,16 +32,6 @@ ProjectBootstrap <- R6::R6Class("ProjectBootstrap",
       if (length(arguments)) stop("A ação interna não recebe argumentos.", call. = FALSE)
       invisible(TRUE)
     },
-    validate_inspect_args = function(arguments) {
-      if (length(arguments) != 1L) stop("Informe o caminho do banco legado para inspeção.", call. = FALSE)
-      invisible(TRUE)
-    },
-    validate_migration_args = function(arguments) {
-      valid <- length(arguments) == 1L || (length(arguments) == 2L &&
-        identical(arguments[[2L]], "--completed-model"))
-      if (!valid) stop("Informe o banco legado e, opcionalmente, --completed-model com evidência de conclusão.", call. = FALSE)
-      invisible(TRUE)
-    },
     execute_internal = function(action, arguments, environment, config) {
       if (action == "tests") return(environment$TestRunner$new(config, environment)$run())
       if (action == "prepare-site") return(environment$SiteWriter$new(config)$prepare())

@@ -434,9 +434,6 @@ AuditStore <- R6::R6Class("AuditStore",
     },
     query_adapter = function(sql, params = NULL) {
       sql <- gsub("\\s+", " ", trimws(paste(sql, collapse = " ")))
-      if (grepl("^PRAGMA\\s+integrity_check$", sql, ignore.case = TRUE)) {
-        return(data.frame(integrity_check = "ok", stringsAsFactors = FALSE))
-      }
       if (grepl("\\bJOIN\\b|\\bATTACH\\b|\\bUPDATE\\b|\\bDELETE\\b|\\bINSERT\\b", sql, ignore.case = TRUE)) {
         stop("A consulta SQL contém operação não suportada pelo adaptador Parquet.", call. = FALSE)
       }

@@ -50,15 +50,6 @@ HuggingFaceCollectionManifest <- R6::R6Class("HuggingFaceCollectionManifest",
       }
       types[private$required_types]
     },
-    manifest_from_latest = function(latest) {
-      types <- private$generation_types(list(types = latest$type_paths))
-      records <- lapply(private$required_types, function(type) private$record(type, types[[type]]))
-      names(records) <- private$required_types
-      manifest <- list(schema_version = 1L, generation = as.character(latest$id),
-        activated_at = as.character(latest$activated), types = records)
-      private$validate_manifest(manifest)
-      manifest
-    },
     validate_latest_generation = function(manifest, latest) {
       if (!identical(as.character(manifest$generation), as.character(latest$id))) {
         stop("Manifesto Hugging Face diverge da coleta ativa.", call. = FALSE)

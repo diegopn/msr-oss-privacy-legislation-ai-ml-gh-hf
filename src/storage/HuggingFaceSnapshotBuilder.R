@@ -39,12 +39,6 @@ HuggingFaceSnapshotBuilder <- R6::R6Class("HuggingFaceSnapshotBuilder",
     descriptor = function(manifest) list(schema_version = 1L, generation = as.character(manifest$generation),
       sources = lapply(private$required_types, function(type) as.character(manifest$types[[type]]$path)) |>
         stats::setNames(private$required_types)),
-    reusable = function(target, descriptor) {
-      path <- file.path(target, "parquet-snapshot.json")
-      if (!file.exists(path)) return(FALSE)
-      existing <- private$tools$decode(paste(readLines(path, warn = FALSE), collapse = "\n"))
-      identical(existing, descriptor)
-    },
     write_descriptor = function(stage, descriptor) {
       path <- file.path(stage, "parquet-snapshot.json")
       temporary <- tempfile(".snapshot-", dirname(path))
