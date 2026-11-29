@@ -6,8 +6,8 @@ AnalysisExporter <- R6::R6Class("AnalysisExporter",
       private$tools <- ProtocolTools$new()
       private$builder <- PopulationBuilder$new(store)
     },
-    run = function(coding_file = NULL, consensus_file = NULL) {
-      AnalysisGate$new(private$config, private$store)$verify()
+    run = function(coding_file = NULL, consensus_file = NULL, huggingface_generation = NULL) {
+      AnalysisGate$new(private$config, private$store, huggingface_generation)$verify()
       population <- private$builder$build()
       sampled <- StratifiedSampler$new(private$config)$draw(population)
       destination <- private$config$path(private$config$settings$paths$analysis)
@@ -35,7 +35,7 @@ AnalysisExporter <- R6::R6Class("AnalysisExporter",
       on.exit(unlink(tables$temporary, recursive = TRUE), add = TRUE)
       rq3$tables <- NULL
       rq3$sha256 <- tables$hashes
-      private$manifest(temporary, kappa, rq3)
+      private$manifest(temporary, kappa, rq3, huggingface_generation)
       private$publish(tables$temporary, tables$destination)
       private$publish(temporary, destination)
       private$report(rq3)
@@ -115,17 +115,18 @@ AnalysisExporter <- R6::R6Class("AnalysisExporter",
       writeLines(private$tools$json(rq3), temporary)
       if (!file.rename(temporary, path)) stop("Falha ao gravar relatório RQ3")
     },
-    manifest = function(path, kappa, rq3) {
+    manifest = function(path, kappa, rq3, huggingface_generation = NULL) {
       files <- list.files(path, full.names = TRUE)
       hashes <- setNames(vapply(files, function(file) digest::digest(file = file, algo = "sha256", serialize = FALSE), ""), basename(files))
-      journal <- CollectionJournal$new(private$config)$read()
-      source_run_ids <- lapply(c("github", "huggingface"), function(platform) journal[[platform]]$run_id)
-      names(source_run_ids) <- c("github", "huggingface")
+      generation <- if (is.null(huggingface_generation)) HuggingFaceCollectionManifest$new(private$config)$read() else
+        huggingface_generation
+      source_run_ids <- private$collection_run_ids(generation)
       data <- list(status = "collection_completed_human_evaluation_pending", generated = private$tools$now(),
         config_hash = private$config$fingerprint, protocol = private$config$settings$protocol,
         codebook_version = private$config$taxonomy$version, sampling = private$config$settings$sampling,
         rng = RNGkind(), counts = private$store$counts(), kappa = kappa, rq3 = rq3, sha256 = as.list(hashes),
         collection_run_ids = source_run_ids,
+        huggingface_generation = if (is.null(huggingface_generation)) NULL else huggingface_generation$generation,
         runtime = private$runtime(),
         runs = private$store$runs(pilot = FALSE),
         limitations = c("Current metadata and edited text; no full historical reconstruction",
@@ -135,8 +136,17 @@ AnalysisExporter <- R6::R6Class("AnalysisExporter",
           "Other RQ1/RQ2 dissertation analyses are outside this extension"))
       writeLines(private$tools$json(data), file.path(path, "manifest.json"))
     },
+    collection_run_ids = function(generation) {
+      if (is.null(generation) || !is.list(generation$types)) stop("Geração Hugging Face completa ausente.", call. = FALSE)
+      github <- private$store$for_platform("github")$query(paste(
+        "SELECT run_id FROM runs WHERE platform='github' AND pilot=0 AND status='completed'",
+        "ORDER BY rowid DESC LIMIT 1"))
+      if (nrow(github) != 1L) stop("Coleta completa GitHub ausente no snapshot analisado.", call. = FALSE)
+      hf_runs <- lapply(generation$types, function(item) as.character(item$run_id))
+      list(github = as.character(github$run_id[[1L]]), huggingface = hf_runs)
+    },
     runtime = function() {
-      packages <- c("R6", "yaml", "jsonlite", "httr2", "DBI", "RSQLite", "digest")
+      packages <- c("R6", "yaml", "jsonlite", "httr2", "arrow", "dplyr", "digest")
       versions <- setNames(vapply(packages, function(package) as.character(utils::packageVersion(package)), ""), packages)
       list(R = R.version.string, platform = R.version$platform, locale = Sys.getlocale(),
            packages = as.list(versions))

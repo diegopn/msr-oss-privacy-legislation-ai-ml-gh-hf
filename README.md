@@ -13,7 +13,7 @@
   <a href="https://quarto.org/"><img alt="Quarto" src="https://img.shields.io/badge/Quarto-39729E?style=for-the-badge&logo=quarto&logoColor=white"></a>
   <a href="https://docs.github.com/en/rest"><img alt="GitHub REST API" src="https://img.shields.io/badge/GitHub_API-181717?style=for-the-badge&logo=github&logoColor=white"></a>
   <a href="https://huggingface.co/docs/hub"><img alt="Hugging Face Hub API" src="https://img.shields.io/badge/Hugging_Face_API-FFD21E?style=for-the-badge&logo=huggingface&logoColor=111111"></a>
-  <a href="https://www.sqlite.org/"><img alt="SQLite" src="https://img.shields.io/badge/SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white"></a>
+  <a href="https://parquet.apache.org/"><img alt="Apache Parquet" src="https://img.shields.io/badge/Apache_Parquet-50ABF1?style=for-the-badge&logo=apacheparquet&logoColor=white"></a>
   <a href="LICENSE"><img alt="Licença MIT" src="https://img.shields.io/badge/License-MIT-2ea44f?style=for-the-badge&logo=opensourceinitiative&logoColor=white"></a>
 </p>
 
@@ -26,7 +26,7 @@ Este projeto investiga como desenvolvedores discutem leis e preocupações de pr
 | Etapa | O que acontece | Resultado |
 |---|---|---|
 | Descoberta | Localiza conversas públicas com termos de leis de privacidade e aplica critérios de escopo para IA/ML. | Candidatos elegíveis por plataforma. |
-| Coleta | Recupera o texto inicial, comentários ou mensagens, datas e metadados necessários para auditoria. | Bancos SQLite e respostas brutas por execução. |
+| Coleta | Recupera o texto inicial, comentários ou mensagens, datas e metadados necessários para auditoria. | Tabelas Parquet e respostas brutas por execução. |
 | Amostragem | Estratifica unidades com evidência legal por plataforma, tipo de repositório e lei. | População, amostra e manifesto reproduzível. |
 | Análise | Organiza evidências para responder às questões de pesquisa. | Tabelas, figuras, relatórios e site Quarto. |
 
@@ -49,7 +49,7 @@ A organização acompanha o caminho dos dados: configuração do protocolo, cole
 | `main.R` | Entrada de linha de comando e execução do pipeline. |
 | `config/` | Protocolo, termos, leis, critérios, limites e parâmetros. |
 | `src/` | Aplicação, clientes das APIs, coleta, seleção, análise, armazenamento e relatórios. |
-| `inputs/` | Bancos, amostras, respostas brutas e arquivos de coleta. |
+| `inputs/` | Coletas Parquet, amostras, respostas brutas e arquivos de coleta. |
 | `outputs/` | Tabelas, figuras, relatórios e metadados derivados. |
 | `site/`, `_site/` | Fontes da página e site renderizado pelo Quarto. |
 | `tests/` | Contratos e testes com respostas simuladas das APIs. |
@@ -81,7 +81,7 @@ No console do R, instale `pak` e as versões usadas pelo projeto:
 install.packages("pak", repos = "https://cloud.r-project.org")
 pak::pkg_install(c(
   "R6@2.6.1", "yaml@2.3.12", "jsonlite@2.0.0", "httr2@1.3.0",
-  "DBI@1.3.0", "RSQLite@3.53.3", "digest@0.6.39",
+  "arrow@26.0.1", "dplyr@1.1.4", "digest@0.6.39",
   "testthat@3.3.2", "cyclocomp@1.1.1"
 ))
 ```
@@ -110,9 +110,13 @@ Sem argumentos, `main.R` também exibe a ajuda. A tabela mostra o efeito de cada
 |---|---|
 | `Rscript main.R --pilot` | Faz uma coleta limitada em bancos de piloto separados; não gera o site nem altera os bancos oficiais ou as planilhas de análise. Substitui os artefatos do piloto anterior. |
 | `Rscript main.R --github` | Inicia uma nova coleta oficial do GitHub e atualiza o banco dessa plataforma. |
-| `Rscript main.R --huggingface` | Inicia uma nova coleta oficial do Hugging Face e atualiza o banco dessa plataforma. |
-| `Rscript main.R --analyze` | Lê os bancos existentes, prepara as análises e renderiza o site. Não inicia uma coleta. |
-| `Rscript main.R --run` | Executa as duas coletas oficiais em sequência e depois analisa os dados e gera o site. |
+| `Rscript main.R --huggingface` | Inicia uma geração Hugging Face nova e coleta `model`, `dataset`, `space` e `kernel` em sequência. Só ativa a geração quando os quatro bancos passam pela validação. |
+| `Rscript main.R --huggingface-model` | Inicia uma nova coleta de `model`, mantendo os outros tipos completos. |
+| `Rscript main.R --huggingface-dataset` | Inicia uma nova coleta de `dataset`, mantendo os outros tipos completos. |
+| `Rscript main.R --huggingface-space` | Inicia uma nova coleta de `space`, mantendo os outros tipos completos. |
+| `Rscript main.R --huggingface-kernel` | Inicia uma nova coleta de `kernel`, mantendo os outros tipos completos. |
+| `Rscript main.R --analyze` | Analisa somente com uma coleta GitHub completa e os quatro tipos HF completos, compatíveis e com corpos brutos íntegros. Depois, renderiza o site. Não inicia uma coleta. |
+| `Rscript main.R --run` | Inicia novas coletas oficiais do GitHub e do Hugging Face em sequência; analisa e gera o site depois da validação. |
 | `Rscript main.R --internal tests` | Executa os contratos e testes com APIs simuladas, sem chamadas às APIs externas. |
 
 ### Testar o fluxo com um piloto
@@ -125,27 +129,24 @@ Rscript main.R --pilot
 
 O piloto é uma prévia técnica, não uma estimativa da cobertura, do tempo ou do consumo de cota da coleta integral.
 
-### Coletar as plataformas em paralelo
+### Coletas completas e comandos por tipo
 
-Se quiser separar a coleta por plataforma, abra dois terminais na pasta do projeto:
+`--huggingface` sempre cria uma geração nova: executa `model`, `dataset`, `space` e `kernel` em sequência e não incorpora resultados de comandos específicos anteriores. Se qualquer etapa falhar, a geração ativa anterior continua preservada e a tentativa incompleta fica isolada em staging.
 
-```bash
-# Terminal 1
-Rscript main.R --github
-```
+Para avançar ou retomar um tipo isolado, execute o comando correspondente:
 
 ```bash
-# Terminal 2
-Rscript main.R --huggingface
+Rscript main.R --huggingface-model
+Rscript main.R --huggingface-dataset
+Rscript main.R --huggingface-space
+Rscript main.R --huggingface-kernel
 ```
 
-Depois que as duas coletas terminarem, execute a análise:
+Cada comando acessa apenas o banco do tipo informado e começa esse tipo novamente. Uma tentativa incompleta anterior daquele tipo é removida quando uma nova tentativa começa. Os bancos dos tipos irmãos completos são preservados. O catálogo só ativa a análise da nova coleta quando todos os quatro tipos e as licenças exigidas estiverem concluídos.
 
-```bash
-Rscript main.R --analyze
-```
+O catálogo mantém no máximo duas coletas oficiais completas de cada plataforma: a mais recente e uma anterior. Uma tentativa incompleta nunca substitui a última coleta completa; a análise continua usando essa coleta completa preservada. Para analisar uma nova coleta, GitHub e os quatro tipos Hugging Face precisam estar completos e compatíveis. Tipos ausentes, parciais, incompatíveis ou com respostas brutas alteradas bloqueiam a exportação.
 
-Cada nova coleta reinicia a plataforma selecionada. Não existe retomada automática de uma coleta parcial. Use `--run` para fazer as duas coletas em sequência ou os três comandos acima para coletá-las em paralelo.
+`--github` e `--huggingface` podem rodar em terminais separados. Os quatro comandos específicos do Hugging Face compartilham o mesmo bloqueio e devem ser executados um por vez.
 
 ### Visualizar ou renderizar o site
 
@@ -160,7 +161,7 @@ quarto render
 
 ## Protocolo de coleta
 
-O protocolo ativo é a versão **1.3.0**. Termos, leis, licenças, conceitos, taxonomia, limites e etapas estão definidos em [`config/`](config/). O corte inclusivo da coleta é **22/09/2026 UTC** e se aplica à data do conteúdo, não à data de criação do repositório.
+O protocolo configurado no código é a versão **1.4.0**. As consultas de coleta usam os sete termos legais reportados no artigo; a verificação posterior do texto também inclui a variante `data-protection-act`, usada no script de replicação. As duas listas estão em [`config/settings.yml`](config/settings.yml). Licenças, conceitos, taxonomia, limites e etapas também estão definidos em [`config/`](config/). O corte inclusivo próprio desta pesquisa é **22/09/2026 UTC** e se aplica à data do conteúdo, não à data de criação do repositório.
 
 ### Critérios por plataforma
 
@@ -196,15 +197,22 @@ A amostra é composta por unidades com evidência legal e estratificada por plat
 
 | Caminho | Conteúdo e uso |
 |---|---|
-| `inputs/data/github.sqlite` | Banco oficial da coleta do GitHub. |
-| `inputs/data/huggingface.sqlite` | Banco oficial da coleta do Hugging Face. |
-| `inputs/data/latest-collection-*.json` | Registro da coleta mais recente por plataforma. |
-| `inputs/data/archive/` | Bancos anteriores e snapshots oficiais usados pelo site. |
-| `inputs/data/pilot/` | Banco e resumo da tentativa de piloto mais recente. |
+| `inputs/data/pilot/<licença>/` | Coleta Parquet mais recente do piloto. |
+| `inputs/data/github/<licença>/` | Coleta GitHub ativa, separada por licença. |
+| `inputs/data/huggingface/models/<licença>/` | Modelos HF ativos, separados por licença. |
+| `inputs/data/huggingface/datasets/<licença>/` | Datasets HF ativos, separados por licença. |
+| `inputs/data/huggingface/spaces/<licença>/` e `kernels/<licença>/` | Spaces e Kernels HF ativos, separados por licença. |
+| `inputs/data/archive/collections/<hub>/<id>/` | Uma coleta completa anterior por hub; análise usa somente a coleta ativa. |
+| `inputs/data/catalog.json` | Estado de conclusão, geração ativa e histórico retido por plataforma. |
+| `inputs/data/huggingface/collection-manifest.json` | Tipos HF validados que compõem a coleta ativa. |
+| `inputs/data/huggingface/parquet-snapshot.json` | Referências Arrow às quatro pastas de tipo consumidas pela análise. |
+| `inputs/data/latest-collection-*.json` | Registro da execução por plataforma. |
 | `inputs/raw/` | Respostas recebidas das APIs por execução. |
 | `inputs/final/collection/` | População, amostra, planilhas e manifesto da coleta. |
 | `outputs/` | Tabelas, figuras, relatórios e metadados derivados. |
 | `site/` e `_site/` | Fontes do site e saída renderizada pelo Quarto. |
+
+Os arquivos Parquet usam compressão Zstandard nível 19, dictionary encoding, sem estatísticas e partições por licença dentro de cada hub e tipo HF. O limite físico é estrito: cada arquivo tem menos de 98 MiB; o alvo configurado é 95 MiB. A coleta, a leitura e a análise usam exclusivamente Parquet; arquivos antigos em outros formatos ficam fora do fluxo do aplicativo.
 
 ## Site e publicação
 

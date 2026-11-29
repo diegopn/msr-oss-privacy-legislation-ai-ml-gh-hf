@@ -18,10 +18,10 @@ GitHubCollector <- R6::R6Class("GitHubCollector",
     run = function() {
       private$store$start("github", private$pilot)
       laws <- private$config$settings$protocol$laws
-      total <- sum(lengths(lapply(laws, `[[`, "terms")))
+      total <- sum(lengths(lapply(laws, `[[`, "search_terms")))
       index <- 0L
       for (law in laws) {
-        for (term in law$terms) {
+        for (term in law$search_terms) {
           index <- index + 1L
           private$progress$scope(sprintf("Busca %d/%d: %s", index, total, term), term)
           received <- private$search$walk(term, law$start, private$issue,
@@ -30,8 +30,9 @@ GitHubCollector <- R6::R6Class("GitHubCollector",
         }
       }
       if (!private$pilot) private$recover_pending()
-      private$store$finish("completed")
-      invisible("completed")
+      status <- if (nrow(private$store$pending_recovery_items()) == 0L) "completed" else "partial"
+      private$store$finish(status)
+      invisible(status)
     }
   ),
   private = list(
@@ -99,7 +100,7 @@ GitHubCollector <- R6::R6Class("GitHubCollector",
     },
     mention_after_cutoff = function(main, comments) {
       laws <- Filter(function(law) private$time$eligible(main$created, law$start), private$config$settings$protocol$laws)
-      terms <- unlist(lapply(laws, `[[`, "terms"), use.names = FALSE)
+      terms <- unlist(lapply(laws, `[[`, "match_terms"), use.names = FALSE)
       mentions <- Filter(function(comment) {
         length(private$tools$matches(private$tools$scalar(comment$body), terms, literal = TRUE)) > 0L
       }, comments)
@@ -176,9 +177,7 @@ GitHubCollector <- R6::R6Class("GitHubCollector",
       private$progress$activity(sprintf("Recuperação %d/2 | item %d", pass,
         private$store$query("SELECT COUNT(*) n FROM recovery_attempts WHERE run_id=? AND pass=?",
           list(private$store$run_id, pass))$n[[1L]]))
-      DBI::dbExecute(private$store$connection,
-        "UPDATE problems SET resolved=1 WHERE run_id=? AND recovery_key=? AND resolved=0",
-        params = list(private$store$run_id, item_key))
+      private$store$update_recovery_problems(item_key, TRUE)
       result <- tryCatch(private$store$with_recovery_item(row$kind[[1L]], item_key, payload, function() {
         if (identical(row$kind[[1L]], "search_window")) {
           private$search$recover(payload, private$issue, Inf)
@@ -197,9 +196,7 @@ GitHubCollector <- R6::R6Class("GitHubCollector",
         list(private$store$run_id, item_key))$n[[1L]]
       success <- isTRUE(result) && pending_problems == 0L
       if (!success && pending_problems == 0L) {
-        DBI::dbExecute(private$store$connection,
-          "UPDATE problems SET resolved=0 WHERE run_id=? AND recovery_key=?",
-          params = list(private$store$run_id, item_key))
+        private$store$update_recovery_problems(item_key, FALSE)
       }
       if (success) private$store$resolve_recovery_item(item_key) else private$store$keep_recovery_item_pending(item_key)
       private$store$finish_recovery_attempt(attempt, if (success) "resolved" else "pending")

@@ -10,7 +10,7 @@ TextMatcher <- R6::R6Class("TextMatcher",
       if (!private$time$eligible(artifact$created)) return(output)
       for (law in private$config$settings$protocol$laws) {
         if (!private$time$eligible(unit_created, law$start)) next
-        for (term in law$terms) {
+        for (term in law$match_terms) {
           output <- c(output, private$occurrences(artifact, term,
             list(kind = "legal", label = law$id, vocabulary = "protocol", source = "protocol"), TRUE))
         }

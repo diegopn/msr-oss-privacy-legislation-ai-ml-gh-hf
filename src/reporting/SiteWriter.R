@@ -43,7 +43,8 @@ SiteWriter <- R6::R6Class("SiteWriter",
         provenance = private$provenance(selection$record, "official"))
       stores <- PlatformStores$new(lapply(selection$paths, AuditStore$new, config = private$config, readonly = TRUE))
       on.exit(stores$close(), add = TRUE)
-      AnalysisGate$new(private$config, stores)$verify_recorded_runs(selection$record$run_ids)
+      AnalysisGate$new(private$config, stores)$verify_recorded_runs(selection$record$run_ids,
+        selection$record$huggingface_generation)
       manifest <- private$config$path(file.path(private$config$settings$paths$analysis, "manifest.json"))
       counts <- stores$counts()
       result$catalogued <- as.character(sum(counts$catalogued$n))
@@ -124,7 +125,8 @@ SiteWriter <- R6::R6Class("SiteWriter",
       } else {
         coverage <- data$coverage
         hf <- coverage$huggingface
-        values <- list(saved = data$saved_at, github_run = data$run_ids$github, hf_run = data$run_ids$huggingface,
+        values <- list(saved = data$saved_at, github_run = data$run_ids$github,
+          hf_run = private$format_hf_runs(data$run_ids$huggingface),
           github_catalogued = coverage$github$catalogued, github_eligible = coverage$github$eligible,
           github_evidence_repositories = private$display_count(private$repository_evidence_count(coverage$github)),
           hf_catalogued = hf$catalogued, hf_eligible = hf$eligible,
@@ -147,6 +149,10 @@ SiteWriter <- R6::R6Class("SiteWriter",
       value <- gsub("<", "&lt;", value, fixed = TRUE)
       value <- gsub(">", "&gt;", value, fixed = TRUE)
       value
+    },
+    format_hf_runs = function(value) {
+      if (!is.list(value)) return(as.character(value))
+      paste(paste(names(value), unlist(value, use.names = FALSE), sep = "="), collapse = ", ")
     },
     references = function() {
       path <- private$config$path("README.md")

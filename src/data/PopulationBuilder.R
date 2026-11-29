@@ -45,19 +45,32 @@ PopulationBuilder <- R6::R6Class("PopulationBuilder",
     stores = NULL,
     platform_population = function(platform) {
       store <- private$stores$for_platform(platform)
-      pending_filter <- if (platform == "github" && DBI::dbExistsTable(store$connection, "recovery_items")) {
-        paste("AND NOT EXISTS (SELECT 1 FROM recovery_items ri",
-          "WHERE ri.run_id=a.run_id AND ri.item_key=a.artifact_key",
-          "AND ri.kind='issue' AND ri.status='pending')")
-      } else ""
-      store$query(paste(
-        "SELECT DISTINCT a.artifact_key AS unit_key,a.repo_key,a.platform,r.repo_type,e.label AS law,a.url,a.created",
-        "FROM artifacts a JOIN repositories r ON a.repo_key=r.repo_key",
-        "JOIN evidences e ON e.unit_key=a.artifact_key",
-        "WHERE a.platform=? AND a.kind IN ('issue','discussion') AND e.kind='legal' AND r.status='eligible'",
-        pending_filter,
-        "ORDER BY a.platform,r.repo_type,e.label,a.artifact_key"), list(platform))
+      artifacts <- store$select("artifacts", c("artifact_key", "repo_key", "platform", "kind", "url", "created"),
+        list(list(column = "platform", operator = "==", value = platform),
+          list(column = "kind", operator = "%in%", value = c("issue", "discussion"))))
+      repositories <- store$select("repositories", c("repo_key", "repo_type", "status"),
+        list(list(column = "platform", operator = "==", value = platform),
+          list(column = "status", operator = "==", value = "eligible")))
+      evidences <- store$select("evidences", c("unit_key", "label"),
+        list(list(column = "platform", operator = "==", value = platform),
+          list(column = "kind", operator = "==", value = "legal")))
+      if (platform == "github" && store$has_table("recovery_items")) {
+        pending <- store$select("recovery_items", "item_key",
+          list(list(column = "kind", operator = "==", value = "issue"),
+            list(column = "status", operator = "==", value = "pending")))$item_key
+        artifacts <- artifacts[!artifacts$artifact_key %in% pending, , drop = FALSE]
+      }
+      if (!nrow(artifacts) || !nrow(repositories) || !nrow(evidences)) return(private$empty_population())
+      linked <- dplyr::inner_join(artifacts, repositories, by = "repo_key")
+      linked <- dplyr::inner_join(linked, evidences, by = c("artifact_key" = "unit_key"))
+      linked <- dplyr::distinct(linked, artifact_key, repo_key, platform, repo_type, label, url, created)
+      linked <- dplyr::arrange(linked, platform, repo_type, label, artifact_key)
+      data.frame(unit_key = linked$artifact_key, repo_key = linked$repo_key, platform = linked$platform,
+        repo_type = linked$repo_type, law = linked$label, url = linked$url, created = linked$created,
+        stringsAsFactors = FALSE)
     },
+    empty_population = function() data.frame(unit_key = character(), repo_key = character(), platform = character(),
+      repo_type = character(), law = character(), url = character(), created = character(), stringsAsFactors = FALSE),
     bind_rows = function(rows, empty) {
       rows <- Filter(function(value) nrow(value) > 0L, rows)
       if (length(rows)) return(do.call(rbind, rows))

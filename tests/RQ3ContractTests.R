@@ -1,7 +1,8 @@
 RQ3ContractTests <- R6::R6Class("RQ3ContractTests",
   public = list(
-    initialize = function(config) {
+    initialize = function(config, environment) {
       private$config <- config
+      private$environment <- environment
       private$factory <- FixtureFactory$new(config)
     },
     run = function() {
@@ -12,18 +13,35 @@ RQ3ContractTests <- R6::R6Class("RQ3ContractTests",
     }
   ),
   private = list(
-    config = NULL, factory = NULL,
+    config = NULL, environment = NULL, factory = NULL,
     setup = function() {
       fixture <- private$factory$create()
-      fixture$config$osi$licenses <- Filter(function(x) x$id %in% c("MIT", "Apache-2.0"), fixture$config$osi$licenses)
+      root <- fixture$config$root
+      file.copy(private$config$path("config"), root, recursive = TRUE)
+      config <- ProjectConfig$new(root)
+      osi <- config$osi
+      osi$licenses <- Filter(function(x) x$id %in% c("MIT", "Apache-2.0"), osi$licenses)
+      writeLines(ProtocolTools$new()$json(osi), config$path("config/osi-licenses.json"))
+      config <- ProjectConfig$new(root)
       mock <- MockHubTransport$new(private$factory)
-      journal <- CollectionJournal$new(fixture$config)
-      for (platform in c("github", "huggingface")) {
-        http <- private$factory$http(fixture, platform, mock$perform)
-        collector <- if (platform == "github") GitHubCollector$new(fixture$config, fixture$store, http) else
-          HuggingFaceCollector$new(fixture$config, fixture$store, http)
-        collector$run()
-        journal$record(platform, fixture$store$run_id, "completed", fixture$config)
+      http_factory <- function(platform, current_config, store) {
+        private$factory$http(list(config = current_config, store = store), platform, mock$perform)
+      }
+      app <- ProjectApplication$new(root, private$environment, http_factory)
+      capture.output(app$run("--github"))
+      capture.output(app$run("--huggingface"))
+      generation <- HuggingFaceCollectionManifest$new(config)$read()
+      snapshot <- HuggingFaceSnapshotBuilder$new(config)$build(generation)
+      paths <- list(github = config$database_path("github"), huggingface = snapshot$path)
+      stores <- PlatformStores$new(lapply(paths, AuditStore$new, config = config, readonly = TRUE))
+      fixture$store$close()
+      fixture$config <- config
+      fixture$store <- stores
+      fixture$generation <- generation
+      fixture$paths <- paths
+      fixture$cleanup <- function() {
+        stores$close()
+        unlink(root, recursive = TRUE)
       }
       fixture
     },
@@ -47,7 +65,7 @@ RQ3ContractTests <- R6::R6Class("RQ3ContractTests",
         ProjectConfig$new(private$config$root)$fingerprint)
       testthat::expect_match(private$config$fingerprint, "^[0-9a-f]{64}$")
       testthat::expect_length(private$config$taxonomy$categories, 24L)
-      testthat::expect_identical(private$config$settings$protocol$version, "1.3.0")
+      testthat::expect_identical(private$config$settings$protocol$version, "1.4.0")
     }),
     annotations = function() testthat::test_that("importação de etapas valida multilabel, evidências, identidade e cobertura", {
       fixture <- private$setup(); on.exit(fixture$cleanup(), add = TRUE)
@@ -187,33 +205,12 @@ RQ3ContractTests <- R6::R6Class("RQ3ContractTests",
       testthat::expect_true(any(sources$kind == "comment" & grepl("CCPA CPRA", sources$text, fixed = TRUE)))
       file.copy(private$config$path("site"), fixture$config$root, recursive = TRUE)
       file.copy(private$config$path("README.md"), fixture$config$root)
-      database_paths <- list(github = fixture$config$database_path("github"),
-        huggingface = fixture$config$database_path("huggingface"))
-      for (platform in names(database_paths)) {
-        database_path <- database_paths[[platform]]
-        dir.create(dirname(database_path), recursive = TRUE, showWarnings = FALSE)
-        file.copy(fixture$store$path, database_path)
-        connection <- DBI::dbConnect(RSQLite::SQLite(), database_path)
-        DBI::dbWithTransaction(connection, {
-          for (table in c("attempts", "responses", "unavailable", "problems")) {
-            DBI::dbExecute(connection, paste0("DELETE FROM ", table,
-              " WHERE run_id IN (SELECT run_id FROM runs WHERE platform <> ?)"), params = list(platform))
-          }
-          for (table in c("evidences", "artifacts", "repositories")) {
-            DBI::dbExecute(connection, paste0("DELETE FROM ", table, " WHERE platform <> ?"),
-              params = list(platform))
-          }
-          DBI::dbExecute(connection, "DELETE FROM runs WHERE platform <> ?", params = list(platform))
-        })
-        testthat::expect_identical(DBI::dbGetQuery(connection,
-          "SELECT DISTINCT platform FROM repositories")$platform, platform)
-        DBI::dbDisconnect(connection)
-      }
-      SiteDataSource$new(fixture$config)$lock_official(database_paths, complete_run = TRUE)
+      SiteDataSource$new(fixture$config)$lock_official(fixture$paths, complete_run = TRUE,
+        huggingface_generation = fixture$generation)
       SiteWriter$new(fixture$config)$prepare()
       page <- paste(readLines(fixture$config$path("index.qmd")), collapse = "\n")
       testthat::expect_match(page, "RQ3")
-      testthat::expect_match(page, "Datasheets for Datasets")
+      testthat::expect_match(page, "Datasheets for datasets")
       testthat::expect_false(grepl("## Etapas do desenvolvimento", page, fixed = TRUE))
       testthat::expect_false(grepl("Requisitos do modelo", page, fixed = TRUE))
       testthat::expect_false(grepl("avaliação humana|human evaluation|RQ3 pendente", page, ignore.case = TRUE))

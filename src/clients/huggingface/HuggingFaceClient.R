@@ -9,9 +9,10 @@ HuggingFaceClient <- R6::R6Class("HuggingFaceClient",
       private$license <- LicensePolicy$new(config$osi)
       private$ai <- AIClassifier$new(config)
     },
-    walk_discovery = function(type, license, consumer) {
+    walk_discovery = function(type, license, consumer, checkpoint = NULL, resume_cursor = NULL) {
       private$http$progress$activity("Descobrindo projetos")
-      private$pages$walk(private$discovery_url(type, license), consumer, bucket = "pages")
+      private$pages$walk(private$discovery_url(type, license), consumer, bucket = "pages",
+        checkpoint = checkpoint, resume_cursor = resume_cursor)
     },
     repository = function(type, item) {
       private$http$progress$activity("Avaliando repositórios")

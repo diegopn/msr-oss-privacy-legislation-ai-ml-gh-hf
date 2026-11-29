@@ -11,23 +11,21 @@ Pagination <- R6::R6Class("Pagination",
       if (is.null(result)) return(NULL)
       output
     },
-    walk = function(url, consumer, bucket = "api", limit = Inf, optional = FALSE) {
+    walk = function(url, consumer, bucket = "api", limit = Inf, optional = FALSE,
+                    checkpoint = NULL, resume_cursor = NULL) {
       received <- 0L
       visited <- character()
+      if (!is.null(resume_cursor)) url <- resume_cursor
       while (!is.null(url) && received < limit) {
         step <- private$step(url, bucket, optional, visited)
         if (step$stop) return(invisible(received))
         visited <- c(visited, url)
-        response <- step$response
-        data <- response$data
-        for (item in data) {
-          if (received >= limit) return(invisible(received))
-          continue <- consumer(item)
-          received <- received + 1L
-          if (identical(continue, FALSE)) return(invisible(received))
-        }
-        url <- self$next_url(response$headers$link)
+        page <- private$consume_page(step$response, url, consumer, bucket, limit, received, checkpoint)
+        received <- received + page$received
+        if (page$stop) return(invisible(received))
+        url <- page$next_url
       }
+      if (received >= limit) private$checkpoint(checkpoint, list(event = "stopped"))
       invisible(received)
     },
     next_url = function(link) {
@@ -43,6 +41,36 @@ Pagination <- R6::R6Class("Pagination",
     }
   ), private = list(
     http = NULL, store = NULL,
+    consume_page = function(response, url, consumer, bucket, limit, prior, checkpoint) {
+      private$checkpoint(checkpoint, list(event = "page_start", cursor = url))
+      count <- 0L
+      for (item in response$data) {
+        if (prior + count >= limit) {
+          private$checkpoint(checkpoint, list(event = "stopped"))
+          return(list(received = count, next_url = NULL, stop = TRUE))
+        }
+        continue <- consumer(item)
+        count <- count + 1L
+        private$checkpoint(checkpoint, list(event = "item", cursor = url, item = item))
+        if (identical(continue, FALSE) || prior + count >= limit) {
+          private$checkpoint(checkpoint, list(event = "stopped"))
+          return(list(received = count, next_url = NULL, stop = TRUE))
+        }
+      }
+      problems <- private$store$problem_count()
+      next_page <- self$next_url(response$headers$link)
+      if (private$store$problem_count() > problems) return(list(received = count, next_url = NULL, stop = TRUE))
+      if (is.null(next_page)) {
+        private$checkpoint(checkpoint, list(event = "complete"))
+      } else {
+        private$checkpoint(checkpoint, list(event = "page_complete", cursor = next_page))
+      }
+      list(received = count, next_url = next_page, stop = FALSE)
+    },
+    checkpoint = function(callback, event) {
+      if (is.function(callback)) callback(event)
+      invisible(NULL)
+    },
     step = function(url, bucket, optional, visited) {
       if (!private$validate_cursor(url, visited)) return(list(stop = TRUE))
       response <- private$http$get(url, bucket, optional)

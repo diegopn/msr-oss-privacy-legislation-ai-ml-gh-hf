@@ -14,6 +14,14 @@ PlatformStores <- R6::R6Class("PlatformStores",
       if (!platform %in% names(private$stores)) stop("Plataforma inválida.", call. = FALSE)
       private$stores[[platform]]
     },
+    huggingface_type_runs = function(type = NULL) {
+      store <- private$stores$huggingface
+      if (is.null(type)) return(store$query(paste(
+        "SELECT run_id,type,status,cutoff,version,config_hash,platform,pilot FROM runs",
+        "WHERE platform='huggingface' AND pilot=0 AND type IS NOT NULL ORDER BY rowid")))
+      store$query(paste("SELECT run_id,type,status,cutoff,version,config_hash,platform,pilot FROM runs",
+        "WHERE platform='huggingface' AND pilot=0 AND type=? ORDER BY rowid"), list(type))
+    },
     as_list = function() private$stores,
     counts = function() {
       values <- lapply(private$unique_connections(), function(store) store$counts())

@@ -27,11 +27,11 @@ SiteDataSource <- R6::R6Class("SiteDataSource",
       paths <- lapply(c("github", "huggingface"), function(platform) {
         item <- record$snapshots[[platform]]
         snapshot <- private$config$path(private$tools$scalar(item$path))
-        if (!file.exists(snapshot)) {
+        if (!dir.exists(snapshot)) {
           stop("Fonte oficial já travada, mas o snapshot de ", platform,
             " está indisponível. O site não retornará ao piloto.", call. = FALSE)
         }
-        hash <- digest::digest(file = snapshot, algo = "sha256", serialize = FALSE)
+        hash <- private$data_hash(snapshot)
         if (!identical(hash, private$tools$scalar(item$sha256))) {
           stop("Snapshot oficial de ", platform,
             " alterado ou corrompido; geração interrompida sem retorno ao piloto.", call. = FALSE)
@@ -41,7 +41,8 @@ SiteDataSource <- R6::R6Class("SiteDataSource",
       names(paths) <- c("github", "huggingface")
       stores <- PlatformStores$new(lapply(paths, AuditStore$new, config = private$config, readonly = TRUE))
       on.exit(stores$close(), add = TRUE)
-      tryCatch(AnalysisGate$new(private$config, stores)$verify_recorded_runs(record$run_ids), error = function(error) {
+      tryCatch(AnalysisGate$new(private$config, stores)$verify_recorded_runs(record$run_ids,
+        record$huggingface_generation), error = function(error) {
         stop("Snapshot oficial indisponível ou inválido; geração interrompida sem retorno ao piloto: ",
           conditionMessage(error), call. = FALSE)
       })
@@ -74,24 +75,28 @@ SiteDataSource <- R6::R6Class("SiteDataSource",
         run_ids = run_ids, limits = private$config$settings$pilot, coverage = coverage,
         spaces_included = private$spaces_included(runs), kernels_included = private$kernels_included(runs))
     },
-    lock_official = function(database_paths, complete_run = FALSE) {
+    lock_official = function(database_paths, complete_run = FALSE, huggingface_generation = NULL) {
       if (!isTRUE(complete_run)) stop("Apenas uma análise após as duas coletas pode travar a fonte oficial.", call. = FALSE)
+      private$require_latest_attempts()
       database_paths <- private$validate_database_paths(database_paths)
       stores <- private$open_official_stores(database_paths)
       on.exit(stores$close(), add = TRUE)
-      AnalysisGate$new(private$config, stores)$verify()
+      AnalysisGate$new(private$config, stores, huggingface_generation)$verify()
       latest <- private$latest_official_runs(stores)
-      snapshot_state <- new.env(parent = emptyenv())
-      snapshot_state$created <- character()
-      on.exit(if (length(snapshot_state$created)) unlink(snapshot_state$created), add = TRUE)
-      info <- private$official_info(database_paths, stores, latest, snapshot_state)
+      info <- private$official_info(database_paths, stores, latest, huggingface_generation)
       state <- private$save_official_state(info)
-      snapshot_state$created <- character()
       invisible(list(locked = TRUE, state = state))
     }
   ),
   private = list(
     config = NULL, tools = NULL, marker = NULL, pilot_summary_path = NULL,
+    require_latest_attempts = function() {
+      catalog <- CollectionCatalog$new(private$config)
+      for (platform in c("github", "huggingface")) {
+        if (!catalog$latest_attempt_complete(platform)) stop("A última tentativa não está completa: ", platform, call. = FALSE)
+      }
+      invisible(TRUE)
+    },
     read_json = function(path, label) tryCatch(private$tools$decode(paste(readLines(path, warn = FALSE), collapse = "\n")),
       error = function(error) stop(label, " inválido: ", conditionMessage(error), call. = FALSE)),
     validate_database_paths = function(database_paths) {
@@ -101,7 +106,7 @@ SiteDataSource <- R6::R6Class("SiteDataSource",
       }
       database_paths <- database_paths[platforms]
       for (platform in platforms) {
-        if (length(database_paths[[platform]]) != 1L || !file.exists(database_paths[[platform]])) {
+        if (length(database_paths[[platform]]) != 1L || !dir.exists(database_paths[[platform]])) {
           stop("Banco da coleta oficial ausente: ", platform, call. = FALSE)
         }
       }
@@ -123,51 +128,44 @@ SiteDataSource <- R6::R6Class("SiteDataSource",
       if (nrow(rows) != 1L) stop("Coleta oficial ausente: ", platform, call. = FALSE)
       rows
     },
-    official_info = function(database_paths, stores, latest, snapshot_state) {
-      run_ids <- lapply(latest, function(rows) rows$run_id[[1L]])
-      relative_directory <- file.path(private$config$settings$paths$archive, "site-source")
-      directory <- private$config$path(relative_directory)
-      dir.create(directory, recursive = TRUE, showWarnings = FALSE)
+    official_info = function(database_paths, stores, latest, huggingface_generation = NULL) {
+      run_ids <- private$official_run_ids(latest, huggingface_generation)
       snapshots <- lapply(names(database_paths), private$snapshot_metadata,
-        database_paths = database_paths, run_ids = run_ids, relative_directory = relative_directory,
-        directory = directory, snapshot_state = snapshot_state)
+        database_paths = database_paths, run_ids = run_ids)
       names(snapshots) <- names(database_paths)
       list(snapshots = snapshots, saved_at = private$tools$now(),
         config_hash = as.character(latest$github$config_hash[[1L]]),
         protocol_version = as.character(latest$github$version[[1L]]),
         cutoff = as.character(latest$github$cutoff[[1L]]), run_ids = run_ids,
+        huggingface_generation = huggingface_generation,
         coverage = private$coverage(stores))
     },
-    snapshot_metadata = function(platform, database_paths, run_ids, relative_directory, directory, snapshot_state) {
-      filename <- paste0(platform, "-", substr(private$tools$hash(run_ids[[platform]]), 1L, 24L), ".sqlite")
-      relative_snapshot <- file.path(relative_directory, filename)
-      snapshot <- private$config$path(relative_snapshot)
-      if (file.exists(snapshot)) {
-        return(private$verify_existing_snapshot(snapshot, database_paths[[platform]], relative_snapshot))
-      }
-      private$create_snapshot(database_paths[[platform]], snapshot, directory, platform, snapshot_state)
-      list(path = relative_snapshot, sha256 = digest::digest(file = snapshot, algo = "sha256", serialize = FALSE))
+    official_run_ids = function(latest, generation) {
+      if (is.null(generation)) return(lapply(latest, function(rows) rows$run_id[[1L]]) |>
+        stats::setNames(c("github", "huggingface")))
+      list(github = latest$github$run_id[[1L]],
+        huggingface = stats::setNames(lapply(generation$types, function(item) item$run_id), names(generation$types)))
     },
-    verify_existing_snapshot = function(snapshot, source, relative_snapshot) {
-      existing_hash <- digest::digest(file = snapshot, algo = "sha256", serialize = FALSE)
-      source_hash <- digest::digest(file = source, algo = "sha256", serialize = FALSE)
-      if (!identical(existing_hash, source_hash)) {
-        stop("Já existe um snapshot diferente para o mesmo identificador de execução; fonte anterior preservada.", call. = FALSE)
-      }
-      list(path = relative_snapshot, sha256 = existing_hash)
+    snapshot_metadata = function(platform, database_paths, run_ids) {
+      path <- database_paths[[platform]]
+      list(path = private$relative_path(path), sha256 = private$data_hash(path), run_ids = run_ids[[platform]])
     },
-    create_snapshot = function(source, snapshot, directory, platform, snapshot_state) {
-      temporary <- tempfile(paste0(".site-source-", platform, "-"), directory, ".sqlite")
-      if (!file.copy(source, temporary)) stop("Não foi possível preservar o snapshot de ", platform, "; fonte anterior mantida.", call. = FALSE)
-      if (!file.rename(temporary, snapshot)) {
-        unlink(temporary)
-        stop("Não foi possível finalizar o snapshot de ", platform, "; fonte anterior mantida.", call. = FALSE)
-      }
-      snapshot_state$created <- c(snapshot_state$created, snapshot)
-      invisible(TRUE)
+    relative_path = function(path) {
+      absolute <- normalizePath(path, mustWork = TRUE)
+      root <- paste0(normalizePath(private$config$root, mustWork = TRUE), "/")
+      if (!startsWith(absolute, root)) stop("Fonte Parquet fora do projeto.", call. = FALSE)
+      substring(absolute, nchar(root) + 1L)
+    },
+    data_hash = function(path) {
+      files <- list.files(path, pattern = "^(part-[0-9]+\\.parquet|manifest\\.json|parquet-snapshot\\.json)$",
+        recursive = TRUE, full.names = TRUE)
+      files <- sort(files, method = "radix")
+      relative <- substring(files, nchar(path) + 2L)
+      hashes <- vapply(files, function(file) digest::digest(file = file, algo = "sha256", serialize = FALSE), "")
+      digest::digest(list(files = relative, hashes = hashes), algo = "sha256")
     },
     save_official_state = function(info) {
-      previous <- private$read_state()
+      previous <- private$previous_state()
       history <- previous$history
       if (!is.list(history)) history <- list()
       history[[length(history) + 1L]] <- info
@@ -177,6 +175,10 @@ SiteDataSource <- R6::R6Class("SiteDataSource",
         official = info, history = history)
       private$write_json(private$marker, state)
       state
+    },
+    previous_state = function() {
+      if (file.exists(private$marker)) return(private$read_state())
+      list(official_locked = FALSE, history = list())
     },
     read_state = function() {
       if (!file.exists(private$marker)) stop("Registro persistente da fonte do site ausente: ", private$marker, call. = FALSE)

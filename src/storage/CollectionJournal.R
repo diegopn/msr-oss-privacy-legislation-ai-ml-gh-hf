@@ -1,9 +1,8 @@
 CollectionJournal <- R6::R6Class("CollectionJournal",
   public = list(
     initialize = function(config) {
-      private$directories <- lapply(c("github", "huggingface"), function(platform) {
-        dirname(config$database_path(platform))
-      })
+      data_root <- config$path(config$settings$paths$parquet)
+      private$directories <- stats::setNames(rep(data_root, 2L), c("github", "huggingface"))
       names(private$directories) <- c("github", "huggingface")
       private$tools <- ProtocolTools$new()
     },

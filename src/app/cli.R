@@ -13,7 +13,7 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
       options <- private$options(args)
       if (options$mode == "help") return(private$help())
       private$config <- ProjectConfig$new(private$root)
-      private$begin(options$mode)
+      private$begin(options$mode, options$type)
       completed <- FALSE
       on.exit(if (!completed) private$progress$finish("Execução interrompida"), add = TRUE)
       result <- private$execute(options)
@@ -27,130 +27,187 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
   private = list(
     root = NULL, environment = NULL, config = NULL, http_factory = NULL,
     progress = NULL, started = NULL, site_failed = FALSE,
-    begin = function(mode) {
+    begin = function(mode, type = NULL) {
       labels <- c(run = "Execução completa | GitHub + Hugging Face", pilot = "Piloto limitado | GitHub + Hugging Face",
-        github = "Coleta GitHub", huggingface = "Coleta Hugging Face", analyze = "Preparação dos dados e amostra")
-      steps <- c(run = 4L, pilot = 2L, github = 1L, huggingface = 1L, analyze = 2L)
+        github = "Coleta GitHub", huggingface = "Coleta Hugging Face", huggingface_type = "Coleta Hugging Face por tipo",
+        analyze = "Preparação dos dados e amostra")
+      steps <- c(run = 7L, pilot = 2L, github = 1L, huggingface = 4L, huggingface_type = 1L, analyze = 2L)
       private$site_failed <- FALSE
-      private$progress$begin(paste0(labels[[mode]], " | corte: ", private$config$settings$protocol$cutoff),
+      label <- if (mode == "huggingface_type") paste(labels[[mode]], type) else labels[[mode]]
+      private$progress$begin(paste0(label, " | corte: ", private$config$settings$protocol$cutoff),
         steps[[mode]], private$started)
       private$progress$activity("Verificando configuração e referências")
     },
     execute = function(options) {
-      platforms <- if (options$mode %in% c("github", "huggingface")) options$mode else c("github", "huggingface")
+      platforms <- if (options$mode == "github") "github" else if (options$mode %in% c("huggingface", "huggingface_type")) {
+        "huggingface"
+      } else c("github", "huggingface")
       lock <- RunLock$new(private$root, platforms = platforms)
       on.exit(lock$release(), add = TRUE)
-      if (options$mode == "analyze") return(private$analyze(options))
+      if (options$mode == "analyze") return(private$analyze_data())
       private$collect(options)
     },
     options = function(args) {
       modes <- c("--pilot" = "pilot", "--run" = "run", "--github" = "github",
         "--huggingface" = "huggingface", "--analyze" = "analyze")
+      types <- c("--huggingface-model" = "model", "--huggingface-dataset" = "dataset",
+        "--huggingface-space" = "space", "--huggingface-kernel" = "kernel")
       if (!length(args)) return(list(mode = "help"))
-      allowed <- c(names(modes), "--help", "-h")
+      allowed <- c(names(modes), names(types), "--help", "-h")
       unknown <- args[!args %in% allowed]
       if (length(unknown)) stop("Opção inválida: ", unknown[[1L]])
       if (length(args) > 1L) stop("Selecione apenas uma modalidade por execução")
       if (args[[1L]] %in% c("--help", "-h")) return(list(mode = "help"))
+      if (args[[1L]] %in% names(types)) return(list(mode = "huggingface_type", type = unname(types[[args[[1L]]]])))
       list(mode = unname(modes[[args[[1L]]]]))
     },
     help = function() {
       cat(paste(c("Projeto de discussões sobre legislação de privacidade em IA/ML",
-        "Modalidades: --pilot | --run | --github | --huggingface | --analyze",
+        "Modalidades: --pilot | --run | --github | --huggingface | --huggingface-model | --huggingface-dataset | --huggingface-space | --huggingface-kernel | --analyze",
         "Ajuda: --help ou -h",
         "Sem argumentos: ajuda. Nunca inicia uma coleta por acidente.",
-        "--github e --huggingface podem rodar ao mesmo tempo; cada coleta usa seu próprio banco.",
-        "Use --analyze após as duas coletas para consultar os dois bancos e gerar o site.",
+        "--github e --huggingface podem rodar ao mesmo tempo; cada coleta usa seus próprios bancos.",
+        "--huggingface inicia uma geração nova e coleta model, dataset, space e kernel em sequência.",
+        "Os quatro comandos HF específicos iniciam uma coleta nova somente para o tipo indicado.",
+        "--analyze exige GitHub concluído e os quatro bancos HF completos e compatíveis.",
         "--run coleta as duas plataformas, analisa e gera o site em uma única execução.",
         "O piloto usa um banco separado e não gera o site.",
         "Arquivos preenchidos de revisão são lidos de caminhos fixos em inputs/final/.",
         "O piloto substitui seus dados anteriores; coletas completas preservam histórico.",
         "Publicação é manual; nenhuma execução faz commit, push ou deploy."), collapse = "\n"), "\n")
     },
-    analyze = function(options) {
-      paths <- list(github = private$config$database_path("github"),
-        huggingface = private$config$database_path("huggingface"))
-      for (platform in names(paths)) if (!file.exists(paths[[platform]])) {
-        stop("Banco científico de ", platform, " ausente. Execute as duas coletas primeiro.", call. = FALSE)
-      }
-      stores <- PlatformStores$new(lapply(paths, AuditStore$new, config = private$config, readonly = TRUE))
-      on.exit(stores$close(), add = TRUE)
-      private$progress$stage("Preparação dos CSVs e amostra")
-      private$progress$activity("Verificando coletas e preparando a amostra")
-      result <- AnalysisExporter$new(private$config, stores)$run(private$review_file("coding_reviewed"),
-        private$review_file("consensus_reviewed"))
-      private$progress$event(paste("CSVs e amostra preparados em:", result$path))
-      stores$close()
-      private$record_site_source(paths)
-      private$site()
-      invisible(result)
-    },
+    analyze = function(options) private$analyze_data(),
     collect = function(options) {
       if (options$mode == "pilot") return(private$collect_pilot())
       if (options$mode == "run") return(private$collect_complete())
+      if (options$mode == "huggingface_type") return(private$collect_huggingface_type(options$type))
+      if (options$mode == "huggingface") return(private$collect_huggingface_generation())
       private$collect_platform_only(options$mode)
     },
+    collect_huggingface_type = function(type) {
+      catalog <- CollectionCatalog$new(private$config)
+      attempt <- catalog$begin("huggingface", "type", type)
+      succeeded <- FALSE
+      on.exit(if (!succeeded) try(catalog$mark_attempt("huggingface", attempt$id, "failed"), silent = TRUE), add = TRUE)
+      manager <- DatabaseManager$new(private$config, platform = "huggingface", type = type,
+        fresh = TRUE, target_path = attempt$type_path, staging_path = attempt$type_path)
+      result <- private$collect_huggingface_bank(type, manager, catalog = catalog,
+        attempt_id = attempt$id)
+      catalog$mark_attempt("huggingface", attempt$id, "completed")
+      latest <- catalog$activate("huggingface", attempt$id)
+      if (is.null(latest)) {
+        private$progress$event(paste("Coleta de", type,
+          "concluída; a análise será liberada quando os quatro tipos estiverem completos."))
+      } else {
+        HuggingFaceCollectionManifest$new(private$config)$activate_generation(
+          list(id = latest$id, types = latest$type_paths))
+      }
+      succeeded <- TRUE
+      private$progress$event(paste("Dados Parquet da coleta Hugging Face", type, ":", result$path))
+      invisible(result$path)
+    },
+    collect_huggingface_bank = function(type, manager, recover = TRUE, catalog = NULL,
+                                        attempt_id = NULL) {
+      store <- AuditStore$new(manager$staging, private$config, recover = recover)
+      succeeded <- FALSE
+      on.exit({
+        try(store$close(), silent = TRUE)
+        if (!succeeded) {
+          manager$preserve_failure()
+          if (!is.null(catalog)) try(catalog$mark_attempt("huggingface", attempt_id, "failed"), silent = TRUE)
+        }
+      }, add = TRUE)
+      private$progress$stage(paste("Coleta Hugging Face:", type))
+      http <- private$http_factory("huggingface", private$config, store)
+      http$progress <- private$progress
+      status <- HuggingFaceCollector$new(private$config, store, http)$run(type, resume = TRUE)
+      CollectionJournal$new(private$config)$record("huggingface", store$run_id, status, private$config)
+      if (status != "completed") stop("Coleta Hugging Face ", type,
+        " parcial; banco ativo anterior preservado.", call. = FALSE)
+      if (!is.null(catalog)) private$record_huggingface_scopes(catalog, attempt_id, store, type)
+      store$close()
+      manager$promote()
+      if (!is.null(catalog)) catalog$register_type_path("huggingface", attempt_id, type, manager$target)
+      succeeded <- TRUE
+      list(path = manager$target, run_id = store$run_id)
+    },
+    collect_huggingface_generation = function() {
+      private$config$require_references()
+      catalog <- CollectionCatalog$new(private$config)
+      attempt <- catalog$begin("huggingface", "full")
+      types <- c("model", "dataset", "space", "kernel")
+      on.exit(if (!is.null(catalog$read()$platforms$huggingface$attempt)) {
+        try(catalog$mark_attempt("huggingface", attempt$id, "failed"), silent = TRUE)
+      }, add = TRUE)
+      for (type in types) {
+        folder <- switch(type, model = "models", dataset = "datasets", space = "spaces", kernel = "kernels")
+        stage <- file.path(attempt$staging_path, folder)
+        manager <- DatabaseManager$new(private$config, platform = "huggingface", type = type,
+          fresh = TRUE, target_path = stage, staging_path = stage)
+        private$collect_huggingface_bank(type, manager, recover = FALSE, catalog = catalog,
+          attempt_id = attempt$id)
+      }
+      catalog$mark_attempt("huggingface", attempt$id, "completed")
+      active <- catalog$activate("huggingface", attempt$id)
+      manifest <- HuggingFaceCollectionManifest$new(private$config)$activate_generation(
+        list(id = active$id, types = active$type_paths))
+      private$progress$event(paste("Geração Hugging Face Parquet ativada:", manifest$generation))
+      invisible(manifest)
+    },
     collect_pilot = function() {
-      manager <- DatabaseManager$new(private$config, pilot = TRUE, fresh = TRUE)
+      catalog <- CollectionCatalog$new(private$config)
+      attempt <- catalog$begin("pilot", "pilot")
+      manager <- DatabaseManager$new(private$config, pilot = TRUE, fresh = TRUE,
+        target_path = attempt$staging_path, staging_path = attempt$staging_path)
       store <- AuditStore$new(manager$staging, private$config)
       succeeded <- FALSE
       on.exit({
-        store$close()
-        if (!succeeded) manager$preserve_failure()
+        try(store$close(), silent = TRUE)
+        if (!succeeded) {
+          manager$preserve_failure()
+          try(catalog$mark_attempt("pilot", attempt$id, "failed"), silent = TRUE)
+        }
       }, add = TRUE)
       private$collect_platforms(c("github", "huggingface"), store, TRUE)
       private$pilot_report(store)
       store$close()
       manager$promote()
+      catalog$mark_attempt("pilot", attempt$id, "completed")
+      catalog$activate("pilot", attempt$id)
       succeeded <- TRUE
       private$progress$event(paste("Banco do piloto:", manager$target))
       invisible(manager$target)
     },
     collect_platform_only = function(platform) {
-      manager <- DatabaseManager$new(private$config, platform = platform, fresh = FALSE)
-      store <- AuditStore$new(manager$staging, private$config, recover = TRUE)
+      catalog <- CollectionCatalog$new(private$config)
+      attempt <- catalog$begin(platform, "full")
+      manager <- DatabaseManager$new(private$config, platform = platform, fresh = TRUE,
+        target_path = attempt$staging_path, staging_path = attempt$staging_path)
+      store <- AuditStore$new(manager$staging, private$config)
       succeeded <- FALSE
       on.exit({
-        store$close()
-        if (!succeeded) manager$preserve_failure()
+        try(store$close(), silent = TRUE)
+        if (!succeeded) {
+          manager$preserve_failure()
+          try(catalog$mark_attempt(platform, attempt$id, "failed"), silent = TRUE)
+        }
       }, add = TRUE)
-      private$platform(platform, store, FALSE)
+      status <- private$platform(platform, store, FALSE)
+      for (license in private$config$osi$licenses) catalog$record_scope(platform, attempt$id,
+        license = license$id, status = if (identical(status, "completed")) "completed" else "partial")
       store$close()
       manager$promote()
+      catalog$mark_attempt(platform, attempt$id, "completed")
+      catalog$activate(platform, attempt$id)
       succeeded <- TRUE
-      private$progress$event(paste("Banco da coleta", platform, ":", manager$target))
+      private$progress$event(paste("Dados Parquet da coleta", platform, ":", manager$target))
       invisible(manager$target)
     },
     collect_complete = function() {
       private$config$require_references()
-      platforms <- c("github", "huggingface")
-      managers <- setNames(lapply(platforms, function(platform) {
-        DatabaseManager$new(private$config, platform = platform, fresh = TRUE)
-      }), platforms)
-      stores_list <- lapply(managers, function(manager) AuditStore$new(manager$staging, private$config, recover = TRUE))
-      stores <- PlatformStores$new(stores_list)
-      promoted <- character()
-      succeeded <- FALSE
-      on.exit({
-        stores$close()
-        if (!succeeded) {
-          for (platform in rev(promoted)) managers[[platform]]$rollback_promotion()
-          for (manager in managers) manager$preserve_failure()
-        }
-      }, add = TRUE)
-      private$collect_platforms(platforms, stores, FALSE)
-      private$prepare_analysis(stores)
-      stores$close()
-      for (platform in platforms) {
-        managers[[platform]]$promote()
-        promoted <- c(promoted, platform)
-      }
-      succeeded <- TRUE
-      paths <- lapply(managers, function(manager) manager$target)
-      private$progress$event(paste("Bancos científicos:", paste(paste(names(paths), unlist(paths), sep = "="), collapse = " | ")))
-      private$record_site_source(paths)
-      private$site()
-      invisible(paths)
+      private$collect_platform_only("github")
+      generation <- private$collect_huggingface_generation()
+      private$analyze_data(generation)
     },
     collect_platforms = function(platforms, stores, pilot) {
       for (platform in platforms) {
@@ -159,16 +216,35 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
       }
       invisible(TRUE)
     },
-    prepare_analysis = function(stores) {
+    analyze_data = function(generation = NULL) {
+      catalog <- CollectionCatalog$new(private$config)
+      if (!catalog$latest_collection_complete("github") || !catalog$latest_collection_complete("huggingface")) {
+        stop("A análise exige uma coleta completa de GitHub e os quatro tipos Hugging Face.", call. = FALSE)
+      }
+      github_path <- private$config$database_path("github")
+      if (!dir.exists(github_path)) stop("Coleta Parquet GitHub ausente. Execute a coleta GitHub primeiro.", call. = FALSE)
+      manifest <- HuggingFaceCollectionManifest$new(private$config)
+      if (is.null(generation)) generation <- manifest$read()
+      if (is.null(generation)) stop("Geração Hugging Face completa ausente. Conclua os quatro tipos antes da análise.", call. = FALSE)
+      snapshot <- HuggingFaceSnapshotBuilder$new(private$config)$build(generation)
+      paths <- list(github = github_path, huggingface = snapshot$path)
+      stores <- PlatformStores$new(lapply(paths, AuditStore$new, config = private$config, readonly = TRUE))
+      on.exit(stores$close(), add = TRUE)
       private$progress$stage("Preparação dos CSVs e amostra")
       private$progress$activity("Verificando coletas e preparando a amostra")
       result <- AnalysisExporter$new(private$config, stores)$run(private$review_file("coding_reviewed"),
-        private$review_file("consensus_reviewed"))
+        private$review_file("consensus_reviewed"), generation)
       private$progress$event(paste("CSVs e amostra preparados em:", result$path))
+      stores$close()
+      if (all(vapply(c("github", "huggingface"), catalog$latest_attempt_complete, logical(1)))) {
+        private$record_site_source(paths, generation)
+        private$site()
+      } else private$progress$event("Site mantido; uma tentativa incompleta não alterou a última coleta completa.")
       invisible(result)
     },
-    record_site_source = function(database_paths) {
-      transition <- SiteDataSource$new(private$config)$lock_official(database_paths, complete_run = TRUE)
+    record_site_source = function(database_paths, generation = NULL) {
+      transition <- SiteDataSource$new(private$config)$lock_official(database_paths,
+        complete_run = TRUE, huggingface_generation = generation)
       if (isTRUE(transition$locked)) return(invisible(transition))
       retained <- if (identical(transition$source, "official"))
         "O último snapshot oficial válido será mantido." else "O resumo preliminar do piloto será mantido."
@@ -181,8 +257,20 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
       path <- private$config$path(unname(paths[[name]]))
       if (file.exists(path)) path else NULL
     },
+    record_huggingface_scopes = function(catalog, attempt_id, store, type) {
+      licenses <- if (type == "space") "__all__" else vapply(private$config$osi$licenses, `[[`, "", "id")
+      for (license in licenses) {
+        checkpoint_license <- if (type == "space") "all" else license
+        scope <- paste("discovery", type, checkpoint_license, sep = ":")
+        state <- store$checkpoint_state(type, scope)
+        catalog$record_scope("huggingface", attempt_id, type = type, license = license,
+          status = if (state$complete) "completed" else "partial")
+      }
+      invisible(TRUE)
+    },
     pilot_report = function(store) {
-      path <- file.path(dirname(private$config$path(private$config$settings$paths$pilot_database)), "summary.json")
+      path <- private$config$path(file.path(private$config$settings$paths$parquet, "pilot", "summary.json"))
+      dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
       source <- SiteDataSource$new(private$config)
       summary <- list(scope = "limited_pilot_not_scientific_population",
         limits = private$config$settings$pilot, counts = store$counts(),

@@ -7,7 +7,10 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
     },
     run = function() {
       private$cli_help()
+      private$huggingface_help_contract()
+      private$huggingface_cli_validation()
       private$configuration()
+      private$legacy_hf_storage_hash()
       private$time()
       private$license()
       private$ai()
@@ -27,29 +30,54 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       private$collectors()
       private$site_repository_metrics()
       private$collection_optimization()
-      private$collection_recovery()
       private$hf_recovery()
       private$github_cutoff()
       private$hf_filters()
       private$hf_spaces()
       private$hf_kernels()
+      private$hf_type_only()
+      private$hf_type_resume()
+      private$hf_type_partial()
       private$pilot_limits()
       private$site_source()
       private$unavailability()
       private$github_failures()
       private$storage()
+      private$huggingface_type_paths()
+      private$typed_runs()
       private$pilot_retention()
       private$sampling()
       private$agreement()
       private$analysis()
       private$pipeline()
       private$application()
+      private$huggingface_orchestration()
+      private$analysis_requires_typed_huggingface()
       private$progress()
       private$structure()
     }
   ),
   private = list(
     config = NULL, environment = NULL, factory = NULL,
+    legacy_hf_storage_hash = function() testthat::test_that(
+      "coleta HF v1.4 anterior à mudança de armazenamento continua reconhecida", {
+        config <- ProjectConfig$new(private$config$root)
+        manifest <- HuggingFaceCollectionManifest$new(config)
+        run <- data.frame(platform = "huggingface", type = "model", status = "completed", pilot = 0L,
+          version = "1.4.0", config_hash = "4612369d89c193389669614da93d4631ad86788bfe5ed0e52c032d0f24ac5954",
+          cutoff = config$settings$protocol$cutoff, stringsAsFactors = FALSE)
+        testthat::expect_true(manifest$run_compatible("model", run))
+        run$config_hash <- "incompatible"
+        testthat::expect_false(manifest$run_compatible("model", run))
+      }),
+    parquet_directory_hash = function(path) {
+      files <- list.files(path, pattern = "^(part-[0-9]+\\.parquet|manifest\\.json|parquet-snapshot\\.json)$",
+        recursive = TRUE, full.names = TRUE)
+      files <- sort(files, method = "radix")
+      relative <- substring(files, nchar(path) + 2L)
+      hashes <- vapply(files, function(file) digest::digest(file = file, algo = "sha256", serialize = FALSE), "")
+      digest::digest(list(files = relative, hashes = hashes), algo = "sha256")
+    },
     cli_help = function() testthat::test_that("ajuda pública funciona sem dependências de coleta", {
       library <- tempfile("privacy-cli-library-"); dir.create(library)
       on.exit(unlink(library, recursive = TRUE), add = TRUE)
@@ -73,11 +101,31 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
         info = paste(output, collapse = "\n"))
       testthat::expect_true(any(grepl("Ação interna inválida", output, fixed = TRUE)))
     }),
+    huggingface_help_contract = function() testthat::test_that(
+      "ajuda CLI lista os quatro comandos HF específicos", {
+        app <- ProjectApplication$new(private$config$root, private$environment)
+        output <- capture.output(app$run("--help"))
+        for (type in c("model", "dataset", "space", "kernel")) {
+          testthat::expect_true(any(grepl(paste0("--huggingface-", type), output, fixed = TRUE)))
+        }
+      }),
+    huggingface_cli_validation = function() testthat::test_that(
+      "comandos HF inválidos falham antes de abrir bancos", {
+        root <- tempfile("privacy-invalid-hf-cli-"); dir.create(root)
+        on.exit(unlink(root, recursive = TRUE), add = TRUE)
+        file.copy(private$config$path("config"), root, recursive = TRUE)
+        app <- ProjectApplication$new(root, private$environment)
+        testthat::expect_error(app$run("--huggingface-invalid"), "Opção inválida")
+        testthat::expect_error(app$run(c("--huggingface-model", "--huggingface-dataset")), "apenas uma")
+        testthat::expect_false(dir.exists(file.path(root, "inputs/data")))
+        testthat::expect_false(dir.exists(file.path(root, ".run-lock/huggingface")))
+      }),
     configuration = function() testthat::test_that("protocolo e fontes permanecem explícitos", {
       c <- private$config
       testthat::expect_length(c$settings$protocol$laws, 4L)
       testthat::expect_length(c$settings$ai$topics, 24L)
-      testthat::expect_equal(sum(lengths(lapply(c$settings$protocol$laws, `[[`, "terms"))), 7L)
+      testthat::expect_equal(sum(lengths(lapply(c$settings$protocol$laws, `[[`, "search_terms"))), 7L)
+      testthat::expect_equal(sum(lengths(lapply(c$settings$protocol$laws, `[[`, "match_terms"))), 8L)
       testthat::expect_length(c$concepts$concepts, 20L)
       testthat::expect_length(c$taxonomy$categories, 24L)
       testthat::expect_true(all(c$reference_status()))
@@ -455,15 +503,16 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
         private$factory$response(list(events = "not-a-list")))
       testthat::expect_null(HuggingFaceClient$new(malformed_detail, fixture$config, fixture$store)$discussion(
         list(type = "model", id = "org/demo"), 1L))
-      testthat::expect_silent(AnalysisGate$new(fixture$config, fixture$store)$verify())
-      testthat::expect_silent(AnalysisExporter$new(fixture$config, fixture$store)$run())
+      testthat::expect_error(AnalysisGate$new(fixture$config, fixture$store)$verify(), "última tentativa")
+      testthat::expect_error(AnalysisExporter$new(fixture$config, fixture$store)$run(), "última tentativa")
       testthat::expect_gt(fixture$store$query("SELECT COUNT(*) n FROM problems WHERE code='http_failure' AND resolved=1")$n, 0L)
     }),
-    github_recovery = function() testthat::test_that("GitHub repassa pendências e conclui mesmo com itens inconclusivos", {
+    github_recovery = function() testthat::test_that("GitHub não conclui enquanto buscas permanecem pendentes", {
       run_case <- function(persistent) {
         fixture <- private$factory$create()
-        fixture$config$settings$protocol$laws <- list(list(name = "Teste", start = "2020-01-01",
-          terms = c("GDPR", "CCPA", "CPRA", "DPA")))
+        fixture$config$settings$protocol$laws <- list(list(id = "Teste", start = "2020-01-01",
+          search_terms = c("GDPR", "CCPA", "CPRA", "DPA"),
+          match_terms = c("GDPR", "CCPA", "CPRA", "DPA")))
         calls <- new.env(parent = emptyenv())
         events <- character()
         http <- private$factory$http(fixture, "github", function(url, headers, timeout) {
@@ -479,28 +528,37 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
         http$progress <- ConsoleProgress$new(terminal = FALSE, write = function(text) events <<- c(events, text))
         collector <- GitHubCollector$new(fixture$config, fixture$store, http)
         status <- collector$run()
+        run_status <- fixture$store$query("SELECT status FROM runs WHERE run_id=?", list(fixture$store$run_id))$status[[1L]]
         summary <- fixture$store$recovery_summary(fixture$store$run_id)
+        diagnostics <- fixture$store$query(paste("SELECT code,COUNT(*) n FROM problems WHERE run_id=? AND resolved=0",
+          "GROUP BY code ORDER BY code"), list(fixture$store$run_id))
         gate <- AnalysisGate$new(fixture$config, fixture$store)
         testthat::expect_silent(gate$verify_recovery("github", fixture$store$run_id))
         output <- paste(events, collapse = "\n")
         fixture$cleanup()
-        list(status = status, summary = summary, output = output)
+        list(status = status, run_status = run_status, summary = summary, diagnostics = diagnostics, output = output)
       }
       quarter <- run_case("GDPR")
-      testthat::expect_identical(quarter$status, "completed")
+      testthat::expect_identical(quarter$status, "partial")
+      testthat::expect_identical(quarter$run_status, "partial")
       testthat::expect_equal(quarter$summary$initial_pending[[1L]], 4L)
       testthat::expect_equal(quarter$summary$pass1_attempted[[1L]], 4L)
       testthat::expect_equal(quarter$summary$pass1_resolved[[1L]], 3L)
       testthat::expect_equal(quarter$summary$pass1_pending[[1L]], 1L)
       testthat::expect_equal(quarter$summary$pass2_attempted[[1L]], 1L)
       testthat::expect_equal(quarter$summary$final_pending[[1L]], 1L)
-      testthat::expect_equal(quarter$summary$final_diagnostics[[1L]], 1L)
+      testthat::expect_equal(quarter$summary$final_diagnostics[[1L]], 2L)
+      testthat::expect_identical(quarter$diagnostics$code, c("http_failure", "search_request_failed"))
+      testthat::expect_identical(quarter$diagnostics$n, c(1L, 1L))
       testthat::expect_false(any(c("final_share", "threshold", "accepted") %in% names(quarter$summary)))
       testthat::expect_match(quarter$output, "Pendências finais")
       half <- run_case(c("GDPR", "CCPA"))
-      testthat::expect_identical(half$status, "completed")
+      testthat::expect_identical(half$status, "partial")
+      testthat::expect_identical(half$run_status, "partial")
       testthat::expect_equal(half$summary$final_pending[[1L]], 2L)
-      testthat::expect_equal(half$summary$final_diagnostics[[1L]], 2L)
+      testthat::expect_equal(half$summary$final_diagnostics[[1L]], 4L)
+      testthat::expect_identical(half$diagnostics$code, c("http_failure", "search_request_failed"))
+      testthat::expect_identical(half$diagnostics$n, c(2L, 2L))
     }),
     pending_issue_exclusion = function() testthat::test_that("issues ainda pendentes são retiradas da população analítica", {
       fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
@@ -748,22 +806,22 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       testthat::expect_null(recovered$replay(urls[[1L]]))
       changed <- ProjectConfig$new(private$config$root)
       changed$root <- fixture$config$root; changed$fingerprint <- "another-protocol"
-      different <- AuditStore$new(file.path(changed$root, "different.sqlite"), changed, recover = TRUE)
+      different <- AuditStore$new(file.path(changed$root, "different-parquet"), changed, recover = TRUE)
       on.exit(different$close(), add = TRUE); different$start("github")
       testthat::expect_null(different$replay(urls[[1L]]))
       official <- AuditStore$new(fixture$config$database_path("github"), fixture$config)
       official$start("github"); official$finish(); official$close()
       # O snapshot antigo deve anteceder o banco de uma coleta concluída.
       Sys.setFileTime(snapshot, Sys.time() - 60)
-      newer <- AuditStore$new(file.path(fixture$config$root, "newer.sqlite"), fixture$config, recover = TRUE)
+      newer <- AuditStore$new(file.path(fixture$config$root, "newer-parquet"), fixture$config, recover = TRUE)
       on.exit(newer$close(), add = TRUE); newer$start("github")
       testthat::expect_null(newer$replay(urls[[1L]]))
     }),
     hf_recovery = function() testthat::test_that("HF retoma metadados e cards e consulta Discussions novamente", {
       fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
-      manager <- DatabaseManager$new(fixture$config, platform = "huggingface", fresh = TRUE)
+      manager <- DatabaseManager$new(fixture$config, platform = "huggingface", type = "dataset", fresh = TRUE)
       source <- AuditStore$new(manager$staging, fixture$config)
-      source$start("huggingface")
+      source$start("huggingface", type = "dataset")
       api <- "https://huggingface.co/api/datasets/org/demo"
       source$response(api, private$factory$response(list(id = "org/demo", createdAt = "2021-01-01T00:00:00Z",
         private = FALSE, gated = FALSE, disabled = FALSE)), 1L)
@@ -771,9 +829,9 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
         private$factory$response(text = "---\nlicense: mit\ntask_categories: [text-classification]\n---\nCard"), 1L)
       discussion <- paste0(api, "/discussions/1")
       source$response(discussion, private$factory$response(list(events = list(), title = "old")), 1L)
-      source$close(); manager$preserve_failure()
-      store <- AuditStore$new(DatabaseManager$new(fixture$config, platform = "huggingface", fresh = TRUE)$staging, fixture$config, recover = TRUE)
-      on.exit(store$close(), add = TRUE); store$start("huggingface")
+      source$close()
+      store <- AuditStore$new(manager$staging, fixture$config, recover = TRUE)
+      on.exit(store$close(), add = TRUE); store$start("huggingface", type = "dataset", resume = TRUE)
       calls <- character()
       http <- private$factory$http(list(config = fixture$config, store = store), "huggingface", function(url, headers, timeout) {
         calls <<- c(calls, url)
@@ -801,7 +859,7 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
           status = "completed", population = 0L, code = "unconfirmed_search_hit", pending = 0L),
         list(comments = list(unknown), expected = 1L, status = "completed", population = 0L, code = "unconfirmed_search_hit", pending = 0L),
         list(comments = list(late, unknown), expected = 2L, status = "completed", population = 0L, code = "unconfirmed_search_hit", pending = 0L),
-        list(comments = list(late), expected = 2L, status = "incomplete", population = 0L, code = "comments_incomplete", pending = 1L),
+        list(comments = list(late), expected = 2L, status = "partial", population = 0L, code = "comments_incomplete", pending = 1L),
         list(comments = list(), expected = 0L, status = "completed", population = 0L, code = "unconfirmed_search_hit", pending = 0L))
       for (case in cases) {
         fixture$store$clear_platform("github")
@@ -1006,13 +1064,63 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       testthat::expect_true(all(grepl("huggingface.co/kernels/org/kernel-", fixture$store$query("SELECT url FROM artifacts WHERE kind='discussion'")$url, fixed = TRUE)))
       testthat::expect_false(any(grepl("/api/buckets", requests, fixed = TRUE)))
     }),
+    hf_type_only = function() testthat::test_that("coletor Hugging Face visita somente o tipo solicitado", {
+      fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
+      fixture$config$osi$licenses <- Filter(function(x) x$id == "MIT", fixture$config$osi$licenses)
+      mock <- MockHubTransport$new(private$factory)
+      http <- private$factory$http(fixture, "huggingface", mock$perform)
+      status <- HuggingFaceCollector$new(fixture$config, fixture$store, http)$run("dataset")
+      testthat::expect_identical(status, "completed")
+      repositories <- fixture$store$query("SELECT repo_type FROM repositories")$repo_type
+      testthat::expect_true(length(repositories) > 0L && all(repositories == "dataset"))
+      testthat::expect_identical(fixture$store$query("SELECT type FROM runs WHERE run_id=?",
+        list(fixture$store$run_id))$type, "dataset")
+      testthat::expect_false(any(grepl("/api/(models|spaces|kernels)\\?", mock$requests)))
+    }),
+    hf_type_resume = function() testthat::test_that("retomada de tipo pula repositórios já persistidos", {
+      fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
+      fixture$config$osi$licenses <- Filter(function(x) x$id == "MIT", fixture$config$osi$licenses)
+      tools <- ProtocolTools$new()
+      repo_key <- tools$key("huggingface", "dataset", "org/demo")
+      fixture$store$start("huggingface", type = "dataset")
+      fixture$store$repository(list(key = repo_key, platform = "huggingface", type = "dataset",
+        id = "org/demo", status = "eligible", reason = "eligible", created = "2021-01-01T00:00:00Z",
+        private = FALSE, gated = FALSE, disabled = FALSE, available = TRUE, license = "MIT",
+        metadata = list(id = "org/demo", createdAt = "2021-01-01T00:00:00Z", private = FALSE,
+          gated = FALSE, disabled = FALSE, pipeline_tag = "text-generation", license = "mit"),
+        card = list(), ai = list(signals = list())))
+      fixture$store$checkpoint("dataset", paste0("repo:", repo_key), "__complete__")
+      fixture$store$finish("partial")
+      mock <- MockHubTransport$new(private$factory)
+      http <- private$factory$http(fixture, "huggingface", mock$perform)
+      status <- HuggingFaceCollector$new(fixture$config, fixture$store, http)$run("dataset", resume = TRUE)
+      testthat::expect_identical(status, "completed")
+      testthat::expect_false(any(grepl("/api/datasets/org/demo$", mock$requests)))
+      testthat::expect_equal(fixture$store$query("SELECT COUNT(*) n FROM repositories WHERE repo_key=?",
+        list(repo_key))$n, 1L)
+      testthat::expect_equal(fixture$store$query("SELECT COUNT(*) n FROM checkpoints WHERE run_id=? AND type='dataset'",
+        list(fixture$store$run_id))$n, 2L)
+    }),
+    hf_type_partial = function() testthat::test_that("tipo interrompido permanece parcial", {
+      fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
+      fixture$config$osi$licenses <- Filter(function(x) x$id == "MIT", fixture$config$osi$licenses)
+      http <- private$factory$http(fixture, "huggingface", function(url, headers, timeout)
+        private$factory$response(list(error = "temporarily unavailable"), status = 503L))
+      status <- HuggingFaceCollector$new(fixture$config, fixture$store, http)$run("dataset")
+      testthat::expect_identical(status, "partial")
+      run <- fixture$store$query("SELECT status,type FROM runs WHERE run_id=?", list(fixture$store$run_id))
+      testthat::expect_identical(run$status, "partial")
+      testthat::expect_identical(run$type, "dataset")
+    }),
     storage = function() testthat::test_that("bancos oficiais são preservados até promoção explícita", {
       fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
       github <- DatabaseManager$new(fixture$config, platform = "github", fresh = TRUE)
       huggingface <- DatabaseManager$new(fixture$config, platform = "huggingface", fresh = TRUE)
       testthat::expect_false(identical(github$target, huggingface$target))
-      testthat::expect_match(github$target, "github\\.sqlite$")
-      testthat::expect_match(huggingface$target, "huggingface\\.sqlite$")
+      testthat::expect_identical(github$target, fixture$config$database_path("github"))
+      testthat::expect_identical(huggingface$target, fixture$config$database_path("huggingface"))
+      testthat::expect_false(grepl("\\.sqlite$", github$target))
+      testthat::expect_false(grepl("\\.sqlite$", huggingface$target))
       github_lock <- RunLock$new(fixture$config$root, platforms = "github")
       huggingface_lock <- RunLock$new(fixture$config$root, platforms = "huggingface")
       testthat::expect_true(dir.exists(fixture$config$path(".run-lock/github")))
@@ -1024,85 +1132,127 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       huggingface_lock$release()
       testthat::expect_false(dir.exists(fixture$config$path(".run-lock/huggingface")))
       target <- fixture$config$database_path("github")
-      writeLines("old", target)
-      manager <- DatabaseManager$new(fixture$config, platform = "github")
-      writeLines("new", manager$staging)
-      testthat::expect_identical(readLines(target), "old")
+      dir.create(target, recursive = TRUE)
+      writeLines("old", file.path(target, "old.marker"))
+      manager <- DatabaseManager$new(fixture$config, platform = "github", fresh = TRUE)
+      writeLines("new", file.path(manager$staging, "new.marker"))
+      testthat::expect_identical(readLines(file.path(target, "old.marker")), "old")
       manager$promote()
-      testthat::expect_identical(readLines(target), "new")
-      testthat::expect_identical(readLines(list.files(fixture$config$path("inputs/data/archive"), full.names = TRUE)), "old")
+      testthat::expect_identical(readLines(file.path(target, "new.marker")), "new")
+      testthat::expect_false(file.exists(file.path(target, "old.marker")))
       pilot <- DatabaseManager$new(fixture$config, pilot = TRUE, fresh = TRUE)
       testthat::expect_false(identical(pilot$target, target))
       lock <- RunLock$new(fixture$config$root)
       testthat::expect_true(file.exists(fixture$config$path(".run-lock/github/pid")))
       testthat::expect_error(RunLock$new(fixture$config$root), "Outra execução")
       lock$release()
+      unlink(target, recursive = TRUE)
     }),
-    pilot_retention = function() testthat::test_that("piloto substitui somente seus dados e limpa também tentativas falhas", {
+    huggingface_type_paths = function() testthat::test_that("cada tipo Hugging Face tem um banco próprio", {
+      fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
+      types <- c("model", "dataset", "space", "kernel")
+      paths <- vapply(types, function(type) fixture$config$database_path("huggingface", type = type), "")
+      testthat::expect_length(unique(paths), 4L)
+      managers <- lapply(types, function(type) DatabaseManager$new(fixture$config,
+        platform = "huggingface", type = type, fresh = TRUE))
+      testthat::expect_identical(vapply(managers, `[[`, "", "target"), unname(paths))
+      testthat::expect_true(all(dir.exists(dirname(paths))))
+      testthat::expect_length(unique(vapply(managers, `[[`, "", "staging")), 4L)
+      testthat::expect_error(fixture$config$database_path("huggingface", type = "invalid"), "tipo")
+      testthat::expect_error(fixture$config$database_path("github", type = "model"), "tipo")
+      testthat::expect_identical(fixture$config$database_path("github"),
+        fixture$config$path(fixture$config$settings$paths$github_database))
+      testthat::expect_identical(fixture$config$database_path("huggingface"),
+        fixture$config$path(fixture$config$settings$paths$huggingface_database))
+      testthat::expect_identical(fixture$config$database_path(pilot = TRUE),
+        fixture$config$path(fixture$config$settings$paths$pilot_database))
+    }),
+    typed_runs = function() testthat::test_that("execuções Hugging Face registram o tipo e preservam o contrato GitHub", {
+      fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
+      store <- fixture$store
+      store$start("huggingface", type = "dataset")
+      testthat::expect_identical(store$query("SELECT type FROM runs WHERE run_id=?", list(store$run_id))$type,
+        "dataset")
+      store$checkpoint("dataset", "license:MIT", "__complete__")
+      testthat::expect_true(store$has_table("checkpoints"))
+      store$finish()
+      testthat::expect_error(store$start("huggingface", type = "invalid"), "tipo")
+      testthat::expect_error(store$start("github", type = "model"), "tipo")
+      store$start("github")
+      testthat::expect_true(is.na(store$query("SELECT type FROM runs WHERE run_id=?", list(store$run_id))$type))
+    }),
+    pilot_retention = function() testthat::test_that("piloto substitui apenas seus Parquet e mantém arquivos opacos", {
       fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
       config <- fixture$config
-      config$settings$paths <- list(github_database = "inputs/data/github.sqlite", huggingface_database = "inputs/data/huggingface.sqlite",
-        pilot_database = "inputs/data/pilot/pilot.sqlite",
-        raw = "inputs/raw", archive = "inputs/data/archive", analysis = "inputs/final/collection")
-      official <- c("inputs/data/github.sqlite", "inputs/data/huggingface.sqlite", "inputs/data/archive/previous.sqlite",
-        "inputs/raw/official/response.body", "inputs/final/coding-reviewed.csv")
-      pilot_files <- c("inputs/data/pilot/pilot.sqlite", "inputs/data/pilot/summary.json",
-        "inputs/data/pilot/.staging-old-failed.sqlite", "inputs/raw/pilot/old/response.body")
-      for (path in c(official, pilot_files)) {
+      catalog <- CollectionCatalog$new(config)
+      official <- c("inputs/data/github/retained/marker.txt",
+        "inputs/data/huggingface/retained/marker.txt",
+        "inputs/final/coding-reviewed.csv")
+      for (path in official) {
         dir.create(dirname(config$path(path)), recursive = TRUE, showWarnings = FALSE)
         writeLines(path, config$path(path))
       }
-      official_hashes <- vapply(official, function(path) digest::digest(file = config$path(path), algo = "sha256", serialize = FALSE), "")
-      pilot_data <- config$path("inputs/data/pilot")
-      pilot_raw <- config$path("inputs/raw/pilot")
-      manager <- DatabaseManager$new(config, pilot = TRUE, fresh = TRUE)
-      testthat::expect_length(list.files(pilot_data, all.files = TRUE, no.. = TRUE), 0L)
+      official_hashes <- vapply(official, function(path)
+        digest::digest(file = config$path(path), algo = "sha256", serialize = FALSE), "")
+      safety_file <- config$path("inputs/data/pilot/legacy.sqlite")
+      dir.create(dirname(safety_file), recursive = TRUE, showWarnings = FALSE)
+      writeBin(charToRaw("opaque legacy file kept for safety"), safety_file)
+      safety_hash <- digest::digest(file = safety_file, algo = "sha256", serialize = FALSE)
+      pilot_raw <- config$path(file.path(config$settings$paths$raw, "pilot"))
+      summary <- config$path(file.path(config$settings$paths$parquet, "pilot/summary.json"))
+      site_summary <- config$path("site/pilot-summary.json")
+      first <- catalog$begin("pilot", "pilot")
+      testthat::expect_false(file.exists(file.path(first$staging_path, basename(safety_file))))
+      writeLines("first", file.path(first$staging_path, "old.marker"))
+      catalog$mark_attempt("pilot", first$id, "completed")
+      first_latest <- catalog$activate("pilot", first$id)
+      testthat::expect_true(file.exists(safety_file))
+      testthat::expect_identical(digest::digest(file = safety_file, algo = "sha256", serialize = FALSE), safety_hash)
+      dir.create(pilot_raw, recursive = TRUE, showWarnings = FALSE)
+      dir.create(dirname(summary), recursive = TRUE, showWarnings = FALSE)
+      dir.create(dirname(site_summary), recursive = TRUE, showWarnings = FALSE)
+      writeLines("old response", file.path(pilot_raw, "old.body"))
+      writeLines("old summary", summary)
+      writeLines("old site summary", site_summary)
+
+      failed <- catalog$begin("pilot", "pilot")
+      testthat::expect_true(dir.exists(config$path(first_latest$path)))
+      testthat::expect_false(file.exists(file.path(config$path(first_latest$path), "latest.marker")))
+      testthat::expect_true(file.exists(safety_file))
+      testthat::expect_false(file.exists(file.path(failed$staging_path, basename(safety_file))))
       testthat::expect_length(list.files(pilot_raw, all.files = TRUE, no.. = TRUE), 0L)
-      store <- AuditStore$new(manager$staging, config)
-      on.exit(store$close(), add = TRUE)
-      store$start("github", pilot = TRUE)
-      response <- private$factory$response(list(current = TRUE))
-      store$response("https://api.github.com/test", response, 1L)
-      record <- store$query("SELECT path,sha256 FROM responses")
-      testthat::expect_identical(record$path, file.path("inputs/raw/pilot", store$run_id, paste0(record$sha256, ".body")))
-      testthat::expect_identical(readBin(config$path(record$path), "raw", n = length(response$body)), response$body)
-      store$finish(); store$close(); manager$promote()
-      writeLines("current", file.path(pilot_data, "summary.json"))
-      testthat::expect_identical(list.files(pilot_data), c("pilot.sqlite", "summary.json"))
-      next_pilot <- DatabaseManager$new(config, pilot = TRUE, fresh = TRUE)
-      testthat::expect_length(list.files(pilot_data, all.files = TRUE, no.. = TRUE), 0L)
-      testthat::expect_length(list.files(pilot_raw, all.files = TRUE, no.. = TRUE), 0L)
-      testthat::expect_false(file.exists(config$path(record$path)))
-      writeLines("failed", next_pilot$staging)
-      failed <- next_pilot$preserve_failure()
-      testthat::expect_true(file.exists(failed))
-      latest <- DatabaseManager$new(config, pilot = TRUE, fresh = TRUE)
-      testthat::expect_false(file.exists(failed))
-      writeLines("latest", latest$staging); latest$promote()
-      testthat::expect_identical(list.files(pilot_data, all.files = TRUE, no.. = TRUE), "pilot.sqlite")
-      testthat::expect_identical(vapply(official, function(path) digest::digest(file = config$path(path), algo = "sha256", serialize = FALSE), ""), official_hashes)
-      testthat::expect_identical(list.files(config$path("inputs/data/archive")), "previous.sqlite")
-      config$settings$paths$pilot_database <- config$settings$paths$github_database
-      testthat::expect_error(DatabaseManager$new(config, pilot = TRUE), "pilot")
-      config$settings$paths$pilot_database <- "inputs/data/pilot/pilot.sqlite"
-      config$settings$paths$github_database <- "inputs/data/pilot/official.sqlite"
-      testthat::expect_error(DatabaseManager$new(config, pilot = TRUE), "oficiais")
-      testthat::expect_identical(readLines(latest$target), "latest")
-      config$settings$paths$github_database <- "inputs/data/github.sqlite"
+      testthat::expect_false(file.exists(summary))
+      testthat::expect_false(file.exists(site_summary))
+      writeLines("failed", file.path(failed$staging_path, "failure.marker"))
+      catalog$mark_attempt("pilot", failed$id, "failed")
+      latest <- catalog$begin("pilot", "pilot")
+      testthat::expect_false(dir.exists(failed$staging_path))
+      writeLines("latest", file.path(latest$staging_path, "latest.marker"))
+      catalog$mark_attempt("pilot", latest$id, "completed")
+      current <- catalog$activate("pilot", latest$id)
+      testthat::expect_identical(catalog$latest("pilot")$path, current$path)
+      testthat::expect_null(catalog$previous("pilot"))
+      testthat::expect_identical(current$path, "inputs/data/pilot")
+      testthat::expect_identical(readLines(file.path(config$path(current$path), "latest.marker")), "latest")
+      testthat::expect_identical(digest::digest(file = safety_file, algo = "sha256", serialize = FALSE), safety_hash)
+      testthat::expect_identical(vapply(official, function(path)
+        digest::digest(file = config$path(path), algo = "sha256", serialize = FALSE), ""), official_hashes)
+
       outside <- tempfile("privacy-outside-")
       dir.create(file.path(outside, "pilot"), recursive = TRUE)
       on.exit(unlink(outside, recursive = TRUE), add = TRUE)
-      protected <- file.path(outside, "pilot", "keep.sqlite")
+      protected <- file.path(outside, "pilot", "keep.marker")
       writeLines("protected", protected)
-      config$settings$paths$pilot_database <- file.path(outside, "pilot", "pilot.sqlite")
-      testthat::expect_error(DatabaseManager$new(config, pilot = TRUE), "dentro do projeto")
+      config$settings$paths$pilot_database <- file.path(outside, "pilot", "latest")
+      testthat::expect_error(DatabaseManager$new(config, pilot = TRUE,
+        target_path = config$settings$paths$pilot_database), "fora do projeto")
       link <- config$path("links/pilot")
       dir.create(dirname(link))
       testthat::expect_true(file.symlink(file.path(outside, "pilot"), link))
-      config$settings$paths$pilot_database <- "links/pilot/pilot.sqlite"
-      testthat::expect_error(DatabaseManager$new(config, pilot = TRUE), "dentro do projeto")
+      testthat::expect_error(DatabaseManager$new(config, pilot = TRUE,
+        target_path = file.path(link, "latest")), "fora do projeto")
       testthat::expect_identical(readLines(protected), "protected")
-      testthat::expect_identical(readLines(latest$target), "latest")
+      testthat::expect_identical(readLines(file.path(config$path(current$path), "latest.marker")), "latest")
     }),
     pilot_limits = function() testthat::test_that("tetos do piloto limitam operações e preservam critérios", {
       fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
@@ -1180,44 +1330,31 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       testthat::expect_false(grepl("github_limit", site_state$provenance, fixed = TRUE))
       rendered_source <- paste(readLines(fixture$config$path("index.qmd"), warn = FALSE), collapse = "\n")
       testthat::expect_match(rendered_source, "Repositórios com menções a leis")
-      testthat::expect_match(rendered_source, "Privacy by design: Aligning GDPR")
+      testthat::expect_match(rendered_source, "Privacy by design: aligning GDPR")
       testthat::expect_false(grepl("Discussões únicas com evidência legal", rendered_source, fixed = TRUE))
       summary_text <- paste(readLines(fixture$config$path("site/summary.json"), warn = FALSE), collapse = "\n")
       testthat::expect_false(grepl("legal_discussions|models|datasets", summary_text, perl = TRUE))
 
-      db_paths <- list(github = fixture$config$database_path("github"),
-        huggingface = fixture$config$database_path("huggingface"))
-      dir.create(dirname(db_paths$github), recursive = TRUE, showWarnings = FALSE)
-      store <- AuditStore$new(db_paths$github, fixture$config)
-      journal <- CollectionJournal$new(fixture$config)
-      store$start("github", pilot = FALSE); store$finish("completed")
-      journal$record("github", store$run_id, "completed", fixture$config)
-      github_run_id <- store$run_id
-      store$close()
-      testthat::expect_error(source$lock_official(db_paths, complete_run = TRUE), "huggingface")
-      testthat::expect_identical(source$select()$source, "pilot")
-
-      store <- AuditStore$new(db_paths$huggingface, fixture$config)
-      store$start("huggingface", pilot = FALSE); store$finish("completed")
-      journal$record("huggingface", store$run_id, "completed", fixture$config)
-      store$close()
-      source$lock_official(db_paths, complete_run = TRUE)
+      official <- private$factory$complete_catalog(fixture)
+      db_paths <- official$paths
+      github_run_id <- official$github_run_id
+      source$lock_official(db_paths, complete_run = TRUE, huggingface_generation = official$generation)
       selected <- source$select()
       testthat::expect_identical(selected$source, "official")
       testthat::expect_identical(names(selected$record$snapshots), c("github", "huggingface"))
-      testthat::expect_true(all(file.exists(unlist(selected$paths))))
-      official_paths <- selected$paths
-      failed_path <- fixture$config$path("inputs/data/later-partial.sqlite")
-      failed_store <- AuditStore$new(failed_path, fixture$config)
-      failed_store$start("huggingface"); failed_store$finish("completed")
-      journal$record("huggingface", failed_store$run_id, "completed", fixture$config)
-      failed_store$close()
-      testthat::expect_error(source$lock_official(db_paths, complete_run = TRUE), "huggingface")
-      testthat::expect_identical(source$select()$paths, official_paths)
+      testthat::expect_identical(selected$record$run_ids$github, github_run_id)
+      testthat::expect_true(all(dir.exists(unlist(selected$paths))))
+
+      catalog <- CollectionCatalog$new(fixture$config)
+      failed_attempt <- catalog$begin("github", "full")
+      catalog$mark_attempt("github", failed_attempt$id, "failed")
+      testthat::expect_error(source$lock_official(db_paths, complete_run = TRUE,
+        huggingface_generation = official$generation), "última tentativa")
+      testthat::expect_error(source$select(), "última tentativa")
       before <- readBin(pilot_path, "raw", n = file.info(pilot_path)$size)
       pilot$collected$finished <- "2026-10-20T00:00:00Z"
       testthat::expect_false(source$update_pilot(pilot))
-      testthat::expect_identical(source$select()$source, "official")
+      testthat::expect_error(source$select(), "última tentativa")
       testthat::expect_identical(readBin(pilot_path, "raw", n = file.info(pilot_path)$size), before)
       state_bytes <- readBin(marker, "raw", n = file.info(marker)$size)
       state <- ProtocolTools$new()$decode(rawToChar(state_bytes))
@@ -1226,11 +1363,15 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       testthat::expect_error(source$select(), "retorno ao piloto")
       writeBin(state_bytes, marker)
 
-      testthat::expect_true(all(file.remove(unlist(official_paths, use.names = FALSE))))
+      replacement <- private$factory$complete_catalog(fixture)
+      source$lock_official(replacement$paths, complete_run = TRUE,
+        huggingface_generation = replacement$generation)
+      selected <- source$select()
+      testthat::expect_true(all(unlink(unlist(selected$paths, use.names = FALSE), recursive = TRUE) == 0L))
       testthat::expect_error(source$select(), "não retornará ao piloto")
       marker_data <- ProtocolTools$new()$decode(paste(readLines(marker), collapse = "\n"))
       testthat::expect_true(isTRUE(marker_data$official_locked))
-      testthat::expect_identical(marker_data$official$run_ids$github, github_run_id)
+      testthat::expect_identical(marker_data$official$run_ids$github, replacement$github_run_id)
     }),
     unavailability = function() testthat::test_that("Discussions desativadas ficam separadas de falhas HTTP", {
       fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
@@ -1297,66 +1438,62 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       rows$relevance[1] <- NA
       testthat::expect_equal(calculator$compute(rows, c("r1", "r2"))$pairs, 3L)
     }),
-    analysis = function() testthat::test_that("análise rejeita última tentativa falha e evidências alteradas", {
+    analysis = function() testthat::test_that("análise usa coleta completa preservada e rejeita evidências alteradas", {
       fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
-      gate <- AnalysisGate$new(fixture$config, fixture$store)
-      testthat::expect_error(gate$verify(), "ausente")
-      journal <- CollectionJournal$new(fixture$config)
-      for (platform in c("github", "huggingface")) {
-        fixture$store$start(platform)
-        if (platform == "github") {
-          fixture$store$problem("search_empty_second", "GDPR", "Intervalo sem itens verificáveis")
-          fixture$store$problem("http_failure", "https://api.github.com", "HTTP 503", resolved = TRUE)
-        }
-        fixture$store$response(paste0("https://example/", platform), private$factory$response(), 1L)
-        status <- fixture$store$finish()
-        journal$record(platform, fixture$store$run_id, status, fixture$config)
-      }
+      official <- private$factory$complete_catalog(fixture)
+      stores <- PlatformStores$new(lapply(official$paths, function(path)
+        AuditStore$new(path, fixture$config)))
+      on.exit(stores$close(), add = TRUE)
+      github <- stores$for_platform("github")
+      github$run_id <- official$github_run_id
+      gate <- AnalysisGate$new(fixture$config, stores, official$generation)
       testthat::expect_silent(gate$verify())
-      testthat::expect_equal(fixture$store$query("SELECT COUNT(*) n FROM problems WHERE resolved=0")$n, 1L)
-      DBI::dbExecute(fixture$store$connection, "UPDATE problems SET resolved=1 WHERE code='search_empty_second'")
+      github$problem("search_empty_second", "GDPR", "Intervalo sem itens verificáveis")
+      github$problem("http_failure", "https://api.github.com", "HTTP 503", resolved = TRUE)
+      result <- private$factory$response()
+      github$response("https://example/github", result, 1L)
+      response_record <- github$query("SELECT path FROM responses WHERE run_id=?", list(official$github_run_id))
       testthat::expect_silent(gate$verify())
-      DBI::dbExecute(fixture$store$connection, "UPDATE problems SET resolved=0 WHERE code='http_failure'")
-      testthat::expect_silent(gate$verify())
-      DBI::dbExecute(fixture$store$connection, "UPDATE problems SET resolved=1 WHERE code='http_failure'")
-      testthat::expect_silent(gate$verify())
-      exported <- AnalysisExporter$new(fixture$config, fixture$store)$run()
+      testthat::expect_equal(github$query("SELECT COUNT(*) n FROM problems WHERE resolved=0")$n, 1L)
+      exporter <- AnalysisExporter$new(fixture$config, stores)
+      exported <- exporter$run(NULL, NULL, official$generation)
       testthat::expect_true(file.exists(file.path(exported$path, "coding.csv")))
       testthat::expect_equal(nrow(exported$sample), 0L)
       reviewed <- fixture$config$path("inputs/final/coding-reviewed.csv")
       dir.create(dirname(reviewed), recursive = TRUE, showWarnings = FALSE)
       writeLines("reviewed", reviewed)
-      AnalysisExporter$new(fixture$config, fixture$store)$run()
+      exporter$run(NULL, NULL, official$generation)
       testthat::expect_identical(readLines(reviewed), "reviewed")
       previous <- list.dirs(fixture$config$path("inputs/final/archive"), recursive = FALSE, full.names = TRUE)
       testthat::expect_length(previous, 1L)
       testthat::expect_true(file.exists(file.path(previous, "coding.csv")))
+
+      journal <- CollectionJournal$new(fixture$config)
+      catalog <- CollectionCatalog$new(fixture$config)
+      failed_attempt <- catalog$begin("github", "full")
+      catalog$mark_attempt("github", failed_attempt$id, "failed")
       journal$record("github", "new-failed", "failed", fixture$config)
-      testthat::expect_error(gate$verify(), "última tentativa")
-      run <- fixture$store$query("SELECT run_id FROM runs WHERE platform='github'")$run_id
-      journal$record("github", run, "completed", fixture$config)
-      raw_path <- fixture$config$path(fixture$store$query("SELECT path FROM responses LIMIT 1")$path)
+      testthat::expect_false(catalog$latest_attempt_complete("github"))
+      testthat::expect_true(catalog$latest_collection_complete("github"))
+      testthat::expect_silent(gate$verify())
+      journal$record("github", official$github_run_id, "completed", fixture$config)
+      raw_path <- fixture$config$path(response_record$path[[1L]])
       writeLines("tampered", raw_path)
       testthat::expect_error(gate$verify(), "alterada")
     }),
     pipeline = function() testthat::test_that("coleta, amostra e planilhas funcionam juntas com dados simulados", {
-      fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
-      mock <- MockHubTransport$new(private$factory)
-      journal <- CollectionJournal$new(fixture$config)
-      gh <- private$factory$http(fixture, "github", mock$perform)
-      GitHubCollector$new(fixture$config, fixture$store, gh)$run()
-      github_status <- fixture$store$finish()
-      journal$record("github", fixture$store$run_id, github_status, fixture$config)
-      fixture$config$osi$licenses <- Filter(function(x) x$id %in% c("MIT", "Apache-2.0"), fixture$config$osi$licenses)
-      hf <- private$factory$http(fixture, "huggingface", mock$perform)
-      HuggingFaceCollector$new(fixture$config, fixture$store, hf)$run()
-      journal$record("huggingface", fixture$store$run_id, "completed", fixture$config)
-      testthat::expect_silent(AnalysisGate$new(fixture$config, fixture$store)$verify())
-      result <- AnalysisExporter$new(fixture$config, fixture$store)$run()
+      fixture <- private$application_fixture(c("MIT", "Apache-2.0"))
+      on.exit(unlink(fixture$root, recursive = TRUE), add = TRUE)
+      capture.output(fixture$app$run("--github"))
+      capture.output(fixture$app$run("--huggingface"))
+      result <- NULL
+      invisible(capture.output(result <- fixture$app$run("--analyze")))
       coding <- utils::read.csv(file.path(result$path, "coding.csv"), colClasses = "character")
       testthat::expect_equal(nrow(coding), 10L)
       testthat::expect_equal(nrow(result$sample), 18L)
-      testthat::expect_equal(fixture$store$query("SELECT COUNT(*) n FROM problems WHERE code='search_empty_second' AND resolved=0")$n, 0L)
+      github <- AuditStore$new(fixture$config$database_path("github"), fixture$config, readonly = TRUE)
+      on.exit(github$close(), add = TRUE)
+      testthat::expect_equal(github$query("SELECT COUNT(*) n FROM problems WHERE code='search_empty_second' AND resolved=0")$n, 0L)
       testthat::expect_equal(length(unique(coding$unit_key)), 5L)
       testthat::expect_equal(anyDuplicated(coding[c("unit_key", "reviewer", "codebook_version")]), 0L)
       testthat::expect_true(all(coding$relevance == ""))
@@ -1401,12 +1538,14 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       testthat::expect_error(app$run(c("--github", "--huggingface")), "apenas uma")
       testthat::expect_error(app$run(c("--pilot", "--github")), "apenas uma")
       testthat::expect_error(app$run("--no-site"), "Opção inválida")
-      testthat::expect_error(app$run("--analyze"), "ausente")
+      testthat::expect_error(app$run("--analyze"), "coleta completa")
       app$run("--huggingface")
       testthat::expect_false(file.exists(file.path(root, "outputs/metadata/site-failure.txt")))
       app$run("--github")
       config <- ProjectConfig$new(root)
-      paths <- list(github = config$database_path("github"), huggingface = config$database_path("huggingface"))
+      generation <- HuggingFaceCollectionManifest$new(config)$read()
+      snapshot <- HuggingFaceSnapshotBuilder$new(config)$build(generation)
+      paths <- list(github = config$database_path("github"), huggingface = snapshot$path)
       gh_store <- AuditStore$new(paths$github, config)
       hf_store <- AuditStore$new(paths$huggingface, config)
       testthat::expect_equal(sum(hf_store$counts()$legal_discussions$n), 4L)
@@ -1426,12 +1565,13 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       testthat::expect_identical(digest::digest(file = file.path(analysis_path, "independent-input.csv"), algo = "sha256", serialize = FALSE), coding_hash)
       testthat::expect_identical(digest::digest(file = file.path(analysis_path, "consensus-input.csv"), algo = "sha256", serialize = FALSE), consensus_hash)
       path <- paths$github
-      hash <- digest::digest(file = path, algo = "sha256", serialize = FALSE)
+      hash <- private$parquet_directory_hash(path)
       failure <- TRUE
-      failed_output <- capture.output(app$run("--github"))
-      testthat::expect_match(paste(failed_output, collapse = "\n"), "pendente.*inconclusivo")
-      testthat::expect_false(identical(digest::digest(file = path, algo = "sha256", serialize = FALSE), hash))
-      capture.output(app$run("--analyze"))
+      failed_output <- tryCatch(capture.output(app$run("--github")), error = function(error) conditionMessage(error))
+      testthat::expect_match(paste(failed_output, collapse = "\n"), "Coleta GitHub incompleta:.*banco oficial anterior preservado")
+      testthat::expect_identical(private$parquet_directory_hash(path), hash)
+      analysis_output <- capture.output(app$run("--analyze"))
+      testthat::expect_true(any(grepl("CSVs e amostra preparados em:", analysis_output, fixed = TRUE)))
       testthat::expect_false(dir.exists(file.path(root, ".run-lock/github")))
       testthat::expect_false(dir.exists(file.path(root, ".run-lock/huggingface")))
       unlink(c(coding_input, consensus_input))
@@ -1441,6 +1581,7 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       inject_gap <- TRUE
       run_output <- capture.output(app$run("--run"))
       inject_gap <- FALSE
+      path <- config$database_path("github")
       testthat::expect_true(gap_recorded)
       testthat::expect_match(paste(run_output, collapse = "\n"), "Recuperação final do GitHub")
       gap_store <- AuditStore$new(path, config)
@@ -1450,29 +1591,146 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       gap_store$close()
       testthat::expect_true(file.exists(config$path("inputs/final/collection/coding.csv")))
       testthat::expect_equal(nrow(utils::read.csv(config$path("inputs/final/collection/sample.csv"))), 18L)
-      hash <- digest::digest(file = path, algo = "sha256", serialize = FALSE)
+      hash <- private$parquet_directory_hash(path)
       failure <- TRUE
-      failed_output <- capture.output(app$run("--run"))
-      testthat::expect_match(paste(failed_output, collapse = "\n"), "pendente.*inconclusivo")
-      testthat::expect_false(identical(digest::digest(file = path, algo = "sha256", serialize = FALSE), hash))
+      failed_output <- tryCatch(capture.output(app$run("--run")), error = function(error) conditionMessage(error))
+      testthat::expect_match(paste(failed_output, collapse = "\n"), "Coleta GitHub incompleta:.*banco oficial anterior preservado")
+      testthat::expect_identical(private$parquet_directory_hash(path), hash)
       testthat::expect_gt(nrow(utils::read.csv(config$path("inputs/final/collection/sample.csv"))), 0L)
       testthat::expect_false(dir.exists(file.path(root, ".run-lock/github")))
       testthat::expect_false(dir.exists(file.path(root, ".run-lock/huggingface")))
-      hash <- digest::digest(file = path, algo = "sha256", serialize = FALSE)
+      hash <- private$parquet_directory_hash(path)
       failure <- FALSE
       unlink(file.path(root, "outputs/metadata/site-failure.txt"))
       output <- capture.output(app$run("--pilot"))
       testthat::expect_match(paste(output, collapse = "\n"), "\\[1/2\\] Coleta GitHub")
       testthat::expect_match(paste(output, collapse = "\n"), "Busca 1/7: GDPR")
       testthat::expect_false(file.exists(file.path(root, "outputs/metadata/site-failure.txt")))
-      testthat::expect_true(file.exists(config$path(config$settings$paths$pilot_database)))
-      testthat::expect_true(file.exists(config$path("inputs/data/pilot/summary.json")))
-      testthat::expect_identical(sort(jsonlite::fromJSON(config$path("inputs/data/pilot/summary.json"))$runs$platform), c("github", "huggingface"))
+      pilot_latest <- CollectionCatalog$new(config)$latest("pilot")
+      testthat::expect_true(dir.exists(CollectionCatalog$new(config)$resolve_path(pilot_latest$path)))
+      pilot_summary_path <- config$path(file.path(config$settings$paths$parquet, "pilot", "summary.json"))
+      testthat::expect_true(file.exists(pilot_summary_path))
+      pilot_runs <- jsonlite::fromJSON(pilot_summary_path)$runs
+      testthat::expect_equal(sum(pilot_runs$platform == "github"), 1L)
+      testthat::expect_equal(sum(pilot_runs$platform == "huggingface"), 4L)
+      testthat::expect_setequal(pilot_runs$type[pilot_runs$platform == "huggingface"],
+        c("model", "dataset", "space", "kernel"))
       testthat::expect_true(file.exists(config$path("inputs/data/latest-collection-github.json")))
       testthat::expect_true(file.exists(config$path("inputs/data/latest-collection-huggingface.json")))
       testthat::expect_identical(list.dirs(file.path(root, "outputs"), recursive = FALSE, full.names = FALSE), c("metadata", "reports", "tables"))
-      testthat::expect_identical(digest::digest(file = path, algo = "sha256", serialize = FALSE), hash)
+      testthat::expect_identical(private$parquet_directory_hash(path), hash)
     }),
+    huggingface_orchestration = function() {
+      testthat::test_that("coleta completa HF executa os quatro tipos em sequência", {
+        fixture <- private$application_fixture(); on.exit(unlink(fixture$root, recursive = TRUE), add = TRUE)
+        app <- fixture$app
+        capture.output(app$run("--huggingface"))
+        manifest <- HuggingFaceCollectionManifest$new(fixture$config)$read()
+        testthat::expect_setequal(names(manifest$types), c("model", "dataset", "space", "kernel"))
+        requests <- fixture$requests()
+        listings <- requests[grepl("https://huggingface.co/api/(models|datasets|spaces|kernels)\\?", requests)]
+        observed <- unique(sub(".*https://huggingface.co/api/([^?/]+).*", "\\1", listings))
+        testthat::expect_identical(observed, c("models", "datasets", "spaces", "kernels"))
+        for (type in names(manifest$types)) {
+          store <- AuditStore$new(fixture$config$path(manifest$types[[type]]$path), fixture$config, readonly = TRUE)
+          testthat::expect_identical(store$query("SELECT type FROM runs ORDER BY rowid DESC LIMIT 1")$type, type)
+          testthat::expect_identical(store$query("SELECT status FROM runs ORDER BY rowid DESC LIMIT 1")$status, "completed")
+          store$close()
+        }
+      })
+      testthat::test_that("falha da nova geração preserva a geração ativa", {
+        fixture <- private$application_fixture(); on.exit(unlink(fixture$root, recursive = TRUE), add = TRUE)
+        capture.output(fixture$app$run("--huggingface"))
+        manifest_path <- fixture$config$path(file.path(fixture$config$settings$paths$huggingface_database,
+          "collection-manifest.json"))
+        original_hash <- digest::digest(file = manifest_path, algo = "sha256", serialize = FALSE)
+        fixture$set_failure("kernel")
+        testthat::expect_error(capture.output(fixture$app$run("--huggingface")))
+        testthat::expect_identical(digest::digest(file = manifest_path, algo = "sha256", serialize = FALSE), original_hash)
+        testthat::expect_identical(HuggingFaceCollectionManifest$new(fixture$config)$read()$generation,
+          jsonlite::fromJSON(manifest_path, simplifyVector = FALSE)$generation)
+      })
+      testthat::test_that("comando específico só substitui seu tipo", {
+        fixture <- private$application_fixture(); on.exit(unlink(fixture$root, recursive = TRUE), add = TRUE)
+        capture.output(fixture$app$run("--huggingface"))
+        before <- HuggingFaceCollectionManifest$new(fixture$config)$read()
+        fixture$clear_requests()
+        capture.output(fixture$app$run("--huggingface-dataset"))
+        after <- HuggingFaceCollectionManifest$new(fixture$config)$read()
+        testthat::expect_identical(after$types$model$path, before$types$model$path)
+        testthat::expect_identical(after$types$space$path, before$types$space$path)
+        testthat::expect_identical(after$types$kernel$path, before$types$kernel$path)
+        testthat::expect_false(identical(after$types$dataset$run_id, before$types$dataset$run_id))
+        requests <- fixture$requests()
+        listing <- requests[grepl("https://huggingface.co/api/(models|datasets|spaces|kernels)\\?", requests)]
+        testthat::expect_true(length(listing) > 0L)
+        testthat::expect_true(all(grepl("/api/datasets\\?", listing)))
+      })
+    },
+    analysis_requires_typed_huggingface = function() testthat::test_that(
+      "análise exige GitHub e os quatro tipos HF compatíveis", {
+        fixture <- private$application_fixture(); on.exit(unlink(fixture$root, recursive = TRUE), add = TRUE)
+        capture.output(fixture$app$run("--github"))
+        capture.output(fixture$app$run("--huggingface"))
+        analysis_path <- fixture$config$path(fixture$config$settings$paths$analysis)
+        dir.create(analysis_path, recursive = TRUE)
+        sentinel <- file.path(analysis_path, "sentinel.txt")
+        writeLines("preservar", sentinel)
+        original_hash <- digest::digest(file = sentinel, algo = "sha256", serialize = FALSE)
+        manifest_path <- fixture$config$path(file.path(fixture$config$settings$paths$huggingface_database,
+          "collection-manifest.json"))
+        original_manifest <- readLines(manifest_path, warn = FALSE)
+        manifest <- jsonlite::fromJSON(manifest_path, simplifyVector = FALSE)
+        manifest$types$kernel <- NULL
+        writeLines(ProtocolTools$new()$json(manifest), manifest_path)
+        testthat::expect_error(capture.output(fixture$app$run("--analyze")), "kernel")
+        testthat::expect_identical(digest::digest(file = sentinel, algo = "sha256", serialize = FALSE), original_hash)
+        writeLines(original_manifest, manifest_path)
+        manifest <- jsonlite::fromJSON(manifest_path, simplifyVector = FALSE)
+        manifest$types$kernel$status <- "failed"
+        writeLines(ProtocolTools$new()$json(manifest), manifest_path)
+        testthat::expect_error(capture.output(fixture$app$run("--analyze")), "kernel")
+        testthat::expect_identical(digest::digest(file = sentinel, algo = "sha256", serialize = FALSE), original_hash)
+        writeLines(original_manifest, manifest_path)
+        model <- AuditStore$new(fixture$config$path(manifest$types$model$path), fixture$config, readonly = TRUE)
+        raw_path <- fixture$config$path(model$query("SELECT path FROM responses LIMIT 1")$path[[1L]])
+        model$close()
+        writeBin(charToRaw("corrompido"), raw_path)
+        testthat::expect_error(capture.output(fixture$app$run("--analyze")), "Evidência bruta alterada")
+        testthat::expect_identical(digest::digest(file = sentinel, algo = "sha256", serialize = FALSE), original_hash)
+        unlink(fixture$config$database_path("github"), recursive = TRUE)
+        testthat::expect_error(capture.output(fixture$app$run("--analyze")), "github|GitHub")
+        testthat::expect_identical(digest::digest(file = sentinel, algo = "sha256", serialize = FALSE), original_hash)
+      }),
+    application_fixture = function(license_ids = "MIT") {
+      root <- tempfile("privacy-hf-generation-"); dir.create(root)
+      file.copy(private$config$path("config"), root, recursive = TRUE)
+      config <- ProjectConfig$new(root)
+      osi <- config$osi
+      osi$licenses <- Filter(function(item) item$id %in% license_ids, osi$licenses)
+      writeLines(ProtocolTools$new()$json(osi), config$path("config/osi-licenses.json"))
+      config <- ProjectConfig$new(root)
+      requests <- character(); failure <- NULL
+      mock <- MockHubTransport$new(private$factory)
+      factory <- function(platform, current_config, store) {
+        now <- 0
+        transport <- function(url, headers, timeout) {
+          requests <<- c(requests, url)
+          if (!is.null(failure) && grepl(paste0("/api/", failure, "\\?"), url)) {
+            return(private$factory$response(status = 503L))
+          }
+          mock$perform(url, headers, timeout)
+        }
+        HttpClient$new(platform, current_config, store, transport,
+          function() now, function(seconds) now <<- now + seconds)
+      }
+      list(root = root, config = config,
+        app = ProjectApplication$new(root, private$environment, factory),
+        requests = function() requests,
+        clear_requests = function() requests <<- character(),
+        set_failure = function(type) failure <<- c(model = "models", dataset = "datasets",
+          space = "spaces", kernel = "kernels")[[type]])
+    },
     progress = function() {
       private$progress_times()
       private$progress_terminal()
@@ -1591,10 +1849,11 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       app <- ProjectApplication$new(root, private$environment, factory, progress, started = -120)
       app$run("--run")
       text <- paste(output, collapse = "")
-      testthat::expect_match(text, "\\[1/4\\] Coleta GitHub")
-      testthat::expect_match(text, "\\[2/4\\] Coleta Hugging Face")
-      testthat::expect_match(text, "\\[3/4\\] Preparação dos CSVs e amostra")
-      testthat::expect_match(text, "\\[4/4\\] Geração do site")
+      testthat::expect_match(text, "\\[1/7\\] Coleta GitHub")
+      testthat::expect_match(text, "\\[2/7\\] Coleta Hugging Face: model")
+      testthat::expect_match(text, "\\[5/7\\] Coleta Hugging Face: kernel")
+      testthat::expect_match(text, "\\[6/7\\] Preparação dos CSVs e amostra")
+      testthat::expect_match(text, "\\[7/7\\] Geração do site")
       testthat::expect_match(tail(output, 1L), "Execução concluída.*Total: 00:02:")
       testthat::expect_match(text, "Site gerado:")
       testthat::expect_false(grepl("Mensagem interna", text))

@@ -12,41 +12,103 @@ HuggingFaceCollector <- R6::R6Class("HuggingFaceCollector",
       private$tools <- ProtocolTools$new()
       private$time <- TimePolicy$new(config$settings$protocol$cutoff)
     },
-    run = function() {
-      private$store$start("huggingface", private$pilot)
-      for (type in c("model", "dataset", "space", "kernel")) private$collect_type(type)
-      private$store$finish()
+    run = function(type = NULL, resume = TRUE) {
+      types <- if (is.null(type)) c("model", "dataset", "space", "kernel") else type
+      if (!length(types) || any(!vapply(types, private$valid_type, logical(1)))) {
+        stop("Informe um tipo Hugging Face válido: model, dataset, space ou kernel.", call. = FALSE)
+      }
+      for (selected in types) {
+        status <- private$run_type(selected, resume)
+        if (status != "completed") return(invisible(status))
+      }
+      invisible("completed")
     }
   ),
   private = list(
     config = NULL, store = NULL, pilot = FALSE, client = NULL, policy = NULL,
     ai = NULL, matcher = NULL, tools = NULL, time = NULL, progress = NULL,
-    collect_type = function(type) {
-      progress <- list(seen = new.env(parent = emptyenv()), discovered = 0L, processed = 0L)
+    valid_type = function(type) length(type) == 1L && is.character(type) && !is.na(type) &&
+      type %in% c("model", "dataset", "space", "kernel"),
+    run_type = function(type, resume) {
+      private$store$start("huggingface", private$pilot, type = type, resume = resume)
+      status <- private$collect_status(type, resume)
+      private$store$finish(status)
+      status
+    },
+    collect_status = function(type, resume) {
+      tryCatch(if (private$collect_type(type, resume)) "completed" else "partial",
+        error = function(error) {
+          tryCatch(private$store$finish("failed"), error = function(finish_error) NULL)
+          stop(error)
+        })
+    },
+    collect_type = function(type, resume) {
+      progress <- new.env(parent = emptyenv())
+      progress$seen <- new.env(parent = emptyenv())
+      progress$discovered <- 0L
+      progress$processed <- 0L
       maximum <- private$config$limit("hf_discovered_per_type", private$pilot)
       label <- c(model = "modelos", dataset = "datasets", space = "Spaces", kernel = "Kernels")[[type]]
       private$progress$scope(paste("Tipo:", label), label, timer = "Tipo")
       licenses <- if (type == "space") list(NULL) else private$config$osi$licenses
+      complete <- private$collect_scopes(type, licenses, progress, maximum, label, resume)
+      if (complete) private$progress$report(paste("Coleta de", label, "concluída"), counts = FALSE) else {
+        private$progress$report(paste("Coleta de", label, "parcial"), counts = FALSE)
+      }
+      complete
+    },
+    collect_scopes = function(type, licenses, progress, maximum, label, resume) {
       for (license in licenses) {
         if (progress$discovered >= maximum) break
         scope <- if (is.null(license)) paste(label, "| listagem geral") else paste(label, "| licença:", license$id)
         private$progress$activity("Descobrindo projetos", scope)
-        private$client$walk_discovery(type, if (is.null(license)) NULL else license$hf_filter, function(item) {
-          progress <<- private$process_items(list(item), progress, type, maximum)
-          progress$discovered < maximum
-        })
+        if (!private$collect_scope(type, license, progress, maximum, scope, resume)) return(FALSE)
       }
-      private$progress$report(paste("Coleta de", label, "concluída"), counts = FALSE)
+      TRUE
     },
-    process_items = function(items, progress, type, maximum) {
-      for (item in items) {
-        if (progress$discovered >= maximum) break
-        progress <- private$process_item(item, progress, type)
+    collect_scope = function(type, license, progress, maximum, label, resume) {
+      scope <- private$scope_key(type, license)
+      state <- if (resume) private$store$checkpoint_state(type, scope) else
+        list(cursor = NULL, item_key = NULL, complete = FALSE)
+      if (state$complete) return(TRUE)
+      cursor <- if (identical(state$cursor, "__complete__")) NULL else state$cursor
+      resume_item <- state$item_key
+      checkpoint <- function(event) {
+        if (event$event == "page_complete") resume_item <<- NULL
+        private$save_checkpoint(type, scope, event, resume_item)
       }
-      progress
+      private$client$walk_discovery(type, if (is.null(license)) NULL else license$hf_filter,
+        function(item) {
+          id <- private$item_id(item)
+          if (!is.null(resume_item) && identical(id, resume_item)) {
+            resume_item <<- NULL
+            return(TRUE)
+          }
+          if (!is.null(resume_item)) return(TRUE)
+          private$process_item(item, progress, type)
+          progress$discovered < maximum
+        }, checkpoint = checkpoint, resume_cursor = cursor)
+      private$store$checkpoint_state(type, scope)$complete
+    },
+    scope_key = function(type, license) paste("discovery", type,
+      if (is.null(license)) "all" else license$id, sep = ":"),
+    item_id = function(item) private$tools$scalar(item$id, private$tools$scalar(item$modelId)),
+    save_checkpoint = function(type, scope, event, resume_item) {
+      if (event$event == "page_start") return(invisible(NULL))
+      if (event$event == "item") {
+        id <- private$item_id(event$item)
+        if (!is.null(id) && nzchar(id) && is.null(resume_item)) {
+          private$store$checkpoint(type, scope, event$cursor, id)
+        }
+      } else if (event$event == "page_complete") {
+        private$store$checkpoint(type, scope, event$cursor)
+      } else if (event$event %in% c("complete", "stopped")) {
+        private$store$checkpoint(type, scope, "__complete__")
+      }
+      invisible(NULL)
     },
     process_item = function(item, progress, type) {
-      id <- private$tools$scalar(item$id, private$tools$scalar(item$modelId))
+      id <- private$item_id(item)
       if (!nzchar(id)) {
         private$store$problem("invalid_repository_response", "Hugging Face discovery",
           "Projeto sem identificador; item descartado")
@@ -55,12 +117,21 @@ HuggingFaceCollector <- R6::R6Class("HuggingFaceCollector",
       if (exists(id, progress$seen, inherits = FALSE)) return(progress)
       progress$seen[[id]] <- TRUE
       progress$discovered <- progress$discovered + 1L
-      repo <- private$repository(type, item)
-      if (is.null(repo) || repo$status != "eligible") return(progress)
+      repo_key <- private$tools$key("huggingface", type, id)
+      repo <- private$store$repository_record(repo_key)
+      if (is.null(repo)) repo <- private$repository(type, item)
+      if (is.null(repo)) return(progress)
+      complete <- private$store$checkpoint_state(type, paste0("repo:", repo_key))$complete
+      if (complete) return(progress)
+      if (repo$status != "eligible") {
+        private$store$checkpoint(type, paste0("repo:", repo_key), "__complete__")
+        return(progress)
+      }
       eligible_limit <- private$config$limit("hf_eligible_per_type", private$pilot)
       if (progress$processed < eligible_limit && private$discussions(repo)) {
         progress$processed <- progress$processed + 1L
       }
+      private$store$checkpoint(type, paste0("repo:", repo_key), "__complete__")
       progress
     },
     repository = function(type, item) {
