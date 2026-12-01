@@ -131,7 +131,7 @@ O piloto é uma prévia técnica, não uma estimativa da cobertura, do tempo ou 
 
 ### Coletas completas e comandos por tipo
 
-`--huggingface` sempre cria uma geração nova: executa `model`, `dataset`, `space` e `kernel` em sequência e não incorpora resultados de comandos específicos anteriores. Se qualquer etapa falhar, a geração ativa anterior continua preservada e a tentativa incompleta fica isolada em staging.
+`--huggingface` sempre cria uma geração nova: executa `model`, `dataset`, `space` e `kernel` em sequência e não incorpora resultados de comandos específicos anteriores. Se qualquer etapa falhar, a geração ativa anterior continua preservada e a tentativa incompleta fica visível em `inputs/data/staging/`.
 
 Para avançar ou retomar um tipo isolado, execute o comando correspondente:
 
@@ -202,13 +202,17 @@ A amostra é composta por unidades com evidência legal e estratificada por plat
 | `inputs/data/huggingface/models/<licença>/` | Modelos HF ativos, separados por licença. |
 | `inputs/data/huggingface/datasets/<licença>/` | Datasets HF ativos, separados por licença. |
 | `inputs/data/huggingface/spaces/<licença>/` e `kernels/<licença>/` | Spaces e Kernels HF ativos, separados por licença. |
-| `inputs/data/archive/collections/<hub>/<id>/` | Uma coleta completa anterior por hub; análise usa somente a coleta ativa. |
-| `inputs/data/catalog.json` | Estado de conclusão, geração ativa e histórico retido por plataforma. |
-| `inputs/data/huggingface/collection-manifest.json` | Tipos HF validados que compõem a coleta ativa. |
+| `inputs/archive/pilot/` | Estrutura reservada; o piloto mantém somente a coleta mais recente. |
+| `inputs/archive/github/<id>/` e `inputs/archive/huggingface/<id>/` | Uma coleta completa anterior por hub, mantida localmente e fora do GitHub. |
+| `inputs/data/staging/<plataforma>/<id>/` | Tentativa em andamento ou incompleta; fica visível para acompanhamento e não é usada na análise. |
+| `inputs/catalog.json` | Estado de conclusão, geração ativa e histórico retido por plataforma. |
+| `inputs/final/pilot/` | Resumo derivado da coleta piloto. |
+| `inputs/final/github/` | Diário da coleta GitHub. |
+| `inputs/final/huggingface/` | Diário e manifesto dos tipos HF ativos. |
 | `inputs/data/huggingface/parquet-snapshot.json` | Referências Arrow às quatro pastas de tipo consumidas pela análise. |
-| `inputs/data/latest-collection-*.json` | Registro da execução por plataforma. |
-| `inputs/raw/` | Respostas recebidas das APIs por execução. |
-| `inputs/final/collection/` | População, amostra, planilhas e manifesto da coleta. |
+| `inputs/raw/<plataforma>/` | Respostas recebidas das APIs, separadas por piloto, GitHub e Hugging Face. |
+| `inputs/final/collection/` | População, amostra, planilhas e manifesto combinados para análise. |
+| `inputs/final/archive/` | Versões anteriores dos arquivos de análise, mantidas localmente e fora do GitHub. |
 | `outputs/` | Tabelas, figuras, relatórios e metadados derivados. |
 | `site/` e `_site/` | Fontes do site e saída renderizada pelo Quarto. |
 

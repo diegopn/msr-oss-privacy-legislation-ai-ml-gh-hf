@@ -13,7 +13,7 @@ AnalysisExporter <- R6::R6Class("AnalysisExporter",
       destination <- private$config$path(private$config$settings$paths$analysis)
       parent <- dirname(destination)
       dir.create(parent, recursive = TRUE, showWarnings = FALSE)
-      temporary <- tempfile(".analysis-", parent)
+      temporary <- tempfile("staging-analysis-", parent)
       dir.create(temporary)
       on.exit(unlink(temporary, recursive = TRUE), add = TRUE)
       sources <- private$builder$sources(sampled$sample)
@@ -98,7 +98,7 @@ AnalysisExporter <- R6::R6Class("AnalysisExporter",
     tables = function(files) {
       destination <- private$config$path("outputs/tables/rq3")
       dir.create(dirname(destination), recursive = TRUE, showWarnings = FALSE)
-      temporary <- tempfile(".rq3-", dirname(destination))
+      temporary <- tempfile("staging-rq3-", dirname(destination))
       dir.create(temporary)
       for (name in names(files)) files[[name]]$stage_codebook_version <- rep(private$config$stages$version, nrow(files[[name]]))
       private$write_csv(files, temporary)

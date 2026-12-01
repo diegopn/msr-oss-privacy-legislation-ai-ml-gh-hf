@@ -29,8 +29,9 @@ GitHubCollector <- R6::R6Class("GitHubCollector",
           private$progress$report(paste("Busca", term, "concluída; resultados examinados:", received), counts = FALSE)
         }
       }
-      if (!private$pilot) private$recover_pending()
-      status <- if (nrow(private$store$pending_recovery_items()) == 0L) "completed" else "partial"
+      private$recover_pending()
+      pending <- nrow(private$store$pending_recovery_items())
+      status <- if (private$pilot || pending == 0L) "completed" else "partial"
       private$store$finish(status)
       invisible(status)
     }
@@ -180,7 +181,8 @@ GitHubCollector <- R6::R6Class("GitHubCollector",
       private$store$update_recovery_problems(item_key, TRUE)
       result <- tryCatch(private$store$with_recovery_item(row$kind[[1L]], item_key, payload, function() {
         if (identical(row$kind[[1L]], "search_window")) {
-          private$search$recover(payload, private$issue, Inf)
+          limit <- if (private$pilot) private$config$limit("github_results_per_term", TRUE) else Inf
+          private$search$recover(payload, private$issue, limit)
           TRUE
         } else if (identical(row$kind[[1L]], "issue")) {
           item <- payload$item

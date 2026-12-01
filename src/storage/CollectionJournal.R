@@ -1,9 +1,11 @@
 CollectionJournal <- R6::R6Class("CollectionJournal",
   public = list(
     initialize = function(config) {
-      data_root <- config$path(config$settings$paths$parquet)
-      private$directories <- stats::setNames(rep(data_root, 2L), c("github", "huggingface"))
-      names(private$directories) <- c("github", "huggingface")
+      final_root <- config$path(config$settings$paths$final)
+      platforms <- c("github", "huggingface")
+      private$directories <- stats::setNames(lapply(platforms, function(platform) {
+        file.path(final_root, platform)
+      }), platforms)
       private$tools <- ProtocolTools$new()
     },
     read = function(platform = NULL) {
@@ -31,6 +33,6 @@ CollectionJournal <- R6::R6Class("CollectionJournal",
     }
   ), private = list(
     directories = NULL, tools = NULL,
-    path = function(platform) file.path(private$directories[[platform]], paste0("latest-collection-", platform, ".json"))
+    path = function(platform) file.path(private$directories[[platform]], "latest-collection.json")
   ),
   lock_objects = TRUE, lock_class = TRUE, cloneable = FALSE)

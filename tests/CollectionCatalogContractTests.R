@@ -9,6 +9,8 @@ CollectionCatalogContractTests <- R6::R6Class("CollectionCatalogContractTests",
       private$hf_type_matrix()
       private$latest_complete_archive()
       private$incomplete_latest_blocks()
+      private$visible_staging_paths()
+      private$parallel_catalog_updates()
     }
   ),
   private = list(
@@ -25,7 +27,8 @@ CollectionCatalogContractTests <- R6::R6Class("CollectionCatalogContractTests",
           attempt <- catalog$begin("github", "full")
           ids <- c(ids, attempt$id)
         testthat::expect_match(attempt$target_path, "/inputs/data/github$")
-        testthat::expect_match(attempt$staging_path, "/inputs/data/\\.staging/github/")
+        testthat::expect_match(attempt$staging_path, "/inputs/data/staging/github/")
+        testthat::expect_false(grepl("/\\.staging/", attempt$staging_path))
         store <- AuditStore$new(attempt$staging_path, config)
         store$start("github")
         store$finish("completed")
@@ -39,7 +42,7 @@ CollectionCatalogContractTests <- R6::R6Class("CollectionCatalogContractTests",
         testthat::expect_identical(catalog$previous("github")$id, ids[[2L]])
       testthat::expect_identical(catalog$latest("github")$path, "inputs/data/github")
       testthat::expect_identical(catalog$previous("github")$path,
-        file.path("inputs/data/archive/collections/github", ids[[2L]]))
+        file.path("inputs/archive/github", ids[[2L]]))
         testthat::expect_true(catalog$latest_attempt_complete("github"))
         completed <- catalog$latest("github")
         attempt <- catalog$begin("github", "full")
@@ -48,7 +51,7 @@ CollectionCatalogContractTests <- R6::R6Class("CollectionCatalogContractTests",
         testthat::expect_true(catalog$latest_collection_complete("github"))
         testthat::expect_identical(catalog$latest("github")$id, completed$id)
         testthat::expect_true(dir.exists(catalog$resolve_path(completed$path)))
-      testthat::expect_false(dir.exists(file.path(config$root, "inputs/data/archive/collections/github", ids[[1L]])))
+      testthat::expect_false(dir.exists(file.path(config$root, "inputs/archive/github", ids[[1L]])))
       for (path in c(catalog$latest("github")$path, catalog$previous("github")$path)) {
         store <- AuditStore$new(catalog$resolve_path(path), config, readonly = TRUE)
         testthat::expect_equal(nrow(store$query("SELECT * FROM runs WHERE platform='github'")), 1L)
@@ -123,7 +126,7 @@ CollectionCatalogContractTests <- R6::R6Class("CollectionCatalogContractTests",
         current <- catalog$activate("huggingface", updated$id)
         testthat::expect_identical(current$path, "inputs/data/huggingface")
         testthat::expect_identical(catalog$previous("huggingface")$path,
-          file.path("inputs/data/archive/collections/huggingface", previous_id))
+          file.path("inputs/archive/huggingface", previous_id))
         testthat::expect_identical(readLines(file.path(config$path(updated$target_type_path), "generation.marker")), "new-model")
         archived <- config$path(file.path(catalog$previous("huggingface")$path, "models", "generation.marker"))
         testthat::expect_identical(readLines(archived), "model")
@@ -142,5 +145,44 @@ CollectionCatalogContractTests <- R6::R6Class("CollectionCatalogContractTests",
         testthat::expect_null(catalog$latest("github"))
         testthat::expect_false(catalog$latest_attempt_complete("github"))
         testthat::expect_error(catalog$activate("github", attempt$id), "não está concluída")
+      }),
+    visible_staging_paths = function() testthat::test_that(
+      "staging fica visível e o catálogo aponta para a pasta que falhou", {
+        root <- tempfile("catalog-visible-staging-"); dir.create(root)
+        on.exit(unlink(root, recursive = TRUE), add = TRUE)
+        config <- ProjectConfig$new(private$config$root)
+        config$root <- root
+        catalog <- CollectionCatalog$new(config)
+        attempt <- catalog$begin("github", "full")
+        testthat::expect_true(file.exists(file.path(root, "inputs/catalog.json")))
+        testthat::expect_false(file.exists(file.path(root, "inputs/data/catalog.json")))
+        testthat::expect_match(attempt$staging_path, "/inputs/data/staging/github/")
+        testthat::expect_false(grepl("/\\.staging/", attempt$staging_path))
+        failed <- paste0(attempt$staging_path, "-failed")
+        testthat::expect_true(file.rename(attempt$staging_path, failed))
+        catalog$mark_attempt("github", attempt$id, "failed")
+        recorded <- catalog$read()$platforms$github$attempt
+        testthat::expect_identical(catalog$resolve_path(recorded$staging_path), failed)
+        replacement <- catalog$begin("github", "full")
+        testthat::expect_false(dir.exists(failed))
+        testthat::expect_true(dir.exists(replacement$staging_path))
+      }),
+    parallel_catalog_updates = function() testthat::test_that(
+      "gravação de um hub preserva a tentativa concorrente do outro", {
+        root <- tempfile("catalog-parallel-"); dir.create(root)
+        on.exit(unlink(root, recursive = TRUE), add = TRUE)
+        config <- ProjectConfig$new(private$config$root)
+        config$root <- root
+        catalog <- CollectionCatalog$new(config)
+        github <- catalog$begin("github", "full")
+        stale <- catalog$read()
+        stale$platforms$github$attempt$status <- "failed"
+        huggingface <- catalog$begin("huggingface", "full")
+        testthat::expect_silent(catalog$.__enclos_env__$private$write_atomic(stale, "github"))
+        current <- catalog$read()
+        testthat::expect_identical(current$platforms$github$attempt$id, github$id)
+        testthat::expect_identical(current$platforms$github$attempt$status, "failed")
+        testthat::expect_identical(current$platforms$huggingface$attempt$id, huggingface$id)
+        testthat::expect_identical(current$platforms$huggingface$attempt$status, "running")
       })
   ), lock_objects = TRUE, lock_class = TRUE, cloneable = FALSE)

@@ -49,7 +49,8 @@ DatabaseManager <- R6::R6Class("DatabaseManager",
     config = NULL, pilot = FALSE, platform = NULL, type = NULL,
     new_staging_path = function() {
       label <- if (is.null(private$type)) private$platform else paste(private$platform, private$type, sep = "-")
-      tempfile(paste0(".staging-", label, "-"), dirname(self$target))
+      root <- private$config$path(file.path(private$config$settings$paths$parquet, "staging"))
+      tempfile(paste0("staging-", label, "-"), root)
     },
     initialize_staging_directory = function() {
       dir.create(dirname(self$target), recursive = TRUE, showWarnings = FALSE)

@@ -226,8 +226,12 @@ AuditStore <- R6::R6Class("AuditStore",
       if (is.character(raw)) raw <- charToRaw(enc2utf8(raw))
       sha <- private$tools$hash(raw)
       root <- private$config$settings$paths$raw
-      if (private$pilot) root <- file.path(root, "pilot")
-      relative <- file.path(root, self$run_id, paste0(sha, ".body"))
+      platform <- if (private$pilot) "pilot" else private$current_platform
+      parts <- c(root, platform)
+      if (!private$pilot && identical(platform, "huggingface") && !is.null(private$current_type)) {
+        parts <- c(parts, private$current_type)
+      }
+      relative <- do.call(file.path, c(as.list(parts), list(self$run_id, paste0(sha, ".body"))))
       path <- private$config$path(relative)
       dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
       if (!file.exists(path)) writeBin(raw, path)
@@ -349,7 +353,7 @@ AuditStore <- R6::R6Class("AuditStore",
       if (!nrow(rows) || is.na(rows[[column]][[1L]])) 1L else as.integer(rows[[column]][[1L]]) + 1L
     },
     problem_recovery_key = function(code, resource, detail, resolved) {
-      if (isTRUE(resolved) || is.null(self$run_id) || private$pilot) return(NULL)
+      if (isTRUE(resolved) || is.null(self$run_id)) return(NULL)
       run <- private$table_store$select("runs", "platform", private$filters(run_id = self$run_id))
       if (nrow(run) != 1L || !identical(run$platform[[1L]], "github")) return(NULL)
       context <- private$recovery_context

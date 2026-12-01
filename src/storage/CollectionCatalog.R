@@ -4,7 +4,7 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
       private$config <- config
       private$tools <- ProtocolTools$new()
       private$root <- config$path(config$settings$paths$parquet)
-      private$path <- file.path(private$root, "catalog.json")
+      private$path <- config$path(config$settings$paths$catalog)
     },
     read = function() {
       if (!file.exists(private$path)) return(private$empty_catalog())
@@ -41,7 +41,7 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
         target_type_path = if (is.null(paths$target_type_path)) NULL else private$relative(paths$target_type_path),
         scopes = scopes, type_paths = type_paths)
       catalog$platforms[[platform]] <- record
-      private$write_atomic(catalog)
+      private$write_atomic(catalog, platform)
       if (platform == "pilot") {
         private$remove_pilot_raw()
         private$remove_pilot_summaries()
@@ -58,7 +58,7 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
       scope <- list(type = type, license = license, status = as.character(status))
       attempt$scopes <- private$replace_scope(attempt$scopes, key, scope)
       catalog$platforms[[platform]]$attempt <- attempt
-      private$write_atomic(catalog)
+      private$write_atomic(catalog, platform)
       invisible(scope)
     },
     register_type_path = function(platform, attempt_id, type, path) {
@@ -68,7 +68,7 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
       expected <- file.path(private$absolute(attempt$target_path), private$type_folder(type))
       attempt$type_paths[[type]] <- private$relative(expected)
       catalog$platforms[[platform]]$attempt <- attempt
-      private$write_atomic(catalog)
+      private$write_atomic(catalog, platform)
       invisible(path)
     },
     mark_attempt = function(platform, attempt_id, status) {
@@ -76,8 +76,13 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
       catalog <- self$read()
       attempt <- private$attempt(catalog, platform, attempt_id)
       attempt$status <- status
+      if (identical(status, "failed") && !is.null(attempt$staging_path)) {
+        staging <- private$absolute(attempt$staging_path)
+        failed <- paste0(staging, "-failed")
+        if (!dir.exists(staging) && dir.exists(failed)) attempt$staging_path <- private$relative(failed)
+      }
       catalog$platforms[[platform]]$attempt <- attempt
-      private$write_atomic(catalog)
+      private$write_atomic(catalog, platform)
       invisible(status)
     },
     activate = function(platform, attempt_id) {
@@ -141,7 +146,7 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
         sample.int(999999L, 1L))
     },
     attempt_paths = function(platform, mode, id, type) {
-      stage <- file.path(private$root, ".staging", platform, id)
+      stage <- file.path(private$root, "staging", platform, id)
       target <- file.path(private$root, switch(platform, github = "github", huggingface = "huggingface", pilot = "pilot"))
       type_path <- if (platform == "huggingface" && mode == "type") file.path(stage, private$type_folder(type)) else NULL
       target_type_path <- if (mode == "type") file.path(target, private$type_folder(type)) else NULL
@@ -196,7 +201,7 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
     save_activation = function(catalog, platform, attempt, record, latest, complete) {
       record$attempt <- if (platform == "huggingface" && !complete) attempt else NULL
       catalog$platforms[[platform]] <- record
-      private$write_atomic(catalog)
+      private$write_atomic(catalog, platform)
       private$remove_unreferenced(catalog, platform)
       invisible(latest)
     },
@@ -304,19 +309,31 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
       invisible(destination)
     },
     archive_current = function(platform, latest, active_path) {
-      destination <- file.path(private$root, "archive", "collections", platform, as.character(latest$id))
+      destination <- file.path(private$config$path(private$config$settings$paths$archive),
+        platform, as.character(latest$id))
       if (dir.exists(destination)) stop("O arquivo da geração anterior já existe; coleta ativa preservada.", call. = FALSE)
       dir.create(dirname(destination), recursive = TRUE, showWarnings = FALSE)
       if (!file.rename(active_path, destination)) stop("Não foi possível arquivar a coleta completa anterior.", call. = FALSE)
+      archived_successfully <- FALSE
+      on.exit(if (!archived_successfully && dir.exists(destination) && !dir.exists(active_path)) {
+        file.rename(destination, active_path)
+      }, add = TRUE)
       archived <- latest
       archived$path <- private$relative(destination)
       if (platform == "huggingface") {
+        manifest_source <- private$config$path(file.path(private$config$settings$paths$huggingface_final,
+          "collection-manifest.json"))
+        manifest_destination <- file.path(destination, "collection-manifest.json")
+        if (file.exists(manifest_source) && !file.copy(manifest_source, manifest_destination)) {
+          stop("Não foi possível arquivar o manifesto Hugging Face anterior.", call. = FALSE)
+        }
         archived$type_paths <- stats::setNames(lapply(private$types, function(type) {
           path <- file.path(destination, private$type_folder(type))
           if (dir.exists(path)) private$relative(path) else NULL
         }), private$types)
         private$rewrite_snapshot_sources(destination, platform, destination)
       }
+      archived_successfully <- TRUE
       archived
     },
     rewrite_snapshot_sources = function(root, platform, source_root) {
@@ -350,7 +367,15 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
         mustWork = FALSE)
       root <- paste0(normalizePath(private$config$root, mustWork = TRUE), "/")
       if (!startsWith(path, root) || basename(path) != "pilot") stop("Caminho de respostas brutas do piloto inválido.", call. = FALSE)
-      if (dir.exists(path) && unlink(path, recursive = TRUE) != 0L) stop("Não foi possível limpar respostas brutas antigas do piloto.", call. = FALSE)
+      if (dir.exists(path)) {
+        entries <- list.files(path, all.files = TRUE, no.. = TRUE, full.names = TRUE)
+        for (entry in entries) if (unlink(entry, recursive = TRUE) != 0L) {
+          stop("Não foi possível limpar respostas brutas antigas do piloto.", call. = FALSE)
+        }
+      }
+      if (!dir.exists(path) && !dir.create(path, recursive = TRUE, showWarnings = FALSE)) {
+        stop("Não foi possível recriar a pasta de respostas brutas do piloto.", call. = FALSE)
+      }
       invisible(TRUE)
     },
     clear_pilot_data = function(path) {
@@ -382,7 +407,7 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
       invisible(TRUE)
     },
     remove_pilot_summaries = function() {
-      paths <- c(file.path(private$config$settings$paths$parquet, "pilot", "summary.json"),
+      paths <- c(private$config$settings$paths$pilot_summary,
         "site/pilot-summary.json")
       root <- paste0(normalizePath(private$config$root, mustWork = TRUE), "/")
       for (relative in paths) {
@@ -433,7 +458,7 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
     },
     remove_unreferenced = function(catalog, platform) {
       keep <- private$collection_references(catalog, platform)
-      root <- file.path(private$root, "archive", "collections", platform)
+      root <- file.path(private$config$path(private$config$settings$paths$archive), platform)
       if (!dir.exists(root)) return(invisible(TRUE))
       private$prune_direct_children(root, keep)
       invisible(TRUE)
@@ -468,12 +493,36 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
       if (grepl("^/|(^|[/\\\\])\\.\\.([/\\\\]|$)", path)) stop("Caminho de catálogo inválido.", call. = FALSE)
       private$config$path(path)
     },
-    write_atomic = function(value) {
-      dir.create(dirname(private$path), recursive = TRUE, showWarnings = FALSE)
-      temporary <- tempfile(".catalog-", dirname(private$path))
-      on.exit(unlink(temporary), add = TRUE)
-      writeLines(private$tools$json(value), temporary, useBytes = TRUE)
-      if (!file.rename(temporary, private$path)) stop("Não foi possível gravar o catálogo de coletas.", call. = FALSE)
-      invisible(private$path)
+    with_write_lock = function(action) {
+      dir.create(private$root, recursive = TRUE, showWarnings = FALSE)
+      lock_path <- file.path(private$root, ".catalog-write-lock")
+      started <- Sys.time()
+      repeat {
+        if (dir.create(lock_path, showWarnings = FALSE)) break
+        elapsed <- as.numeric(difftime(Sys.time(), started, units = "secs"))
+        if (elapsed >= 30) stop("Catálogo ocupado; verifique .catalog-write-lock antes de tentar novamente.",
+                                call. = FALSE)
+        Sys.sleep(0.05)
+      }
+      on.exit(unlink(lock_path, recursive = TRUE), add = TRUE)
+      writeLines(as.character(Sys.getpid()), file.path(lock_path, "pid"))
+      action()
+    },
+    write_atomic = function(value, platform) {
+      if (length(platform) != 1L || !platform %in% private$platforms) {
+        stop("Plataforma inválida para atualizar o catálogo.", call. = FALSE)
+      }
+      private$with_write_lock(function() {
+        current <- self$read()
+        for (other in setdiff(private$platforms, platform)) {
+          value$platforms[[other]] <- current$platforms[[other]]
+        }
+        dir.create(dirname(private$path), recursive = TRUE, showWarnings = FALSE)
+        temporary <- tempfile(".catalog-", dirname(private$path))
+        on.exit(unlink(temporary), add = TRUE)
+        writeLines(private$tools$json(value), temporary, useBytes = TRUE)
+        if (!file.rename(temporary, private$path)) stop("Não foi possível gravar o catálogo de coletas.", call. = FALSE)
+        invisible(private$path)
+      })
     }
   ), lock_objects = TRUE, lock_class = TRUE, cloneable = FALSE)

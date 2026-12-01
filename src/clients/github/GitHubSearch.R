@@ -30,6 +30,7 @@ GitHubSearch <- R6::R6Class("GitHubSearch",
   ),
   private = list(
     http = NULL, config = NULL, store = NULL, tools = NULL, time = NULL, pagination = NULL, count = 0L, terms = NULL, seen = NULL,
+    empty_retry_limit = 3L,
     url = function(from, to, page) {
       phrase <- paste0('"', private$terms, '"', collapse = " OR ")
       if (length(private$terms) > 1L) phrase <- paste0("(", phrase, ")")
@@ -111,7 +112,7 @@ GitHubSearch <- R6::R6Class("GitHubSearch",
         empty <- private$empty_response(from, to, page, first, data, empty_retries)
         if (inherits(empty, "empty_search_page")) return(empty)
         if (!is.null(empty)) {
-          empty_retries <- 1L
+          empty_retries <- empty_retries + 1L
           response <- empty
           next
         }
@@ -126,7 +127,7 @@ GitHubSearch <- R6::R6Class("GitHubSearch",
     },
     empty_response = function(from, to, page, first, data, retries) {
       if (page != 1L || length(data$items) || first$data$total_count == 0L) return(NULL)
-      if (retries > 0L) return(structure(list(), class = "empty_search_page"))
+      if (retries >= private$empty_retry_limit) return(structure(list(), class = "empty_search_page"))
       private$http$progress$activity("Confirmando resultado")
       private$http$get(private$url(from, to, page), "search")
     },
@@ -166,7 +167,7 @@ GitHubSearch <- R6::R6Class("GitHubSearch",
       empty <- inherits(items, "empty_search_page")
       code <- if (empty) "search_empty_second" else "search_saturated_second"
       detail <- if (empty) paste0("Intervalo UTC ", private$time$stamp(from),
-        ": a busca informou resultados, mas continuou sem entregar itens após uma nova consulta") else
+        ": a busca informou resultados, mas continuou sem entregar itens após consultas de confirmação") else
         paste("Intervalo UTC sem resultado verificável:", private$time$stamp(from))
       private$store$problem(code, term, detail, resolved = FALSE)
     },

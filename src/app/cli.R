@@ -268,7 +268,7 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
       invisible(TRUE)
     },
     pilot_report = function(store) {
-      path <- private$config$path(file.path(private$config$settings$paths$parquet, "pilot", "summary.json"))
+      path <- private$config$path(private$config$settings$paths$pilot_summary)
       dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
       source <- SiteDataSource$new(private$config)
       summary <- list(scope = "limited_pilot_not_scientific_population",

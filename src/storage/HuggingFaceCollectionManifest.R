@@ -4,7 +4,7 @@ HuggingFaceCollectionManifest <- R6::R6Class("HuggingFaceCollectionManifest",
       private$config <- config
       private$tools <- ProtocolTools$new()
       private$catalog <- CollectionCatalog$new(config)
-      private$path <- config$path(file.path(config$settings$paths$huggingface_database, "collection-manifest.json"))
+      private$path <- config$path(file.path(config$settings$paths$huggingface_final, "collection-manifest.json"))
     },
     read = function() {
       if (!private$catalog$latest_collection_complete("huggingface")) return(NULL)
