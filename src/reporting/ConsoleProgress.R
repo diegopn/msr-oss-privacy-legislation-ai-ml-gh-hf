@@ -70,7 +70,7 @@ ConsoleProgress <- R6::R6Class("ConsoleProgress",
     tick = function() {
       if (!self$enabled || !private$active) return(invisible(TRUE))
       now <- private$clock()
-      if (now - private$last_report >= 300) self$report()
+      if (is.null(private$dashboard_title) && now - private$last_report >= 300) self$report()
       if (private$terminal && now - private$last_frame >= 0.2) private$frame(now)
       invisible(TRUE)
     },
@@ -171,10 +171,15 @@ ConsoleProgress <- R6::R6Class("ConsoleProgress",
       private$frame_index <- private$frame_index %% length(frames) + 1L
       symbol <- if (private$terminal) frames[[private$frame_index]] else "Em andamento"
       description <- private$description()
-      timing <- private$timing(now)
+      timer_start <- if (is.null(private$scope_started)) private$stage_started else private$scope_started
+      timer_label <- if (is.null(private$scope_started)) "Etapa" else private$timer
+      timing <- if (is.null(timer_start)) "" else paste0(timer_label, ": ",
+        private$format_duration(now - timer_start))
       details <- c(description, timing)
       text <- paste(details[nzchar(details)], collapse = " | ")
-      private$truncate(paste0("  ", symbol, " ", text), width)
+      activity <- private$truncate(paste0("  ", symbol, " ", text), width)
+      total <- paste0("     Tempo Total da Coleta: ", private$format_duration(now - private$started))
+      c(activity, total)
     },
     line_width = function() {
       width <- suppressWarnings(as.integer(Sys.getenv("COLUMNS", "")))

@@ -1838,7 +1838,7 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       now <- 600; progress$tick()
       testthat::expect_length(output, baseline)
     }),
-    progress_dashboard = function() testthat::test_that("painel mostra linhas e atualiza sem ANSI fora do terminal", {
+    progress_dashboard = function() testthat::test_that("painel ao vivo suprime resumos periódicos e mostra tempo total abaixo", {
       now <- 0; output <- character()
       progress <- ConsoleProgress$new(clock = function() now, terminal = FALSE,
         write = function(text) output <<- c(output, text))
@@ -1865,12 +1865,23 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       terminal$set_dashboard("GitHub | por lei", rows)
       now <- 0.3; terminal$tick()
       terminal$update_dashboard("GDPR", status = "Concluída", metrics = "resultados: 18")
+      now <- 300; terminal$tick()
       terminal_text <- paste(terminal_output, collapse = "")
       testthat::expect_true(grepl("\033[1G\033[2K", terminal_text, fixed = TRUE))
       testthat::expect_true(grepl("\033[", terminal_text, fixed = TRUE) &&
         grepl("\033[J", terminal_text, fixed = TRUE))
       testthat::expect_match(terminal_text, "GDPR.*Concluída.*resultados: 18")
-      testthat::expect_match(terminal_text, "Total: 00:00:00")
+      testthat::expect_match(terminal_text, "Tempo Total da Coleta: 00:05:00")
+      testthat::expect_match(terminal_text, "Buscando.*\\n     Tempo Total da Coleta: 00:05:00")
+      testthat::expect_false(grepl("Progresso \\|", terminal_text))
+      pilot_rows <- data.frame(id = c("github", "huggingface"),
+        label = c("GitHub", "Hugging Face"), status = "Aguardando", detail = "", metrics = "")
+      terminal$set_dashboard("Piloto | por hub", pilot_rows)
+      now <- 600; terminal$tick()
+      pilot_text <- paste(terminal_output, collapse = "")
+      testthat::expect_match(pilot_text, "Piloto \\| por hub")
+      testthat::expect_match(pilot_text, "Tempo Total da Coleta: 00:10:00")
+      testthat::expect_false(grepl("Progresso \\|", pilot_text))
     }),
     progress_collection_tables = function() testthat::test_that("coletores atualizam os painéis por lei, tipo e hub", {
       fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
