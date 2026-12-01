@@ -1,0 +1,264 @@
+---
+title: EEE Score Prediction
+emoji: 📐
+colorFrom: blue
+colorTo: indigo
+sdk: static
+app_file: index.html
+pinned: false
+license: mit
+short_description: Cross-validated score estimates for the EEE datastore
+datasets:
+  - evaleval/EEE_datastore
+  - evaleval/eee-pkps-embeddings
+models:
+  - google/embeddinggemma-2
+tags:
+  - evaluation
+  - benchmark-prediction
+  - every-eval-ever
+---
+
+# Predicting missing benchmark scores
+
+This Space estimates the unmeasured (model, metric) scores in the
+[Every Eval Ever datastore](https://huggingface.co/datasets/evaleval/EEE_datastore) and reports
+how accurate the estimates are on held-out scores. It applies the completion protocol of Helm,
+Ghosh, Johnson and Priebe (2026), *Benchmark Prediction with Sparse and Unpaired Cached Responses*
+([arXiv:2611.03614](https://arxiv.org/abs/2611.03614)), at two levels.
+
+## Data organization
+
+Names and scores follow the [Evaluation Cards](https://huggingface.co/spaces/evaleval/general-eval-card)
+and the entity registry, so that a model, benchmark or metric means the same thing here as on the
+cards. `pipeline/cards.py` reads the cards' warehouse
+([evaleval/card_backend](https://huggingface.co/datasets/evaleval/card_backend), `warehouse/latest/`)
+at a pinned revision, with the registry's benchmark aliases at the revision the warehouse was built
+from. The page is organized in three levels:
+
+- **Benchmark.** The registry's benchmark, following its parent links: a benchmark with a parent
+  is a split of its root (AgentHarm categories, GAIA levels, MMLU subjects, Tau2-Bench domains).
+  Registry families are not merged, because they group distinct benchmarks (MMLU and MMLU-Pro,
+  AIME by year). A benchmark the registry did not resolve keeps its raw name, as in the cards.
+- **Split.** A registry child benchmark, a difficulty level (Fibble with 1–5 lies), or a slice.
+  The same split from two sources is one split; slices that repeat the benchmark's name in a
+  registered spelling, or name the whole benchmark ("overall", "average"), are the overall score.
+- **Source and metric.** A source is where scores were published: a leaderboard, one
+  organisation's evaluation runs, or an aggregator such as Papers with Code, BenchPress, OpenEval,
+  LLM Stats or Vals.ai. Each source's metric on a split is a separate measurement.
+
+`pipeline/curation.py` lists every change made on top of the cards, with its reason, and the
+build writes the full log to `data/store/curation.json`:
+
+- sources that are one source split into pieces are merged (aiXamine's per-category composites,
+  proposed upstream in [eval-entity-registry#108](https://github.com/evaleval/eval-entity-registry/pull/108);
+  Arcadia Impact's per-benchmark inspect-ai runs; duplicate listings of Exgentic, LMArena,
+  AlpacaEval and Terminal-Bench), and sources named after a page are renamed;
+- one benchmark spelled two ways within a source is one metric;
+- result names the registry did not resolve, or resolved only to auto-generated entries, are
+  read for their benchmark and split: aiXamine's "<test> <category>" names ("llama-guard-3 H" is
+  Llama Guard · v3 · H), declared families (`NAME_RULES`: LMArena, OpenAI MRCR, Tau3-Bench,
+  HMMT, LibriSpeech, the African-language MMLU and Winogrande, WeatherBench 2, …), and any name
+  whose leading words exactly name a known benchmark ("Gpqa Biology" is GPQA · Biology);
+  distinct datasets that only share a prefix (ImageNet-R, ImageNet-Sketch) stay separate;
+- category splits the registry lists as separate benchmarks in one family (LiveBench, JudgeBench
+  and RewardBench categories) are linked to their benchmark (`PARENT_OVERRIDES`; candidates for
+  the registry);
+- a metric whose scores copy another metric's in the same source is dropped, upstream copy errors
+  and leaderboard-wide HELM aggregate metrics are excluded, `BenchPress` (frozen secondary
+  documentation aggregator, `8,292` rows) is excluded per
+  [every_eval_ever#351](https://github.com/evaleval/every_eval_ever/issues/351), and 21 upstream
+  100× proportion-scale bugs (`lo=0, hi=100` with scores in `(0, 1]`) are corrected to `[0, 1]`
+  proportions;
+- duplicate benchmark listings (`LCB` → `LiveCodeBench`, `chatbot-arena-elo` → `LMArena`,
+  `hmmt25` → `HMMT · 2025`, `mmmu-val` → `MMMU · Val`, `bfcl-v3*` → `BFCL`) are merged,
+  `CritPt` is cleanly separated into `v1 · Original 71` and `v2 · Full 70` splits,
+  28 acronym casings and aiXamine judge titles are clarified, and `Anthropic Red Team (Harmlessness)`
+  pools cleanly across its three sources without space-splitting;
+- cost, latency, throughput, speed-ratio, and rank/position metrics are listed for reference
+  but not modelled (`groups.op_only` flags benchmarks that only contain operational metrics).
+
+The newest headline record per (model, metric) is the measured score. The warehouse has no
+item-level data; item-level responses are read from the EEE datastore (`*_samples.jsonl`) and
+named through the same resolver.
+
+**Default Explorer filters.** The page lists models from **Known providers only** and
+**Predictable benchmarks only** (`groups.predictable = 1`, benchmarks with enough overlapping
+models to produce eligible predictions) by default; checkboxes reveal the remaining community
+models and tiny / cost-and-speed-only benchmarks. All modelled scores are used to fit the
+estimators either way. A provider is known if the entity registry classifies its organisation as
+a lab (`pipeline/providers.py`). Organisations proposed to the registry as labs and not yet
+merged are listed there in `LOCAL_LABS` (Thinking Machines Lab, [eval-entity-registry#109](https://github.com/evaleval/eval-entity-registry/pull/109)).
+
+## Estimators
+
+**Whole store (`pipeline/store.py`)** follows the PKPS code
+([hhelm10/dkps](https://github.com/hhelm10/dkps/tree/pkps)) exactly; the tests check the
+score-only model against `dkps.baselines.matrix_completion_predict` and the response-based model
+against the code's distance-weighted k-NN.
+
+- **Scaling:** Bijective affine logit smoothing `p_s = ε + (1 − 2ε) p` with `ε = 0.03` for scores
+  on a bounded scale (mapped to `[0, 1]`, preventing `0%` / `100%` cliffs from distorting slopes on
+  low-ceiling benchmarks; the original `dkps` reference code clipped at `10⁻³`, while both fits in
+  this Space share the `ε = 0.03` affine scaling so the "PKPS" toggle isolates
+  the two-way bias term), identity otherwise, then per-metric standardization.
+- **Two-way bias / Ability term:** By default, an ability per model shared across metrics with a
+  per-metric intercept and slope; with every slope 1 it matches the PKPS two-way bias
+  (`model mean + metric mean − global mean`).
+- **LRMC (same method as BenchPress):** rank-2 logit-ALS (`λ = 0.1`) on the residual, 2
+  initializations, 50 iterations — the same rank-2 logit-ALS matrix-completion method as
+  [BenchPress](https://arxiv.org/abs/2606.24020) (with the "PKPS" two-way bias toggle, this point
+  estimator matches BenchPress directly).
+- **PKPS:** per metric, inverse-distance k-NN (`k = 5`, at least 3 models) of the residual over the
+  models with response coordinates, plus the bias.
+- **Ensemble:** one weight on a 21-point grid, chosen on held-out scores, blending the two in score
+  space and clipping to the score range; LRMC alone where PKPS has no estimate.
+- **Tail-calibrated 90% intervals:** Finite-sample-corrected absolute-error quantiles on the
+  original score scale, calibrated separately for bounded and unbounded metrics, with CV-calibrated
+  extrapolation multipliers (`1.55×` bounded, `1.08×` unbounded) whenever a prediction lies outside
+  a metric's observed `[min, max]` range.
+
+Our additions, stated on the page:
+
+- **Ability term (default).** The PKPS two-way bias (model mean + metric mean) is replaced by
+  an ability per model shared by every metric, with a per-metric intercept and slope; with every
+  slope 1 it reduces to the PKPS two-way bias. A "PKPS" checkbox shows the Helm et al. (2026)
+  two-way bias formulation. Its settings (slope
+  prior 0.1, ability shrinkage 0.5, pair weighting 2) were chosen by cross-validation and by the
+  error on models newer than most models measured on a metric.
+- Lower-is-better metrics are negated (every task in the paper's data is an accuracy).
+- An estimate is *shown* only if the model has at least 5 modelled scores and at least 5 models
+  measured on the metric share two or more metrics with it (a display rule; thresholds ours).
+- 90% interval widths use the finite-sample-corrected quantile of absolute errors on the original
+  score scale, calibrated separately for bounded metrics (normalized by declared range) and
+  unbounded metrics (normalized by training standard deviation). Benchmarks with fewer than 40
+  calibration scores in that scale class use the pooled width for that class. Each validation fold
+  is divided by model–benchmark pair: each half calibrates the intervals scored on the other half.
+  The final fit uses all eligible out-of-fold errors.
+- Each fold's ensemble weight is selected using the other folds' eligible predictions.
+
+**Same evaluation setup.** EEE records generation settings (temperature, top-p, max tokens,
+prompt template, reasoning, agent configuration) for some scores; the cards hash them into a
+`variant_key`. A setup here is the harness or library plus that key. The same estimators are
+also fitted within each recorded setup, and a checkbox on the page shows those estimates.
+Metrics without recorded settings have none.
+
+**Response level (`pipeline/sync.py`, `pipeline/analyze.py`).** For the sources that publish
+item-level responses, queries and responses are embedded with EmbeddingGemma-2 and stored in the
+`live/` folder of [evaleval/eee-pkps-embeddings](https://huggingface.co/datasets/evaleval/eee-pkps-embeddings).
+PKPS is fitted using a **hybrid response kernel** (`k_R = k_text + s_a s_b`, combining
+unit-normalized EmbeddingGemma-2 text embeddings with per-question correctness scores at weight
+`w_s = 1.0`, fitted strictly per fold), unified `cv_k = k = 5`, and an extended query-bandwidth
+grid `{0.03, 0.1, 0.3, 1.0, 3.0, ∞}` including the constant query kernel `σ = ∞`. This level
+supplies the response coordinates used above and two experiments: score completion with the
+embedding refit in every fold, and query-efficient evaluation from `m` responses per task
+(benchmarked against sample averaging, L2-regularized sparse 1PL Rasch IRT at `λ = 0.05`, and
+`Sample + LRMC`). Whitened leave-out predictions exclude the target labels from whitening and
+bandwidth selection as well as from the neighbor regression.
+
+## Validation
+
+Five-fold cross-validation hides each model's scores on one benchmark together, across
+splits, metrics and sources. The training scores determine whether the model and metric
+meet the display rule. Benchmarks that supplied response coordinates use LRMC alone in
+this validation. The current build covers **10,450 models × 5,922 metrics** across **1,572
+benchmarks** (**519 predictable**, **2 operational-only**) and **66 sources**, scoring
+**166,214 eligible held-out measurements from 37,730 model–benchmark pairs**. On the 161,516
+bounded measurements, mean absolute errors in points were 13.286 for the arithmetic training
+mean, 10.163 for PKPS (Helm et al., 2026), 9.181 for our method (overall ability + LRMC/BenchPress
++ hybrid PKPS ensemble, `α = 0.60`), and 9.346 for the overall ability term alone (standardized
+MAE across all 166,214 cells: 0.854 → 0.602 SD). On the 148-model PKPS subset (`31,211` cells),
+hybrid PKPS alone reaches 0.652 SD (beating both LRMC 0.701 SD and ability-only 0.662 SD), and
+our ensemble reaches 0.635 SD. On few-question evaluation (`m = 1` question), the hybrid PKPS
+ensemble achieves 7.1 points error vs. 22.1 for sample averaging, 14.8 for regularized sparse
+Rasch IRT, and 14.7 for Sample + LRMC. The 90% intervals covered 90.2% of eligible measurements
+on their original score scales (PKPS: 89.8%), with CV-calibrated tail widening (`1.55×` bounded /
+`1.08×` unbounded) raising extrapolating coverage to 85.6% bounded (`4,654` cells) and 91.4%
+unbounded (`257` cells).
+
+- **Cross-source pooling:** On 3,319 multi-source held-out pairs (7,495 scores), combining
+  checked sources reduces bounded MAE from 7.12 to 5.21 points (and from 5.98 to 4.37 points on
+  752 mixed-evidence pairs), tightens 90% interval width from 31.3 to 26.8 points, and achieves
+  91.1% coverage (ρ = 0.40, 2× within-source weight).
+- An earlier analysis of newer models used the broader validation population. On models
+  newer than 90% of the dated models measured on a metric, it found a mean bias of −2.4 points
+  for PKPS (MAE 8.7) and +0.5 for the ability term (MAE 7.6).
+- **Stronger models (frontier stress test):** random folds rarely hide a benchmark's best models
+  together. Hiding the strongest fifth on each of 294 benchmarks at once (35,617 scores) gives an
+  MAE of 14.92 points with a bias of −12.98 (PKPS: 15.47, −14.59): estimates for
+  a benchmark's strongest models undershoot toward the average.
+- **Same evaluation setup:** on the 23,679 bounded held-out scores (141 recorded setups, 343
+  models) that both fits can estimate, the same-setup fit has an MAE of 6.50 points (0.515 SD)
+  against 6.29 points (0.497 SD) for the whole-store fit.
+- **Sources disagree:** across 2,477 cases where one model has the same bounded metric from two
+  sources (486 models, 84 metrics), 20% differ by less than 0.05 points, median gap is 1.97
+  points (3.15 when non-identical), and 29% differ by more than 5 points.
+
+## Limitations
+
+An estimate is for one source and is not a prediction of a score reported by another, such as a
+developer's model card. A source is treated as one setup; settings that vary between runs inside
+a source are not modelled unless EEE recorded them (same-setup view). Scores in the store are not
+missing at random, and validation hides only model–benchmark pairs that exist, so it does not
+cover a model from a population a benchmark has never measured; such models are drawn toward the
+benchmark's mean. Intervals are marginal over a benchmark, not conditional on the model.
+
+## Files
+
+```
+index.html, app.js, style.css   static front end
+predict.js                      prediction engine: reproduces store.py from the exported parameters
+tests/parity.mjs                checks predict.js against the Python estimates in data/store/parity.json
+data/results.json               response-level analysis (analyze.py)
+data/store/                     whole-store model: store.json, models.json, metrics.json,
+                                cells.bin (measured scores), factors.bin (offsets and factors),
+                                heldout.bin (the cross-validation estimate of every held-out score),
+                                src-<collection>.json (source record of every measured score),
+                                flags.json (Evaluation Cards divergence signals for measured scores),
+                                eligible.bin (display rule), setup.json (same-setup fits),
+                                curation.json (every curation change, with its reason)
+pipeline/
+  job.py                        HF Jobs entry point (weekly schedule)
+  eee_ingest.py, sync.py        EEE item-level files -> pooled observations -> embeddings (live/)
+  analyze.py                    PKPS / LRMC / ensemble fits and cross-validation on responses
+  cards.py                      eval-cards warehouse: scores and canonical names
+  store.py                      warehouse -> whole-store completion model
+  aggregate.py                  percentile-transfer comparison method
+  pkps_lite/                    the subset of hhelm10/dkps (branch pkps, MIT) needed here, with
+                                graspologic calls replaced by NumPy; reproduces dkps on its test data
+  test_store.py, test_aggregate.py
+```
+
+Estimates are computed in the browser from `data/store/`; no per-cell predictions are stored.
+
+## Interactive Features
+
+- **Measured & predicted score explorer (cross-source pooling):** Browse **By benchmark** (benchmark → split → **Sources for this benchmark** checkboxes) or **By model**, sort benchmarks by **Most models (default)**, **A → Z**, **Z → A**, **Most sources**, or **Lowest error**, and toggle **Known providers only**, **Predictable benchmarks only** (on by default to hide tiny <5-model and cost/speed-only benchmarks), **Same evaluation setup only**, and **PKPS**. Real measured scores always display on the score line (marked `◈` when from an unchecked source); **Predicted** contains only pairs with zero real measurements across the entire dataset. Checking or unchecking compatible sources dynamically recomputes cross-source pooled predictions (2× weight when a model has been seen in that checked source vs. 1× when bridged across sources) and block-correlated 90% ranges (ρ = 0.40). Selecting any predicted row displays a visual score breakdown, per-source weights and evidence, and PKPS answer-similarity neighbors; selecting any measured row inspects all real scores across sources, blind cross-validation predictions, Evaluation Cards divergence flags, and opens Hugging Face source records in a new tab.
+- **Behavioral map (PKPS):** Interactive 2D MDS view of how similarly models answer questions, with coverage-group isolation and model search/highlighting, paired with score difference vs. answer-style distance deciles.
+- **Validation & calibration diagnostics:** Method error comparisons, clipped blind-prediction scatter plot, empirical 90% range hit rate across all validated benchmarks, within- vs. cross-source evidence and stress-test cards, sortable benchmark dumbbells, and per-suite drill-downs for refit-per-fold completion and few-question evaluation.
+- **Sources & curation log:** Sortable source directory with per-source **Updated** freshness dates (highlighting stale sources >120 days older than the snapshot), bounded-point error, connectivity and saved-answer coverage views, a direct link to submit missing sources/scores to Every Eval Ever, and an interactive viewer for `data/store/curation.json` (including excluded sources).
+- **How it works:** Plain-English 4-step walkthrough with three theme-aware inline SVG diagrams (sparse matrix & overall ability + LRMC, PKPS behavioral map, and blending/pooling/90% range + Blue-vs-Plum color key), followed by an expandable technical specification with full equations and notation.
+
+## Reproducing
+
+```sh
+# whole-store model from the eval-cards warehouse (optionally pinned with --cards-revision)
+python pipeline/store.py data/store --responses data/results.json
+node tests/parity.mjs
+python -m unittest discover -s pipeline -p 'test_*.py'
+```
+
+The weekly job runs `pipeline/job.py`. It embeds only new responses, and skips each stage whose
+inputs are unchanged.
+
+## Citation
+
+```bibtex
+@misc{helm2026benchmark,
+  title         = {Benchmark Prediction with Sparse and Unpaired Cached Responses},
+  author        = {Helm, Hayden and Ghosh, Avijit and Johnson, Ben and Priebe, Carey},
+  year          = {2026},
+  eprint        = {2611.03614},
+  archivePrefix = {arXiv}
+}
+```

@@ -1,0 +1,43 @@
+---
+title: Pixel Search
+emoji: 🔍
+colorFrom: indigo
+colorTo: purple
+sdk: static
+app_build_command: npm run build
+app_file: build/index.html
+pinned: false
+license: cc0-1.0
+short_description: Instant semantic search over pixel art, in your browser
+---
+
+# Pixel Search
+
+Type a word, and thousands of 16×16 sprites re-arrange by meaning on every keystroke.
+Everything at query time runs in your browser, with no server and no GPU.
+
+It searches all 1,409,404 sprites in
+[`Angais/pixel-art-atlas-1.4m`](https://huggingface.co/datasets/Angais/pixel-art-atlas-1.4m),
+covering all 6,194 subjects.
+
+## How it works
+
+The query "model" is a lookup table. Five open encoders were run offline over about 35k terms and
+all 6,194 subjects, and the result was compressed with PCA to 96 dimensions and int8.
+In the browser a query vector is the mean of its term vectors.
+
+| Stage | Where | Notes |
+| --- | --- | --- |
+| Term lookup and prefix or typo fallback | Web Worker | Unfinished words blend the most frequent completions |
+| Brute-force scoring of 6,194 subjects | Web Worker | 96-d int8 dot products |
+| Sprite re-rank by caption attributes | Web Worker | "red dragon" prefers sprites captioned red |
+| Layout, GPU upload, draw | Web Worker | `OffscreenCanvas` and WebGL2 instancing, motion runs in the vertex shader |
+
+Rendering lives in the worker so that no response has to hop back to the main thread.
+
+## Rebuilding the data
+
+`pipeline/` holds the offline scripts (`build_vocab.py`, `embed_all.py`, `select_sprites.py`, `build_data.py`, `build_catalog.py`).
+`scripts/eval.ts` scores the shipped binaries against a hand-labelled query set.
+
+See `LICENSES/` for notices.

@@ -1,0 +1,102 @@
+---
+title: FlowHMR
+emoji: 🚶
+colorFrom: blue
+colorTo: indigo
+sdk: gradio
+sdk_version: 6.31.0
+python_version: 3.10.13
+app_file: app.py
+fullWidth: true
+license: apache-2.0
+models:
+  - fafsaf1/flowhmr-0.46B
+  - facebook/sam-3d-body-dinov3
+  - facebook/VGGT-Omega
+tags:
+  - motion-capture
+  - zerogpu
+startup_duration_timeout: 1h
+---
+
+# FlowHMR Space
+
+Upload a video and click **Generate motion**. Single-person videos continue automatically;
+for multiple people, select a person and click the same button again.
+Default: latest model, up to 900 frames at 30 FPS, fixed 20 steps / CFG 1 / seed 0,
+fixed SAM chunk 32 (hands 64), static camera on, VGGT interval 10, post-processing off, compile off.
+The frame limit is 900 (30 seconds).
+Settings open by default. The viewer starts from the input-facing direction, supports
+scroll-wheel zoom, and synchronizes video and motion playback. The ground trajectory
+shows only the path up to the current frame.
+
+## Deploy
+
+Build a separate Space repository from the FlowHMR checkout:
+
+```bash
+python tools/hf_space/build_bundle.py --output output/hf_space_bundle
+```
+
+Create a **Gradio** Space and select **ZeroGPU** in its hardware settings.
+Upload the generated directory, including `core/`. Set these Space secrets:
+
+| Secret | Value |
+|---|---|
+| `HF_TOKEN` | Read token with access to your private assets repository |
+| `FLOWHMR_ASSETS_REPO` | `fafsaf1/flowhmr-space-assets` (or your own private model repository) |
+
+Use these paths inside the private repository (without the `core/` prefix):
+
+```text
+checkpoints/flowhmr_latest/{flowhmr_latest.ckpt,config.yml}
+ckpts/yolox/yolox_l.pth
+ckpts/sam-3d-body-dinov3/{model.ckpt,model_config.yaml,assets/mhr_model.pt}
+ckpts/vggt-omega/vggt_omega_1b_512.pt
+assets/body_models/smplh/neutral/model.npz
+assets/body_models/smpl_neutral_J_regressor.pt
+```
+
+From the prepared local checkout, upload only these resources to an existing private repository:
+
+```bash
+python tools/hf_space/upload_assets.py --repo fafsaf1/flowhmr-space-assets --upload
+```
+
+Omit `--upload` to list the files and total size without contacting the Hub.
+The upload requires a write token; the Space itself only needs a read token.
+
+`FLOWHMR_ASSETS_REPO_TYPE` defaults to `model`; set it to `dataset` for a private dataset.
+`FLOWHMR_ASSETS_REVISION` can pin an asset revision. Use resources covered by your licenses.
+Alternatively, omit `FLOWHMR_ASSETS_REPO` to download weights from their original repositories;
+then set `FLOWHMR_BODY_MODEL_REPO` to a private dataset containing `smplh/neutral/model.npz`
+(or set `FLOWHMR_BODY_MODEL_FILE` for a different filename). The token needs the corresponding gated access.
+
+Weights download at startup and use the Hugging Face cache. The deployment bundle
+contains code and example videos; no weights or local credentials.
+Both GPU callbacks share a queue; GPU allocation is released while selecting a person.
+The viewer loads motion in 30-frame chunks.
+
+Optional Space variables: `FLOWHMR_SPACE_CAMERA=0` disables VGGT and uses static cameras;
+`FLOWHMR_SPACE_POSTPROCESS=0` disables correction and skips its native build.
+NPZ and FBX export are included. The pinned FBX SDK wheel requires Python 3.10 on Linux x86_64.
+
+## Local preview
+
+Use a separate environment. Keep the existing self-hosted environment unchanged.
+
+```bash
+python tools/hf_space/app.py --ui-only
+# In a prepared V2M environment with Gradio/spaces installed:
+python tools/hf_space/app.py
+```
+
+The existing `app.py` and CLI entry points are unchanged. This template targets
+PyTorch 2.8 / CUDA 12.8 for ZeroGPU; local checks do not replace a real ZeroGPU run.
+
+## Credits and license
+
+[FlowHMR](https://github.com/flowhmr/flowhmr) code is Apache 2.0.
+Weights follow the [model card license](https://huggingface.co/fafsaf1/flowhmr-0.46B/blob/main/LICENSE).
+Third-party components retain their own licenses. Motion correction uses
+[Kimodo](https://github.com/nv-tlabs/kimodo) and [toyxyz_RGBMocap](https://github.com/toyxyz/toyxyz_RGBMocap).

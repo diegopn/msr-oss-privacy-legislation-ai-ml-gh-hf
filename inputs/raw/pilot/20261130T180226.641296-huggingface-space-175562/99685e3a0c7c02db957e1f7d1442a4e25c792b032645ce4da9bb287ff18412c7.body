@@ -1,0 +1,46 @@
+---
+title: LTX-2.5 22B Alpha Gen · Video to Alpha Matte
+emoji: 🎞️
+colorFrom: indigo
+colorTo: gray
+sdk: gradio
+sdk_version: 6.29.1
+app_file: app.py
+short_description: Turn an RGB video into a frame-aligned alpha matte
+python_version: "3.12"
+startup_duration_timeout: 1h
+---
+
+# LTX-2.5 22B · Alpha Gen (IC-LoRA)
+
+This Space runs [Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen)
+— an in-context LoRA that converts the 22B distilled
+[LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) checkpoint into a matting
+model. Feed it an RGB "beauty" clip; it renders a frame-aligned grayscale
+alpha matte (white = foreground). The prompt is empty by design and the LoRA
+chooses the main foreground subject itself.
+
+## How it works
+
+The upload is center-cropped to dimensions divisible by 32, capped at
+1280 × 704 for this demo, and its length is snapped to LTX's `8n+1` frame grid
+(≤145 frames — the model card's ceiling before RGB bleeds into the matte). The
+clip is passed as an `LTX2ReferenceCondition` (strength 1.0) to the diffusers
+`LTX2InContextPipeline` with the LoRA at strength 1.0, an empty prompt, and the
+8-step distilled sigma schedule at the source's native resolution — the
+diffusers equivalent of the card's `--skip-stage-2` single-stage recipe.
+
+Rendering runs on ZeroGPU with the full 96 GB slice; a 73-frame 1280 × 704
+clip takes roughly half a minute.
+
+## Notes
+
+- The main output is the subject composited over a chroma-key green screen
+  (the matte applied to the source clip); the raw grayscale matte is in the
+  **Alpha matte** panel below it.
+- Example clips come from the
+  [repo-to-space example videos](https://huggingface.co/datasets/linoyts/repo-to-space-example-videos)
+  dataset (free-to-use, CC0-style stock footage).
+- Model weights are under the
+  [LTX-2 community license](https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x);
+  outputs follow the same terms.

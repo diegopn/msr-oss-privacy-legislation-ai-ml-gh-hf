@@ -1,0 +1,122 @@
+---
+title: World Tracing Demo
+emoji: 🌍
+colorFrom: blue
+colorTo: indigo
+sdk: gradio
+sdk_version: 5.50.0
+app_file: app.py
+python_version: "3.12"
+hardware: zero-gpu
+pinned: false
+license: cc-by-nc-nd-4.0
+hf_oauth: true
+short_description: Multilayer-geometry 3D from a single image or 16-frame clip
+models:
+  - haoz19/object-model-6layer
+  - haoz19/scene-model-6layer
+  - haoz19/dynamic-model-16frame
+# NB: haoz19/scene-model-6layer-mix is PRIVATE and intentionally NOT listed
+# here (the build-time pre-cache can't fetch a private repo). app.py loads it
+# at startup using the HF_TOKEN Space secret; the Scene·Pro tab is gated
+# behind HF login + the WT_MIX_ALLOWLIST allowlist (see "Gated mix model").
+---
+
+# 🌍 World Tracing — Interactive Demo
+
+Try **World Tracing** in your browser. Upload a single image (object or
+scene) or a short 16-frame video clip and the model predicts
+**multilayer pixel-aligned geometry** — `L` registered XYZ point layers
+(per-pixel camera-space points, not a depth map) that together cover
+the visible surface *and* the (partially) occluded surfaces behind it.
+
+* **Project page** with curated examples and the textured-mesh
+  pipeline: [haoz19.github.io/world-tracing-page](https://haoz19.github.io/world-tracing-page/)
+* **Inference code** (Python package + 4 example scripts): [github.com/haoz19/world-tracing](https://github.com/haoz19/world-tracing)
+* **Paper**: [World Tracing: Generative Pixel-Aligned Geometry Beyond
+  the Visible](https://arxiv.org/abs/2606.13652) — **NeurIPS 2026 Spotlight**
+  (arXiv:2606.13652)
+
+## What you can try here
+
+| Tab | Model | Input | Output | Typical latency |
+|---|---|---|---|---|
+| **Object** | `r75b` (1.7 B) | RGBA / RGB cutout (504 × 504) | 6-layer point cloud → interactive viewer | ~ 13 s |
+| **Scene** | `r69l` (1.5 B) | full-frame RGB (840 × 840) | 6-layer point cloud → interactive viewer | ~ 17 s |
+| **Scene · Pro** 🔒 | `r69l` mix (1.5 B) | full-frame RGB (840 × 840) | 6-layer point cloud → interactive viewer | ~ 17 s |
+| **Dynamic** | `r76` (2.1 B) | 16-frame clip (336 × 336) | per-frame 6-layer cloud → interactive WebGL player | ~ 30 s |
+| **Textured Mesh** | `r75b` + `microsoft/TRELLIS.2-4B` | RGBA / RGB cutout | textured GLB (4096² texture, 300 K faces) | 60-120 s |
+
+> **Object & Dynamic models updated — 2026-09-23:** the Object and Dynamic
+> tabs now run new, stronger checkpoints (public weights:
+> [`haoz19/object-model-6layer`](https://huggingface.co/haoz19/object-model-6layer),
+> [`haoz19/dynamic-model-16frame`](https://huggingface.co/haoz19/dynamic-model-16frame)).
+
+> **Scene model updated — 2026-06-13:** the Scene (and Scene · Pro) tabs now
+> run the latest high-resolution (840 × 840) scene model. The public weights
+> are mirrored at
+> [`haoz19/scene-model-6layer-840`](https://huggingface.co/haoz19/scene-model-6layer-840).
+
+### 🔒 Gated mix model (`Scene · Pro`)
+
+The **Scene · Pro** tab serves the latest 840 × 840 mix scene model (indoor
+and outdoor alike, trained on a larger mixed real + synthetic corpus). Because
+that corpus includes restricted-license sources, **access to these weights is
+not open yet — we plan to open it up in a while.** For now the model is gated:
+
+* Its weights live in a **private** repo (`haoz19/scene-model-6layer-mix`).
+  The Space loads them at startup using the **`HF_TOKEN`** Space secret
+  (Settings → *Variables and secrets* → add `HF_TOKEN` = an HF token from an
+  account with access). Without it the tab is disabled but the rest of the
+  demo runs normally.
+* End-user access is gated by **Hugging Face login + an allowlist**. Set the
+  **`WT_MIX_ALLOWLIST`** Space variable to a comma-separated list of approved
+  HF usernames (defaults to `haoz19`). To approve someone, just add their
+  username — no code change or rebuild logic required.
+* A signed-out or non-allowlisted user can open the tab and see the inputs,
+  but clicking **Generate** returns a clear message instead of running the
+  model (and never consumes a GPU slice).
+
+The 3 point-cloud tabs render in a custom Three.js viewer with a point
+size slider.  The dynamic tab adds a play / pause / scrub strip.  The
+**Textured Mesh** tab returns a GLB ready for download / embedding.
+
+## Hosted on ZeroGPU
+
+This Space uses [Hugging Face ZeroGPU](https://huggingface.co/docs/hub/spaces-zerogpu),
+a dynamic-allocation GPU pool that's **free for everyone**.  Daily
+quotas apply (unauthenticated 2 min, free account 3.5-5 min, PRO 25+
+min).  Each reconstruction call requests ≤ 45 s (object / scene) or
+≤ 90 s (dynamic) of GPU time.
+
+## License
+
+The **demo code**, the underlying `wt` package, and the model weights
+are released under
+[CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/)
+(Creative Commons Attribution-NonCommercial-NoDerivatives 4.0
+International) — non-commercial research use only.
+
+The model checkpoints are hosted at:
+* [`haoz19/object-model-6layer`](https://huggingface.co/haoz19/object-model-6layer)
+* [`haoz19/scene-model-6layer`](https://huggingface.co/haoz19/scene-model-6layer) (504 × 504, `r69e`)
+* [`haoz19/scene-model-6layer-840`](https://huggingface.co/haoz19/scene-model-6layer-840) (840 × 840, `r69l` — powers the Scene tab, updated 2026-06-13)
+* [`haoz19/dynamic-model-16frame`](https://huggingface.co/haoz19/dynamic-model-16frame)
+
+## Citation
+
+```bibtex
+@inproceedings{zhang2026worldtracinggenerativepixelaligned,
+  title         = {World Tracing: Generative Pixel-Aligned Geometry Beyond the Visible},
+  author        = {Hao Zhang and Mohamed El Banani and Jen-Hao Cheng and Paul Zhang
+                   and Yi Hua and Ben Mildenhall and Christoph Lassner
+                   and Narendra Ahuja and Gengshan Yang},
+  booktitle     = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year          = {2026},
+  note          = {Spotlight},
+  eprint        = {2606.13652},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CV},
+  url           = {https://arxiv.org/abs/2606.13652}
+}
+```

@@ -1,0 +1,66 @@
+---
+title: Krea 2 Detail Enhancer
+emoji: 🔍
+colorFrom: blue
+colorTo: purple
+sdk: gradio
+sdk_version: 6.19.0
+app_file: app.py
+pinned: false
+short_description: Add fine detail to images with a Krea 2 edit LoRA
+python_version: "3.12"
+startup_duration_timeout: 1h
+models:
+  - krea/Krea-2-Turbo
+  - reverentelusarca/krea2-detail-enhancer-edit-lora
+---
+
+# 🔍 Krea 2 Detail Enhancer (Edit LoRA)
+
+This Space runs [reverentelusarca's experimental **detail-enhancer edit LoRA**](https://huggingface.co/reverentelusarca/krea2-detail-enhancer-edit-lora)
+on the [Krea 2 Turbo](https://huggingface.co/krea/Krea-2-Turbo) base pipeline to
+add rich fine detail, sharper textures and micro-detail to an image.
+
+## How it works
+
+Krea 2 is a text-to-image model, not natively an edit model. The LoRA was trained
+with the ai-toolkit `krea2` edit method (as used by the
+[ComfyUI-Krea2-Ostris-Edit](https://github.com/ostris/ComfyUI-Krea2-Ostris-Edit)
+node): the source image is VAE-encoded and appended to the target latent token
+sequence as an in-context reference (RoPE image-index 1), so the transformer
+attends to the original image while regenerating a higher-detail version.
+
+Faithful to the node's `index_timestep_zero` method, the clean reference tokens
+are modulated with a **t=0** timestep embedding while the noisy target is
+modulated with the real diffusion timestep, and the reference is VAE-encoded at
+its own aspect ratio (downscaled to fit ~1MP, area-interpolated), independent of
+the output size.
+
+Matching the node's text-encode path, the source image is **also fed to the
+Qwen3-VL text encoder** — fitted to 384×384 total pixels and injected with
+`Picture 1: <|vision_start|>…<|vision_end|>` markers inside Krea's conditioning
+template — so the text embeddings are image-conditioned exactly as in training.
+
+Sampling reproduces the reference ComfyUI workflow: the "simple" schedule
+(exponential time shift, `shift 1.15` — the distilled checkpoint's stock
+schedule) with a port of ComfyUI's **er_sde** stochastic solver.
+
+Here all of that is ported to **diffusers** and the LoRA is converted from
+ai-toolkit format to diffusers PEFT format, so it runs on ZeroGPU without
+ComfyUI.
+
+## Usage
+
+1. Upload a source image.
+2. Keep the default enhancement prompt (or tweak it). The trigger word
+   `enhance this image` is added automatically.
+3. Click **Enhance**.
+
+## Notes
+
+- **Experimental**: results vary; the model may slightly change lighting/color,
+  and can misbehave on wide (horizontal) aspect ratios (per the model card).
+- **LoRA strength**: 1.0 is the trained default; lower for a subtler effect.
+- **Steps**: 10, matching the author's ComfyUI reference workflow.
+- **Resolution**: generated at the native input resolution (capped only to
+  avoid OOM), matching the ComfyUI workflow which uses the source image size.

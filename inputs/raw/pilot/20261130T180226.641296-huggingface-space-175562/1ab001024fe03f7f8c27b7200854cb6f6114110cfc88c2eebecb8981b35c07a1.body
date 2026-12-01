@@ -1,0 +1,81 @@
+---
+title: Tile Upscaler v3
+emoji: ⚡
+colorFrom: indigo
+colorTo: purple
+sdk: gradio
+sdk_version: 5.49.1
+python_version: '3.10'
+app_file: app.py
+pinned: true
+license: apache-2.0
+short_description: Fast one-step tiled restoration with VOSR 2.0
+models:
+  - CSWRY/VOSR
+tags:
+  - image-super-resolution
+  - image-restoration
+  - zerogpu
+startup_duration_timeout: 30m
+preload_from_hub:
+  - CSWRY/VOSR VOSR_1.4B_ms/args.json,VOSR_1.4B_ms/checkpoints/ema_model.safetensors,VOSR_0.5B_os/args.json,VOSR_0.5B_os/checkpoints/ema_model.safetensors,VOSR2/args.json,VOSR2/checkpoints/ema_model.safetensors,Qwen-Image-vae-2d/config.json,Qwen-Image-vae-2d/diffusion_pytorch_model.safetensors,stable-diffusion-2-1-base/vae/config.json,stable-diffusion-2-1-base/vae/diffusion_pytorch_model.safetensors,sd21_lwdecoder.pth,torch_cache/checkpoints/dinov2_vitb14_pretrain.pth,torch_cache/checkpoints/dinov2_vitl14_pretrain.pth f24b3061b7f350b81e1907bdcfc27f71fb4ff3f3
+---
+
+# Tile Upscaler v3
+
+This Space replaces SD3 Long Captioner at the same URL. The original captioner
+is recoverable at commit `af15c36a9052b361c7a69f1bd210290125a9b07c`.
+
+- **Fast:** VOSR 0.5B one-step with the lightweight image decoder.
+- **Restore:** VOSR 2.0 (August 22, 2026), a 1.4B vision-only one-step model.
+- **Detail:** optional VOSR 1.4B multi-step teacher with 5 / 10 / 15 / 25 Euler steps, visual guidance, and weak conditioning. Slower than the one-step modes.
+- **Maximum detail** is the default: Restore → 50% texture refinement → 30% texture refinement → restrained luminance detail / local contrast finishing.
+- Balanced, Natural, Fast, and Creative detail presets; all settings remain adjustable.
+- Up to three separate seed variants, selectable comparison and PNG download, plus a ZIP with every result and reproducible JSON settings.
+- 64 / 128 / 192 px tile overlap, tile batches 1 / 2 / 4 / 8, independent pass strengths, texture-only refinement, color alignment strength, detail boost, and local contrast.
+- Exact 2× / 4× dimensions or a 2048 / 4096 px long edge; maximum 4096 px.
+- Batched 512 px DiT tiles, global spatial noise, deterministic VAE latents,
+  Gaussian overlap blending, padded borders, and separately tiled VAE inference.
+- PNG downloads preserve alpha. The comparison uses RGB; the original alpha
+  channel is resized separately and attached to the download.
+- Color preservation defaults to 1.0: original hue and saturation are anchored per pixel, broad brightness is aligned, and restored fine texture is retained. The anchor is reapplied after finishing. Embedded RGB ICC profiles are converted to sRGB when available, and exported PNGs are tagged sRGB. Restoration amount blends
+  with bicubic input resizing; it does not change the underlying model conditioning.
+- UI reports inference and processing time separately; ZeroGPU queue wait is additional.
+
+Three models are loaded onto emulated CUDA at module startup for ZeroGPU's
+optimized model transfers. Detail shares its DINO encoder and VAE with Restore, caches visual features across sampling steps, and blends tile velocities before each global latent update. Subsequent Detail refinement passes use the newer one-step Restore model. GPU calls are serialized. The initial implementation
+uses native PyTorch SDPA and BF16 transformer inference. Live torch.compile
+is deliberately removed from upstream helpers because ZeroGPU does not support it.
+Ahead-of-time compilation is a future optimization, not enabled in this version.
+
+## Reproducibility and deployment
+
+VOSR code: `516f292b99cf23c76fdc33351e86dc4f97711fe8`.
+DINOv2 code: `7764ea0f912e53c92e82eb78a2a1631e92725fc8`.
+Model weights: `CSWRY/VOSR@f24b3061b7f350b81e1907bdcfc27f71fb4ff3f3`.
+Dependencies are pinned in requirements.txt; weights are preloaded at build time.
+No runtime pip installs or third-party API keys are needed.
+
+Run `pytest -q test_*.py` to verify tile coverage, exact sizing, shared-noise behavior,
+sampling / CFG math, multi-pass blending, seed variants, alpha / ZIP exports, and batching invariance with deterministic fake components. Actual speed and
+image quality require the live GPU integration checks.
+
+## Attribution and licenses
+
+Hosted interface by [Gökay Aydoğan](https://orcid.org/0000-0002-2343-9433).
+Upstream models and architecture by [Rongyuan Wu and collaborators](https://github.com/cswry/VOSR).
+VOSR project materials use Apache-2.0; bundled VAE and DINOv2 components retain
+upstream terms. See [the official model card](https://huggingface.co/CSWRY/VOSR)
+and THIRD_PARTY.md. The Space license does not replace third-party model terms.
+
+```bibtex
+@software{aydogan2026tileupscalerv3,
+  author = {Aydoğan, Gökay},
+  title = {Tile Upscaler v3},
+  year = {2026},
+  publisher = {Hugging Face},
+  url = {https://huggingface.co/spaces/gokaygokay/SD3-Long-Captioner}
+}
+```
+
+Please also cite the VOSR paper and other relevant upstream work.

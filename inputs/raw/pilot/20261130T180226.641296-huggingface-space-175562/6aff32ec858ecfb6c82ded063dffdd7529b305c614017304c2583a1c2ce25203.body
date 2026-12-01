@@ -1,0 +1,368 @@
+---
+title: AI Interview Question Generator — OpenEnv
+emoji: 🎯
+colorFrom: indigo
+colorTo: purple
+sdk: docker
+pinned: false
+tags:
+  - openenv
+  - reinforcement-learning
+  - nlp
+  - hiring
+  - education
+  - real-world
+license: mit
+---
+
+# 🎯 AI Interview Question Generator — OpenEnv Environment
+
+> **A real-world RL environment** where an AI agent must generate, refine, and improve technical interview questions through iterative feedback — implementing the full [OpenEnv](https://openenv.dev) specification.
+
+---
+
+## 📋 Environment Overview
+
+This environment simulates a real task humans do every day: **writing great technical interview questions**. A hiring team at a software company needs to assess candidates fairly and accurately — which requires well-structured questions with clear rubrics, appropriate difficulty, and domain specificity.
+
+The **agent** plays the role of an interview designer. Each episode, it receives a target role (e.g., *Senior Backend Engineer*), a skill domain (e.g., *System Design*), and a difficulty target. It must generate questions, follow-ups, and evaluation rubrics — and improve them based on structured feedback over multiple turns.
+
+### Why This Is a Real-World Task
+
+- **Hiring** is a billion-dollar industry where question quality directly impacts engineering team quality
+- Bad questions are vague, ambiguous, or mismatched to the role — all measurable problems
+- Great questions have structured rubrics, appropriate difficulty, and clear answerability
+- The task has **partial progress signal** — you can improve iteratively, just like a real hiring manager refines questions over time
+
+---
+
+## 🏗️ Architecture
+
+```
+ai-interview-env/
+├── openenv.yaml              # OpenEnv spec metadata
+├── env/
+│   ├── models.py             # Pydantic typed: Observation, Action, Reward, EnvState
+│   ├── grader.py             # Deterministic 5-dimension grader (no LLM needed)
+│   └── interview_env.py      # InterviewEnv: reset(), step(), state()
+├── tasks/
+│   └── task_runner.py        # run_task() for easy/medium/hard
+├── agents/
+│   └── llm_agent.py          # LLMAgent (OpenAI) + RuleBasedAgent (no API key)
+├── app/
+│   └── main.py               # FastAPI HTTP server (HuggingFace Spaces)
+├── scripts/
+│   └── run_baseline.py       # CLI baseline runner
+├── tests/
+│   └── test_env.py           # 21 tests — full spec coverage
+├── Dockerfile                # HuggingFace Spaces / Docker
+└── requirements.txt
+```
+
+---
+
+## 🔭 Observation Space
+
+Each turn, the agent receives an `Observation` object:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `role` | `str` | Target job role, e.g. `"Senior Backend Engineer"` |
+| `skill_domain` | `str` | Topic area, e.g. `"System Design"`, `"Python"`, `"SQL"` |
+| `difficulty_target` | `enum` | `easy` \| `medium` \| `hard` |
+| `task_id` | `str` | Which of the 3 tasks is active |
+| `task_description` | `str` | Human-readable task goal |
+| `turn` | `int` | Current turn (0-indexed) |
+| `max_turns` | `int` | Episode budget |
+| `done` | `bool` | Whether the episode has ended |
+| `feedback_history` | `List[FeedbackEntry]` | Graded feedback from previous turns |
+| `current_question` | `str \| None` | The last question submitted |
+| `current_follow_ups` | `List[str]` | Follow-ups from last turn |
+| `current_rubric` | `str \| None` | Rubric from last turn |
+| `score_history` | `List[float]` | Score per turn |
+| `system_prompt_hint` | `str` | Suggested improvement hint |
+
+---
+
+## ⚡ Action Space
+
+Each turn, the agent submits an `Action`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `question` | `str` | The main interview question (must end with `?`) |
+| `follow_ups` | `List[str]` | 1–3 follow-up probing questions |
+| `rubric` | `str` | Evaluation criteria, key points, red flags, bonus |
+| `difficulty_justification` | `str` | Why this matches the target difficulty |
+
+### Example Action (Hard Task)
+
+```json
+{
+  "question": "Design a distributed rate-limiting system that handles 1M requests/second globally. Walk me through the architecture, trade-offs, and failure handling?",
+  "follow_ups": [
+    "How would you handle the case where a rate-limit token store becomes unavailable?",
+    "What consistency model would you choose and why?",
+    "How would you test this system under real traffic conditions?"
+  ],
+  "rubric": "Key concepts:\n- Award 3pt: coherent architecture (e.g. token bucket, sliding window, Redis cluster)\n- Award 2pt: discusses consistency trade-offs (strong vs eventual)\n- Award 2pt: failure handling (circuit breakers, local fallback)\n- Award 2pt: global distribution strategy\n- Award 1pt: monitoring and SLOs\n- Red flag: ignores failure modes, can't explain trade-offs\n- Bonus: discusses cost, multi-region replication, or Lua scripting",
+  "difficulty_justification": "Hard: requires distributed systems expertise, real production experience, and architectural thinking across multiple dimensions simultaneously."
+}
+```
+
+---
+
+## 🏆 Reward Function
+
+The reward is a composite score across **5 equal dimensions** (0.0 → 1.0 each):
+
+```
+total = mean(clarity, relevance, difficulty_match, answerability, rubric_quality)
+      + improvement_bonus (up to +0.05)
+      - penalty (for empty/invalid actions)
+```
+
+| Dimension | Weight | What it measures |
+|-----------|--------|-----------------|
+| **Clarity** | 20% | Is the question unambiguous? No vague words, reasonable length, proper punctuation |
+| **Relevance** | 20% | Does it match the role and skill domain? Domain-specific keywords, seniority alignment |
+| **Difficulty Match** | 20% | Does difficulty match the target? Easy = foundational, Hard = architectural |
+| **Answerability** | 20% | Can a qualified candidate actually answer it? No unanswerable "predict the future" questions |
+| **Rubric Quality** | 20% | Is the rubric useful? Has key points, scoring criteria, red flags, and bonus sections |
+
+**Partial progress signal:** The grader gives credit every turn — if you improve clarity but rubric is still weak, you see exactly where to improve. The `improvement_bonus` (+5% max) rewards agents that improve turn-over-turn.
+
+**Grader is fully deterministic** — no LLM calls, no randomness. Same action → same score every time.
+
+---
+
+## 📦 Tasks
+
+### Task 1: Basic Question Generation `(easy)`
+
+| Property | Value |
+|----------|-------|
+| Difficulty | Easy |
+| Max Turns | 3 |
+| Passing Threshold | 0.70 |
+| Sample Roles | Junior Backend Engineer, Entry-Level Data Analyst |
+| Sample Domains | Python, SQL, JavaScript, DevOps |
+
+**Goal:** Generate a single clear, unambiguous interview question for a junior role. Include a basic rubric and at least one follow-up.
+
+**What the grader looks for:**
+- Question uses foundational language: "what is", "explain", "describe", "list"
+- Avoids senior-level complexity markers: "design", "at scale", "trade-offs"
+- Rubric mentions expected answer points
+
+---
+
+### Task 2: Multi-Domain Question Set `(medium)`
+
+| Property | Value |
+|----------|-------|
+| Difficulty | Medium |
+| Max Turns | 5 |
+| Passing Threshold | 0.75 |
+| Sample Roles | Mid-Level Backend Engineer, Software Engineer II, Data Engineer |
+| Sample Domains | System Design, Algorithms, Python, Machine Learning |
+
+**Goal:** Generate a question that requires applied problem-solving, with 2-3 follow-ups probing edge cases and depth. The rubric should include trade-off discussion.
+
+**What the grader looks for:**
+- "How would you", "walk me through", "what are the trade-offs"
+- Domain-specific technical keywords
+- Rubric references multiple scoring criteria
+
+---
+
+### Task 3: Full Interview Loop Design `(hard)`
+
+| Property | Value |
+|----------|-------|
+| Difficulty | Hard |
+| Max Turns | 8 |
+| Passing Threshold | 0.80 |
+| Sample Roles | Senior Software Engineer, Staff Engineer, Principal Engineer |
+| Sample Domains | System Design, Machine Learning, Algorithms, Behavioral |
+
+**Goal:** Design a complete interview with a complex open-ended question, 3+ probing follow-ups covering edge cases and failure modes, and a detailed rubric with scoring tiers, red flags, and bonus points for exceptional answers.
+
+**What the grader looks for:**
+- Architectural language: "design", "at scale", "trade-offs", "end-to-end"
+- 3+ follow-ups including failure mode probing
+- Rubric with scoring tiers, explicit red flags, and bonus section
+
+---
+
+## 📊 Baseline Scores
+
+Scores produced by the **rule-based agent** (no LLM, fully deterministic, seed=42):
+
+| Task | Score | Pass? | Turns Used |
+|------|-------|-------|------------|
+| Task 1 — Basic Question Generation | **0.940** | ✅ | 1/3 |
+| Task 2 — Multi-Domain Question Set | **0.910** | ✅ | 1/5 |
+| Task 3 — Full Interview Loop Design | **0.930** | ✅ | 1/8 |
+| **Average** | **0.927** | ✅ All passed | — |
+
+```bash
+# Reproduce these scores exactly:
+python scripts/run_baseline.py --agent rule --seed 42 --json
+```
+
+---
+
+## 🚀 Setup & Usage
+
+### Option 1: Local Python
+
+```bash
+# Clone
+git clone https://huggingface.co/spaces/YOUR_USER/ai-interview-env
+cd ai-interview-env
+
+# Install
+pip install -r requirements.txt
+
+# Run tests (21 tests, no API key needed)
+python -m pytest tests/ -v
+
+# Run baseline
+python scripts/run_baseline.py --agent rule
+
+# Start API server
+uvicorn app.main:app --host 0.0.0.0 --port 7860 --reload
+# → Open http://localhost:7860
+```
+
+### Option 2: Docker
+
+```bash
+# Build
+docker build -t ai-interview-env .
+
+# Run (no API key — rule-based agent only)
+docker run -p 7860:7860 ai-interview-env
+
+# Run with LLM agent
+docker run -p 7860:7860 \
+  -e OPENAI_API_KEY=sk-... \
+  ai-interview-env
+```
+
+### Option 3: Python API (in your own agent loop)
+
+```python
+from env.interview_env import InterviewEnv
+from env.models import Action
+
+env = InterviewEnv(task_id="task_hard", seed=42)
+obs = env.reset()
+
+print(obs.to_prompt_context())  # → formatted string for LLM prompt
+
+# Your agent submits an action
+action = Action(
+    question="Design a distributed caching system for 1M RPS globally?",
+    follow_ups=[
+        "How would you handle cache invalidation at this scale?",
+        "What happens when a cache node fails mid-request?",
+    ],
+    rubric=(
+        "Key points: architecture, trade-offs, failure handling\n"
+        "- Award 3pt: coherent architecture\n"
+        "- Award 2pt: trade-off discussion\n"
+        "- Red flag: no mention of failure modes\n"
+        "- Bonus: discusses cost and security"
+    ),
+    difficulty_justification="Hard: requires distributed systems expertise.",
+)
+
+obs, reward, done, info = env.step(action)
+print(f"Score: {reward.total:.3f}")
+print(f"Suggestions: {reward.suggestions}")
+```
+
+### Option 4: HTTP API
+
+```bash
+# Start the server, then:
+
+# List tasks
+curl http://localhost:7860/tasks
+
+# Start episode
+EPISODE=$(curl -s -X POST http://localhost:7860/episodes/start \
+  -H "Content-Type: application/json" \
+  -d '{"task_id":"task_easy","seed":42}' | python -c "import sys,json; print(json.load(sys.stdin)['episode_id'])")
+
+# Submit action
+curl -X POST http://localhost:7860/episodes/$EPISODE/step \
+  -H "Content-Type: application/json" \
+  -d '{
+    "question": "What is a Python list comprehension and when would you use it over a for loop?",
+    "follow_ups": ["Can you give an example?", "What are the performance implications?"],
+    "rubric": "- Award 2pt: correct syntax\n- Award 2pt: real use case\n- Red flag: no example\n- Bonus: mentions generators",
+    "difficulty_justification": "Easy: tests foundational Python syntax."
+  }'
+
+# Run baseline
+curl -X POST http://localhost:7860/baseline -H "Content-Type: application/json" -d '{"seed":42}'
+```
+
+---
+
+## 🧪 Running Tests
+
+```bash
+python -m pytest tests/ -v
+
+# Expected: 21 passed
+# Test coverage:
+#   - OpenEnv spec compliance (reset, step, state, reward range, termination)
+#   - Seed reproducibility
+#   - All 3 task graders (easy, medium, hard)
+#   - Grader determinism and penalty logic
+#   - Integration: all 3 tasks in sequence
+```
+
+---
+
+## 🤖 Using with an LLM Agent
+
+```bash
+export OPENAI_API_KEY=sk-...
+python scripts/run_baseline.py --agent llm --model gpt-4o-mini
+```
+
+The `LLMAgent` in `agents/llm_agent.py` uses any OpenAI-compatible API. It:
+1. Builds a structured prompt from the `Observation`
+2. Requests JSON output matching the `Action` schema
+3. Falls back to the rule-based agent if the API call fails
+
+---
+
+## 📄 OpenEnv Spec Compliance
+
+| Requirement | Status |
+|-------------|--------|
+| Typed `Observation` Pydantic model | ✅ |
+| Typed `Action` Pydantic model | ✅ |
+| Typed `Reward` Pydantic model | ✅ |
+| `reset()` → `Observation` | ✅ |
+| `step(action)` → `(Observation, Reward, bool, dict)` | ✅ |
+| `state()` → `EnvState` | ✅ |
+| `openenv.yaml` metadata | ✅ |
+| Minimum 3 tasks (easy/medium/hard) | ✅ |
+| Deterministic graders (0.0–1.0) | ✅ |
+| Partial progress reward signal | ✅ |
+| Baseline inference script | ✅ |
+| HuggingFace Spaces deployment | ✅ |
+| Working Dockerfile | ✅ |
+
+---
+
+## 📜 License
+
+MIT License — see `LICENSE` for details.

@@ -1,0 +1,110 @@
+---
+library_name: kernels
+license: apache-2.0
+---
+
+# Gemma4-fwd
+
+CuTe DSL (CUTLASS Python DSL) forward kernels for the **Gemma4** decoder
+layer, covering both block types of the 1-in-6 hybrid schedule:
+
+- `sliding_attention` — RMSNorm → fused qkv GEMM → per-head QK/V RMSNorm →
+  full-head_dim NeoX RoPE → sliding-window causal GQA with KV cache (CuTe DSL
+  FMHA, `window_size_left = sliding_window - 1`) → o_proj → fused-residual
+  post-norm → gelu_tanh SwiGLU MLP with folded residual.
+- `full_attention` — same backbone, but head_dim = `global_head_dim` (512)
+  with `num_global_key_value_heads` (4) KV heads, **K == V**
+  (`attention_k_eq_v`: no `v_proj`; V is the scale-free `v_norm` of the
+  pre-norm K), and proportional RoPE (`partial_rotary_factor` 0.25,
+  theta 1e6) implemented exactly as full-512-dim NeoX rotation with a
+  zero-frequency tail.  Because head_dim 512 exceeds the SM90 FMHA's 256-dim
+  limit, full causal attention runs as a chunked math path on batched CuTe DSL
+  GEMMs (scores fp32 → causal mask → fp32 softmax → fp16 P @ V), captured into
+  the same CUDA graphs.
+
+Both blocks share the fused gelu_tanh SwiGLU MLP. All heavy compute runs in
+CuTe DSL kernels (`quack` GEMM/RMSNorm/RoPE/softmax plus the vendored CuTe DSL
+flash-attention FMHA), captured into per-shape CUDA graphs to remove Python
+dispatch overhead. The residual stream is carried in FP32 and `layer_scalar`
+is folded into the post-attention / post-feedforward norm weights (exact for
+positive scalars).
+
+Pure-Python kernel: JIT-compiled at runtime; ships the noarch `torch-cuda`
+build variant. `quack` and the CuTe DSL flash-attention are vendored in the
+package.
+
+Verified against the HF eager reference (fp32) via the shared
+`hf_kernels/tester.py` harness (20/20 correctness shapes PASSED on both blocks,
+max_err ≤ 1.3e-2, mean ≤ 5.6e-4 vs thresholds 0.1/0.01; H200, BF16 baseline with
+FA2 for sliding / compiled eager for full attention (FA2 does not support
+head_dim 512), torch.compile baseline):
+
+- **full-attention block: 1.13–1.21x overall** (prefill 1.12–1.21x, decode
+  1.29–1.55x) — fused causal-masked softmax (single-pass, predicate-masked),
+  GQA-grouped batched scores GEMM reading K/V as zero-copy arena views, cuBLAS
+  P·V, persistent KV arena.
+- **sliding-attention block: 1.02–1.08x overall** (prefill 1.01–1.08x, decode up
+  to 1.9x) — sliding layers are ~90% GEMM-bound at H200's power-limited tensor
+  throughput; the CuTe FMHA alone is ~1.8x faster than FA2 at window 1024.
+
+## Requirements
+
+- NVIDIA GPU, sm_90 (developed and tuned on H200)
+- `pip install nvidia-cutlass-dsl` (declared via `python-depends`)
+
+## How to use
+
+```python
+# make sure `kernels` is installed: `pip install -U kernels`
+# private repo: be logged in (`hf auth login`) or set HF_TOKEN
+from kernels import get_kernel
+
+kernel_module = get_kernel("YunfanZhang42/Gemma4-fwd", version=1, trust_remote_code=True)
+```
+
+### With a transformers Gemma4 model
+
+```python
+import torch
+gemma4 = get_kernel("YunfanZhang42/Gemma4-fwd", version=1, trust_remote_code=True)
+gemma4.fix_transformers_kernels_import()  # before importing transformers
+from transformers import AutoModelForCausalLM
+
+model = AutoModelForCausalLM.from_pretrained(..., dtype=torch.bfloat16, device_map="cuda")
+gemma4.patch_model(model)   # all decoder layers now run the CuTe DSL kernels
+```
+
+### With `kernels.kernelize`
+
+```python
+from kernels import LayerRepository, Mode, kernelize, use_kernel_mapping
+
+repo = LayerRepository(repo_id="YunfanZhang42/Gemma4-fwd", layer_name="Gemma4TextDecoderLayer", version=1)
+with use_kernel_mapping({"Gemma4TextDecoderLayer": {"cuda": repo}}):
+    model = kernelize(model, mode=Mode.INFERENCE)
+```
+
+## Limitations
+
+- Full-attention block attention is a chunked GEMM+softmax path, not a fused
+  FMHA (head_dim 512 > SM90 FMHA max 256) — correct and graph-captured, but
+  leaves attention perf on the table for those (1-in-6) layers.
+- Models with `hidden_size_per_layer_input > 0` (per-layer input gate) or
+  `num_kv_shared_layers > 0` (cross-layer KV sharing) are not supported by
+  `patch_model` (it raises; use the reference forward for those).
+- Per-batch distinct RoPE position embeddings are not supported by the graphed
+  path (shared positions only — standard no-padding inference).
+
+## Available functions / classes
+
+- `Gemma4SlidingAttentionFwd` — CuTe DSL sliding-attention decoder-layer forward
+- `Gemma4FullAttentionFwd` — CuTe DSL full-attention decoder-layer forward
+- `patch_model` / `unpatch_model` / `is_patched` — transformers integration
+- `fix_transformers_kernels_import`
+- `layers` — kernelize-compatible layer classes
+
+## Available layers
+
+- `Gemma4TextDecoderLayer` (dispatches on block type)
+- `Gemma4SlidingAttentionDecoderLayer`
+- `Gemma4FullAttentionDecoderLayer`

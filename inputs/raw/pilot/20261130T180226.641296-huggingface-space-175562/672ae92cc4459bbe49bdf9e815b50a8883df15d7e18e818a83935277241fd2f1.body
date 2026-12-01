@@ -1,0 +1,60 @@
+---
+title: MiniMax-H3 Prompt Rewriter
+emoji: 🎬
+colorFrom: yellow
+colorTo: blue
+sdk: gradio
+sdk_version: 6.31.0
+app_file: app.py
+python_version: "3.12"
+startup_duration_timeout: 1h
+short_description: Rewrite prompts into MiniMax-H3 Ref2VA format
+pinned: false
+---
+
+# MiniMax-H3 Prompt Rewriter
+
+Turn a rough idea into the structured, six-section prompt that
+[MiniMax-H3](https://huggingface.co/lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.8-27B-Ref2VA)
+reference-conditioned video generation expects.
+
+This Space runs **`lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.8-27B-Ref2VA`** — an SFT
+finetune of Qwen3.8-27B — in-process with transformers, in place of the two-process
+vLLM server + `post_vllm.py` client the model card ships. Request construction
+(reference numbering and labels, the `<Figure N>` → `<Picture N>` rewrite, the
+label→plain-name substitution, the per-asset instruction lines, the target-duration
+header) is ported 1:1 from `post_vllm.py`; only the transport changed.
+
+## What it does
+
+Given a description plus optional reference assets, it writes:
+
+1. `subject_definitions`
+2. `summary`
+3. `retention_analysis`
+4. `detailed_description`
+5. `overall_soundscape`
+6. `non_diegetic_music`
+
+Address assets in your prompt as `<Picture 1>`, `<Picture 2>`, `<Video 1>`,
+`<Audio 1>` — numbering restarts per modality, in the order you add them (~1 image
+for tier 1, 2 for tier 2, 3, 4). Reference audio is **labelled only**: the client never
+reads its content, and neither does this demo.
+
+## Notes
+
+- 27.4B parameters at bf16 is ~55.6 GB, which does not fit the default ZeroGPU slice,
+  so the handler reserves `size="xlarge"` (full RTX PRO 6000 Blackwell).
+- Throughput is roughly 10 new tokens/second, so the default budget is 896 tokens with
+  reasoning **off**. Thinking modes (`low` / `medium` / `xhigh`) are available in
+  Advanced settings but consume the budget before the answer starts.
+- `max_new_tokens` is capped well below the model's 16k output limit on purpose; raise
+  it in Advanced settings for longer rewrites (ZeroGPU time scales with it).
+
+## Credits
+
+Example inputs are the authors' own evaluation cases from
+[`lightx2v/MiniMax-H3-Prompt-Rewriter-LoRA-Omni`](https://huggingface.co/lightx2v/MiniMax-H3-Prompt-Rewriter-LoRA-Omni)
+(`assets/examples/`, Apache-2.0), together with their verbatim prompts.
+The prompt-writing guide shipped here is the model repo's
+`VIDEO_PROMPT_WRITING_GUIDE_ref_en.md`.

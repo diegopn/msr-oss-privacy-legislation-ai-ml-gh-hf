@@ -1,0 +1,55 @@
+---
+title: MMU Sky Explorer
+emoji: 🔭
+colorFrom: indigo
+colorTo: gray
+sdk: static
+app_file: index.html
+pinned: false
+license: mit
+short_description: Sky map of Multimodal Universe datasets, with crossmatch
+---
+
+# MMU Sky Explorer
+
+Interactive sky map of the datasets in the **[Multimodal Universe v1.5](https://huggingface.co/collections/MultimodalUniverse/multimodal-universe-v15)**
+(plus a few HATS datasets from the same family: Euclid Q1, HSC PDR3 Wide, DESI DR1, JADES DR5).
+
+## What the Space does
+
+- **White-background sky map** (Mollweide projection, equal-area): zoom with the scroll wheel, pan flat, no globe to spin.
+- **Dataset footprints**: the sky areas covered by each dataset (HEALPix MOCs computed from the HATS density maps),
+  coloured per dataset, with the names of famous fields (COSMOS, GOODS, UDS, EGS, Euclid Deep Fields…), the Galactic plane and the ecliptic.
+- **Releases: in the MMU / published elsewhere / ahead**: a checked calendar (Rubin DP1, EDP2, DP2, DR1; Euclid Q2, DR1-Foundation, DR1;
+  Gaia DR4; DESI DR2; Roman; SPHEREx; 4MOST…), with the Rubin DP1/DP2 fields drawn as dashed circles on the map.
+- **Planned footprints** of future surveys (hatched), with the expected LSST depth from Y1 to Y10.
+- **A record for each dataset**: telescope, instrument, what the release name means (Q1, DR10, PDR3, EDR/SV3…), depth, bands, observing period and duration.
+- **Real imagery**: opens Aladin Lite (CDS) in a new tab, with the HiPS suited to the dataset (Legacy Surveys, HSC, Euclid Q1, JWST…).
+- **Click the sky**: which datasets cover that point, with the local density.
+- **Cone search and on-the-fly reading**: objects are read directly from the HATS parquet files on the Hub;
+  images (colour composites + bands), spectra, light curves, MaNGA maps and ZTF triplets are rendered on demand.
+- **Interactive crossmatch** between two datasets in a cone: pairs, separation histogram, side-by-side multimodal view.
+- **Common areas** between N datasets, an **overlap matrix** (area, potential pairs), an area vs density chart,
+  a timeline, and a **glossary** of the jargon (DR, DP, Q1, PDR, EDR, 5σ, AB, HEALPix, MOC, HATS…).
+
+## Architecture (static Space, no server)
+
+Everything runs in the browser:
+
+```
+index.html          page
+static/app.js       interface (Plotly for the charts)
+static/skymap.js    Mollweide map: footprints rasterised pixel by pixel (HEALPix), grid, points, circles
+static/hats.js      engine: HEALPix, MOC, reading HATS parquet files with hyparquet (HTTP Range requests to the Hub)
+data/               precomputed assets: MOCs, densities, partitions, overlaps, records, glossary
+```
+
+HATS files are sorted by `_healpix_29`: a cone search only reads the partitions and row groups it needs
+(a few hundred kB). To show an object's data, the image/spectrum column of its row group has to be downloaded
+(from ~1 MB to ~80 MB depending on the dataset): above 25 MB the app asks for confirmation and first shows
+an instant preview (Legacy Surveys cutout).
+
+`data/releases.json` (calendar) and `data/future/` (planned footprints) are maintained by hand, with their sources.
+
+The assets in `data/` are generated offline by the scripts in `build/` (source repository):
+`fetch_hats_meta.py` → `refine_small.py` → `build_assets.py` → `build_static.py`.

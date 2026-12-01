@@ -1,0 +1,88 @@
+---
+title: Inkling 2 Mini
+emoji: 🖋️
+colorFrom: indigo
+colorTo: pink
+sdk: gradio
+sdk_version: 6.20.0
+python_version: '3.12'
+app_file: app.py
+startup_duration_timeout: 1h
+pinned: false
+short_description: Chat + vision demo of Inkling 2 Mini on ZeroGPU
+tags:
+  - ml-intern
+---
+
+# Inkling 2 Mini — ZeroGPU demo
+
+Multimodal chat demo (text + image in → streamed text out) of
+[thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini), the
+26B-parameter looped Mixture-of-Experts model from Thinking Machines Lab (3.4B active params,
+5.4B effective with 3 passes through the looped core, 1M-token context).
+
+## How it runs
+
+- App architecture mirrors [akhaliq/Inkling-2-Small-demo](https://huggingface.co/spaces/akhaliq/Inkling-2-Small-demo):
+  a custom single-page Inkling Studio UI (index.html) served by `gradio.Server`, with
+  streaming SSE chat (`/gradio_api/call/v2/chat`), image upload, device toggles, and
+  URL-hash share links. Difference from the Small demo: the backend is **local inference**,
+  not the HF router — no Inference Provider serves Inkling-2-Mini as of release day.
+- Loading recipe follows the day-zero
+[inference blog post](https://huggingface.co/blog/inkling2mini): `AutoProcessor` +
+`AutoModelForMultimodalLM`. Transformers dequantizes the checkpoint's NVFP4/MXFP8 layers on load.
+- ZeroGPU pattern from the [ZeroGPU docs](https://huggingface.co/docs/hub/spaces-zerogpu):
+  module-scope load with `.to("cuda")`, generation inside `@spaces.GPU(size="xlarge",
+  duration=<dynamic: 45–90s by reasoning effort>)` — xlarge doubles the requested duration
+  (2x quota), and free-tier caps reject large fixed values (1080s and 300s were both refused).
+  Token budgets are sized generously rather than to a guessed tok/s: hidden
+  reasoning (present even at reasoning_effort="none") can eat a small cap
+  before any visible code appears, so the window does the cutting and overruns
+  degrade into the Continue chain; each take prints its real throughput to the
+  container log as `[perf] ... tok/s incl. hidden reasoning` for the next
+  sizing pass.
+  the default pill: no thinking block, so the whole budget goes to code — per the model card
+  this model can otherwise get stuck in long hidden reasoning loops that eat the budget
+  before any code is written.
+- ZeroGPU timeout handling follows [akhaliq/qwen35-3d-coder-studio](https://huggingface.co/spaces/akhaliq/qwen35-3d-coder-studio):
+  **adaptive per-take token budgets**: each take's `max_new_tokens` is sized from the
+  decode speed actually measured in this container — (window − 35s prefill/teardown margin)
+  × median tok/s of the last 5 takes × 0.92 safety headroom — so every take fills its
+  GPU window without being killed mid-generation, and continuation chaining (▶ Continue
+  resubmits the full text as `continue_from`, reopened as an open assistant turn with
+  `continue_final_message=True`) stays rare even when the optimized kernel 
+  [lands][conv1d] and doubles throughput. `truncated` detection in the stream payload,
+  a code-budget line in the system prompt; long builds are chains of short takes, no
+  single hold outruns the cap.
+  [conv1d]: https://wheels.astral.sh/simple/cu130/
+- transformers was pinned to [PR #51050](https://github.com/huggingface/transformers/pull/51050);
+  the PR **merged into main on 2026-11-21**, so requirements.txt now pins the merge
+  commit (`046bdb8`) directly. Load: `dtype=torch.bfloat16` (`torch_dtype=` is deprecated)
+  and `use_kernels=True`, the model docs' first-choice path for the fast GPU short-
+  convolution kernels — the causal-conv1d installer above stays as its fallback.
+- Speed facts checked against the merged source: attention is **eager-only**
+  (learned relative-position bias + per-token sinks exclude sdpa/flash-attn),
+  `torch.compile` is unsupported on this architecture, and the checkpoint's MTP
+  DSpark drafter (`mtp.safetensors`) is **not reachable from transformers** —
+  speculative decoding exists only in serving engines (SGLang `--speculative-algorithm
+  DSPARK`, vLLM, TokenSpeed; measured mean acceptance length 3.58). The misleading
+  "Unknown quantization type, got modelopt" startup warning is expected — the NVFP4/
+  MXFP8 experts dequantize on load regardless.
+- Reasoning effort is controllable per request via `reasoning_effort` in `apply_chat_template`:
+  per the [day-zero blog](https://huggingface.co/blog/inkling2mini), levels are `none` (0.0),
+  `minimal` (0.1), `low` (0.2), `medium` (0.7), `high` (0.9, default), `xhigh`/`max` (0.99), or
+  any number 0.0–0.99. The UI exposes Instant/Fast/Balanced/Max; note the model card's caveat
+  that minimum effort does not fully disable reasoning (the looped core still computes).
+
+First response in a cold session includes checkpoint download and model-load time; subsequent
+responses come from a warm worker.
+
+## Links
+
+- Model: https://huggingface.co/thinkingmachines/Inkling-2-Mini
+- HF blog (inference recipe): https://huggingface.co/blog/inkling2mini
+- Thinking Machines: https://thinkingmachines.ai/news/inkling-2-mini/
+
+Apache-2.0 license, model © Thinking Machines Lab, Inc.
+
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 2em"><a href="https://hf.co/chat?mode=ml-intern"><img src="https://hf.co/datasets/huggingface/badges/resolve/main/built-with-ml-intern-lg.svg" alt="Built with ML Intern" style="margin:0"></a><a href="https://hf.co/chat?mode=ml-intern&prompt=Build%20an%20app%20studio%20like%20akhaliq%2Finkling-2-mini%20on%20ZeroGPU" style="display:inline-flex;align-items:center;gap:5px;padding:4px 12px;border:1.5px solid #eee;border-radius:16px;background:#f9fbfc;color:#c2410c;font-weight:600;font-size:14px;text-decoration:none">Build your own app like this ›</a><a href="https://hf.co/chat?mode=ml-intern&prompt=Show%20me%20how%20to%20fine-tune%20thinkingmachines%2FInkling-2-Mini" style="display:inline-flex;align-items:center;gap:5px;padding:4px 12px;border:1.5px solid #eee;border-radius:16px;background:#f9fbfc;color:#c2410c;font-weight:600;font-size:14px;text-decoration:none">Fine-tune it ›</a></div>

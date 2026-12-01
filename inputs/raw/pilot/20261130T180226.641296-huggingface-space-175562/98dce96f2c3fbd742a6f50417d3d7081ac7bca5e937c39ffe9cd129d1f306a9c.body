@@ -1,0 +1,103 @@
+---
+title: Anima Role Ref KV · Multi Base
+emoji: 🎭
+colorFrom: purple
+colorTo: pink
+sdk: gradio
+sdk_version: 6.31.0
+app_file: app.py
+python_version: "3.12"
+suggested_hardware: zero-a10g
+startup_duration_timeout: 30m
+license: other
+license_name: circlestone-labs-non-commercial-license
+license_link: https://huggingface.co/circlestone-labs/Anima/blob/main/LICENSE.md
+models:
+  - AnticPan/Anima-Role-Ref-KV
+  - circlestone-labs/Anima
+  - circlestone-labs/Anima-Base-v1.0-Diffusers
+tags:
+  - image-to-image
+  - character-reference
+  - lora
+  - anima
+short_description: Character + optional pose image on Base, Aesthetic, Turbo
+---
+
+# Anima Role Ref KV · Multi Base
+
+Upload a character reference and select any of six official Anima checkpoints:
+
+| Base | Default steps | CFG |
+|---|---:|---:|
+| Base v1.0 | 28 | 4 |
+| Aesthetic v1.0 / v1.0b / v1.1 | 28 | 4 |
+| Turbo v1.0 / v1.1 | 8 | 1 |
+
+The published Role Ref KV adapter (**BF16 v3.0** by default, or **BF16 v2.0 / v1.0** via the Adapter version selector) is applied to the selected base at runtime.
+v3.0 also reads an optional **pose image** (a line-art pose guide or another single-person illustration). The pose
+image is padded with white, centred, to the output aspect ratio, then scaled to the same 768 × 768 area budget as the
+reference; the runtime maps the whole pose canvas onto the output. A pose image with v2.0 or v1.0 is rejected.
+Without a pose image, v2.0 is the recommended adapter.
+This is a generation demo, not a downloadable checkpoint merger. The reference
+KV attention runtime is required even if LoRA deltas are fused into weights.
+Base v1.0 is validated by the adapter release; the other combinations are
+experimental. Smoke tests establish inference compatibility, not quality parity.
+
+Reference preprocessing preserves the release's variable-aspect-ratio behavior:
+the image is scaled down to a 768 × 768 pixel **area budget**, then each dimension
+is rounded down to a multiple of 16. It is not cropped or forced to a square,
+and smaller images are not enlarged (except the 16-pixel minimum dimension).
+For example, 1024 × 1536 becomes 624 × 928; 1536 × 1024 becomes 928 × 624;
+768 × 768 and 512 × 768 remain unchanged. The resolution selector controls the
+generated image, independently of the reference image. Generation metadata
+includes the actual reference width and height passed to inference.
+
+## Implementation
+
+- One resident backbone, text encoder, conditioner, VAE and adapter. Switching
+  bases replaces original backbone **and text-conditioner** weights, preserving
+  the adapter separately; switching adapter versions (`v3.0` / `v2.0` / `v1.0`) overwrites
+  the adapter parameters in place from cached CPU state. Repeated switches never
+  accumulate LoRA deltas.
+- Official single-file weights map strictly to native Diffusers keys. All keys
+  and shapes are checked before modifying the model. Unknown/missing weights fail.
+- The checkpoint downloads run on CPU before GPU allocation and are cached on
+  disk. ZeroGPU initializes CUDA tensors at startup; inference uses `spaces.GPU`.
+  Non-base requests copy selected weights into those existing CUDA tensors.
+- CFG 1 skips negative text encoding and unconditional denoising. Reference KV
+  remains active. All requests use Euler flow sampling, shift 3.
+- Gradio serializes generation because the pipeline is mutable. Every generation
+  returns the actual seed, parameters and pinned source revisions.
+- `models.py` pins every model revision. No weights or credentials are committed.
+
+## Run
+
+Use Python 3.12, install `requirements.txt`, plus `gradio==6.31.0` and `spaces`,
+then run `python app.py` on a CUDA machine. Hugging Face Spaces installs Gradio
+and Spaces automatically. Select ZeroGPU in the Space hardware settings.
+
+Optional local environment variables: `ANIMA_BASE_DIR` and `ANIMA_ADAPTER_FILE`.
+They are deployment settings, never public API inputs. Runtime downloads use the
+official Hugging Face repositories. Plan for roughly 30 GB of disk after every
+base has been used; the download cache is ephemeral on a standard Space.
+
+Deployment contains only application code, dependencies, documentation and
+license notices. Unit tests and GPU smoke-test scripts are kept in the author's
+local workspace and are excluded from the Space upload manifest.
+
+## Attribution
+
+Based on the author's Apache-2.0 release runtime. Runtime modifications
+add model switching, adapter-strength control, progress and CFG 1 optimization.
+
+An independent modified derivative of Anima, not an official CircleStone Labs
+product. Model use is governed by the CircleStone Labs Non-Commercial License.
+Code licenses and upstream attribution are preserved in NOTICE.txt and
+LICENSE-CODE.txt. The clickable examples use the original reference image and
+portrait / autumn-park prompts from the
+[model repository's showcase](https://huggingface.co/AnticPan/Anima-Role-Ref-KV/blob/259a0dce876ed70fc8835b888139756e23fb8a9f/assets/showcase.jpg).
+The reference is copied from the release-case source, not cropped from the montage.
+The default quality prefix supplies `masterpiece, best quality` to these prompts.
+Click an example to load its reference and prompt, then click Generate.
+User uploads are not included in this repository.

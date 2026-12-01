@@ -1,0 +1,406 @@
+---
+library_name: kernels
+license: apache-2.0
+---
+
+# fp64-emu
+
+fp64-emu implements RARE, range-adaptive residue emulation: an FP64 matrix
+multiply on integer tensor cores that extends the Ozaki-II residue (CRT)
+scheme with runtime operand sizing, round-to-nearest extraction with
+first-order correction, and register-resident balanced-Garner
+reconstruction. It is loadable through `kernels` and requires compute
+capability 8.0 or higher and is measured here on five architectures: 8.0,
+8.6, 8.9, 9.0 and 12.0. On parts where FP64 runs at 1/64 of the FP32 rate it reaches
+25.5x the native FP64 rate at `n = 8192` on RTX PRO 6000 Blackwell and 27.6x at
+`n = 16384`, at accuracy
+exceeding native FP64 DGEMM on the six distributions of the accuracy table
+below, and below native where an operand row spans many binades; on exactly
+representable inputs the product is reproduced bit for bit.
+
+Most consumer and workstation GPUs run double precision at 1/64 of their
+single-precision rate, while their INT8 tensor cores are the fastest units on
+the die. This kernel computes a double-precision matrix product on those INT8
+units instead: each operand is scaled to integers, multiplied modulo a set of
+small moduli (one INT8 GEMM per modulus), and the exact product is
+reconstructed from the residues by the Chinese Remainder Theorem. The result is
+a drop-in float64 `mm` that is an order of magnitude faster than native FP64
+wherever FP64 is throttled, and more accurate than native FP64 on operands
+whose rows fit the integer width. Where a row spans many binades it
+is less accurate than native: on inverse-scaled operands of 40-binade span
+it reaches 21.2 correct bits against native's 47.8. Non-finite inputs are
+not supported and are not propagated.
+
+![Residue planes stacking into a tower while the error field burns down and a correct-bits meter passes the native FP64 mark](media/hero.gif)
+
+*One INT8 GEMM per modulus: each residue plane lands, the per-element error
+against a ~106-bit double-double reference burns down, and the correct-bits
+meter climbs. The 14 residue planes reach 48.4 bits; the two orange
+quantization-correction planes carry the result to 53.7, past the 50.8 bits
+native FP64 DGEMM measures on the same instance (`M = N = 128`, `K = 4096`,
+randn, 14 moduli with the correction pair, on the Ada part; native DGEMM
+accuracy is itself part-dependent, and
+the same instance measures 47.6 bits on Blackwell).*
+
+## Usage
+
+```python
+import torch
+from kernels import get_kernel
+
+emu = get_kernel("phanerozoic/fp64-emu", version=1, trust_remote_code=True)
+
+A  = torch.randn(4096, 4096, dtype=torch.float64, device="cuda")
+Bt = torch.randn(4096, 4096, dtype=torch.float64, device="cuda")
+
+C = emu.mm_nt(A, Bt)                           # full FP64 accuracy, self-sizing
+C = emu.mm_nt(A, Bt, nprimes=13, corr=False)   # 13 GEMMs, ~45 bits
+```
+
+The default sizes itself from `K` and requires no configuration for full
+accuracy at any supported depth. `version` selects the release branch;
+`trust_remote_code` is required by `kernels` for publishers without the
+trusted-publisher mark. `mm(A, B)` expects `B` as `[N, K]`; `mm_nt(A, Bt)`
+takes the standard `[K, N]` layout.
+
+## API
+
+| Symbol | Purpose |
+|---|---|
+| `mm_nt(A, Bt, nprimes, exact, bits, corr)` | emulated FP64 product, `Bt` consumed in its standard `[K, N]` layout, no transpose copy |
+| `mm(A, B, nprimes, exact, bits, corr)` | emulated FP64 product, `B` given as `[N, K]` |
+| `bmm_nt(A, Bt, ...)` / `bmm(A, B, ...)` | batched product over uniform `[batch, ...]` operands, one launch chain for the whole batch |
+| `plan_config(K)` | `(nprimes, corr)` reaching FP64-equivalent accuracy at depth `K` |
+| `mm_timed(...)` | product plus per-phase timings |
+
+## Method
+
+`C = A @ B` is recovered from products modulo pairwise-coprime moduli. Each row
+of A and column of B is scaled by a power of two so its largest element fills
+an exactly representable integer, leaving a quantization residual of at most
+half a unit. For each modulus the balanced residues fit INT8 and one
+tensor-core GEMM gives `C mod m`. Balanced-Garner reconstruction combines the
+planes, adds the quantization correction, and rescales. The modulus count is
+linear in the target precision (Ozaki-II / CRT), against the quadratic slice
+count of mantissa-slicing schemes. Four properties set the cost:
+
+- Balanced residues admit moduli to 256 (`[-128, 127]` at `m = 256`), so
+  the composites 255, 253, 247 and 217 join the primes at nearly 8 bits
+  each, worth about a fifth fewer GEMMs than primes alone.
+- Operands are sized by the Cauchy-Schwarz bound
+  `max_i‖A_i‖₂ · max_j‖B_j‖₂` rather than the worst case. Unused CRT range
+  becomes operand width, and adversarial input narrows the result rather than
+  corrupting it. Widening past 53 bits is not wasted: an entry below its row
+  maximum is quantized against that maximum, and a scaled value at or above
+  `2^53` truncates to itself, so the extra width recovers mantissa of the
+  smaller entries. The width ceiling is 62, set by the extraction.
+- Two additional INT8 GEMMs recover the first-order quantization cross terms
+  `Σ(Ã·rB + rA·B̃)`; they vanish identically on integer inputs. At a fixed
+  modulus count they are worth 4.9 to 5.6 bits, but at a fixed GEMM budget
+  two further moduli are worth more, so the default spends on range instead
+  and `corr` is off by default.
+- Every modular reduction is a 32-bit Barrett; operand extraction splits each
+  scaled integer into four 18-bit limbs, one multiply per limb and one
+  reduction per modulus.
+
+The modular GEMMs run on two engines. The tensor-core kernel in this
+repository computes 64x64 products per warp on `mma.sync.m16n8k32` over an
+mbarrier-pipelined tile, TMA-staged on `sm_90+` and `cp.async`-staged below;
+in the `cp.async` form the extraction writes each operand plane tile-blocked
+in the order the kernel consumes it, so staging is contiguous streaming reads,
+with ragged edges zero-padded. Its epilogue Barrett-reduces every product to
+its balanced INT8 residue and stores fragment pairs directly, one byte per
+element into reconstruction with no staging barriers. The other engine is
+cuBLAS strided-batched INT8 GEMMs into raw int32 planes. Which engine is
+faster depends on architecture and size, so the dispatch times both once per
+shape and caches the choice, as it does for the strided-batched call against a
+per-plane loop inside the cuBLAS engine. When the plane set exceeds free
+memory the planes stream in chunks; configurations that skip the correction
+GEMMs skip the correction operands' extraction as well. `M`, `N` and `K` carry
+no alignment constraints.
+
+## Operating points
+
+`nprimes` is the modulus count and costs one INT8 GEMM each; `corr` adds two
+more. The default is the smallest count that is worst-case range-safe at the
+full 53-bit width for the given `K`, floored at 16, with `corr` off.
+
+| configuration | GEMMs | correct bits |
+|---|---|---|
+| default (`plan_config`) | 16 | 53.2 – 54.3 |
+| `nprimes=14, corr=True` | 16 | 52.6 – 53.8 |
+| `nprimes=13, corr=False` | 13 | 42.6 – 48.4 |
+| `exact=False` | as above | ~51–52, ~2% faster |
+
+The second row is the same budget spent on correction rather than range. The
+two sit within half a bit of each other everywhere measured, with range ahead
+on balance: it leads in most cells, ties in several, and trails by 0.4 bits on
+the spike distribution at `K = 4096` on Blackwell.
+
+## Throughput
+
+Square `n`, random normal operands, median of timed executions, planning
+excluded. Native FP64 is `torch.matmul` on float64. The reduced configuration
+runs one modulus fewer than the default with the correction GEMMs off.
+
+RTX PRO 6000 Blackwell (Server Edition), SM 12.0:
+
+| n | native | default | vs native | reduced | vs native |
+|---|---|---|---|---|---|
+| 256 | 0.41 TF | 0.59 TF | 1.4x | 0.62 TF | 1.5x |
+| 1024 | 1.37 TF | 10.55 TF | 7.7x | 10.66 TF | 7.8x |
+| 2048 | 1.51 TF | 20.25 TF | 13.4x | 21.19 TF | 14.0x |
+| 4096 | 1.51 TF | 30.15 TF | 19.9x | 33.68 TF | 22.2x |
+| 8192 | 1.52 TF | 38.87 TF | 25.5x | 41.15 TF | 27.0x |
+| 16384 | 1.53 TF | 42.27 TF | 27.6x | 44.90 TF | 29.4x |
+
+Across architectures at `n = 8192`:
+
+| part | SM | native | default | vs native | reduced | vs native |
+|---|---|---|---|---|---|---|
+| RTX PRO 6000 Blackwell (Server) | 12.0 | 1.52 TF | 38.87 TF | 25.5x | 41.15 TF | 27.0x |
+| RTX 3070 Ti Laptop | 8.6 | 0.28 TF | 4.43 TF | 15.7x | 4.56 TF | 16.2x |
+| RTX 6000 Ada | 8.9 | 1.34 TF | 14.87 TF | 11.1x | 16.48 TF | 12.3x |
+| A100-SXM4-80GB | 8.0 | 18.05 TF | 19.62 TF | 1.09x | 20.97 TF | 1.16x |
+| H200 | 9.0 | 56.68 TF | 57.53 TF | 1.02x | 56.93 TF | 1.00x |
+
+The ratio to native scales with a part's INT8-to-FP64 throughput ratio. On
+A100 and H200, whose FP64 units are unthrottled, the emulation is slower
+below `n = 8192` and modestly faster at `n = 8192` and above; below
+`n ≈ 128` per-call cost exceeds native FP64 on every part measured.
+
+## Batched
+
+`bmm` carries a uniform batch through one launch chain: scaling, extraction,
+a single modular-GEMM launch over every plane-batch slot, and one
+reconstruction, so per-call cost is paid once rather than per member. One
+operand width serves the whole batch, sized by its widest member; per-member
+accuracy guarantees are otherwise those of `mm`. Measured against native
+`torch.bmm` FP64 and against looping `mm` per member.
+
+RTX PRO 6000 Blackwell (Server Edition):
+
+| batch x n | native bmm | emu bmm | vs native | vs looped mm |
+|---|---|---|---|---|
+| 64 x 256 | 1.48 TF | 2.58 TF | 1.7x | 4.1x |
+| 32 x 512 | 1.50 TF | 6.37 TF | 4.2x | 1.6x |
+| 16 x 1024 | 1.51 TF | 12.54 TF | 8.3x | 1.2x |
+| 8 x 2048 | 1.51 TF | 21.71 TF | 14.3x | 1.1x |
+| 4 x 4096 | 1.52 TF | 32.21 TF | 21.1x | 1.1x |
+
+RTX 6000 Ada:
+
+| batch x n | native bmm | emu bmm | vs native | vs looped mm |
+|---|---|---|---|---|
+| 64 x 256 | 1.18 TF | 1.93 TF | 1.6x | 2.9x |
+| 32 x 512 | 1.25 TF | 4.56 TF | 3.7x | 1.4x |
+| 16 x 1024 | 1.34 TF | 8.26 TF | 6.2x | 1.2x |
+| 8 x 2048 | 1.33 TF | 9.52 TF | 7.1x | 1.0x |
+| 4 x 4096 | 1.34 TF | 13.07 TF | 9.7x | 1.1x |
+
+Consumer Ampere measures 1.7x to 12.0x native over the same grid. On A100
+and H200 the loop amortization holds (3.5x and 4.4x over looped `mm` at
+64 x 256) while native `torch.bmm` keeps the lead, as in the single-GEMM
+tables. The loop advantage concentrates below `n = 1024`, where per-call
+cost dominates a single small product.
+
+## Accuracy
+
+Correct bits against a double-double reference accumulated at ~106 bits,
+cross-checked against exact rational arithmetic; `M = N = 128`, max-norm
+relative error; native and default on the Blackwell part, GEMMul8 at 16 moduli
+on consumer Ampere. The other architectures agree
+within measurement spread; the reconstruction is exact integer arithmetic and
+carries no architecture dependence. Distributions: random normal; per-element
+exponent jitter of `2^U(-8,8)` and `2^U(-16,16)`; shared column scaling
+spanning `2^-20` and `2^-40`; a `2^30` spike element per row.
+
+| dist | K | moduli | native FP64 | default | GEMMul8 |
+|---|---|---|---|---|---|
+| randn | 512 | 16 | 49.2 | 53.6 | 52.7 |
+| randn | 4096 | 16 | 47.6 | 54.0 | 53.0 |
+| wide8 | 512 | 16 | 49.2 | 53.5 | 52.9 |
+| wide8 | 4096 | 16 | 47.4 | 53.5 | 52.5 |
+| wide16 | 512 | 16 | 49.6 | 53.4 | 53.2 |
+| wide16 | 4096 | 16 | 47.9 | 53.9 | 52.8 |
+| illcond | 512 | 16 | 49.2 | 53.9 | 53.2 |
+| illcond | 4096 | 16 | 47.8 | 53.3 | 52.6 |
+| illcond40 | 512 | 16 | 49.6 | 53.6 | 52.9 |
+| illcond40 | 4096 | 16 | 48.1 | 53.6 | 52.9 |
+| spike | 512 | 16 | 49.3 | 54.0 | 53.3 |
+| spike | 4096 | 16 | 47.8 | 53.2 | 52.7 |
+
+The default sits at the output-rounding floor and above native in all twelve
+cells: each inner product is formed exactly in the residue domain and rounded
+once, where native DGEMM accumulates `K` roundings. On exactly representable
+inputs the default reconstructs the product bit for bit, verified by
+`torch.equal` against integer oracles: random integers, an all-ones case at
+`K = 2048`, and a dyadic dynamic-range case spanning `2^-12..2^0` column
+scales.
+
+## Comparison with GEMMul8
+
+GEMMul8 (Ozaki-II, RIKEN-RCCS, INT8) is built from source and measured on
+the same hardware, scored against the same double-double reference. The
+comparison sets each system at its smallest FP64-equivalent configuration:
+fp64-emu's default, 16 moduli and 16 GEMMs, against GEMMul8 at 16 moduli. That
+holds the GEMM count equal at every size but `n = 16384`, where GEMMul8 needs
+17 moduli to stay in the class and fp64-emu still holds 16, worth about 6
+percent of that row's ratio. fp64-emu measures 52.6 - 53.9 correct bits across
+the grid, and GEMMul8 measures 51.8 - 53.3.
+
+GEMMul8 correct bits by modulus count, `K = 4096` (randn / spike):
+
+| moduli | 14 | 15 | 16 | 17 | 18 |
+|---|---|---|---|---|---|
+| bits | 48.1 / 46.3 | 52.3 / 50.2 | 53.0 / 52.7 | 53.0 / 53.3 | 53.0 / 53.2 |
+
+At 16 moduli its accuracy holds 52.2 - 53.3 bits through `K = 8192` and
+51.8 on spike at `K = 16384`, where 17 restores 53.2.
+
+GeForce RTX 3070 Ti (consumer Ampere, SM 8.6):
+
+| n | fp64-emu | GEMMul8 | ratio |
+|---|---|---|---|
+| 512 | 1.05 TF | 0.64 TF | 1.64x |
+| 1024 | 2.25 TF | 1.43 TF | 1.57x |
+| 2048 | 3.20 TF | 2.27 TF | 1.41x |
+| 4096 | 3.43 TF | 3.14 TF | 1.09x |
+| 8192 | 4.43 TF | 3.80 TF | 1.17x |
+
+RTX 6000 Ada (SM 8.9):
+
+| n | fp64-emu | GEMMul8 | ratio |
+|---|---|---|---|
+| 512 | 2.66 TF | 0.75 TF | 3.55x |
+| 1024 | 7.65 TF | 4.40 TF | 1.74x |
+| 2048 | 12.74 TF | 9.46 TF | 1.35x |
+| 4096 | 12.82 TF | 12.20 TF | 1.05x |
+| 8192 | 14.87 TF | 13.78 TF | 1.08x |
+| 16384 | 15.57 TF | 13.72 TF | 1.13x |
+
+RTX PRO 6000 Blackwell (Server Edition, SM 12.0):
+
+| n | fp64-emu | GEMMul8 | ratio |
+|---|---|---|---|
+| 2048 | 20.25 TF | 13.14 TF | 1.54x |
+| 4096 | 30.15 TF | 20.65 TF | 1.46x |
+| 8192 | 38.87 TF | 30.78 TF | 1.26x |
+| 16384 | 42.27 TF | 34.88 TF | 1.21x |
+
+H200 (Hopper, SM 9.0), where native FP64 is unthrottled and both systems
+trail it below `n = 8192`:
+
+| n | fp64-emu | GEMMul8 | ratio |
+|---|---|---|---|
+| 2048 | 22.63 TF | 19.95 TF | 1.13x |
+| 4096 | 43.68 TF | 44.86 TF | 0.97x |
+| 8192 | 57.53 TF | 58.61 TF | 0.98x |
+| 16384 | 62.27 TF | 66.53 TF | 0.94x |
+
+fp64-emu leads at every size on the parts with throttled FP64; on Hopper
+GEMMul8 leads at the largest sizes.
+
+At reduced precision the comparison sets fp64-emu's 13-GEMM configuration
+(44.3 / 43.3 correct bits) against GEMMul8's fast mode at 13 moduli
+(43.9 / 44.6). The ratio of fp64-emu to GEMMul8 throughput:
+
+| n | RTX 3070 Ti | RTX 6000 Ada | Blackwell (Server) | H200 |
+|---|---|---|---|---|
+| 512 | 1.17x | 2.92x | - | - |
+| 1024 | 1.17x | 2.27x | - | - |
+| 2048 | 1.18x | 1.20x | 1.38x | 0.97x |
+| 4096 | 1.03x | 1.23x | 1.34x | 0.83x |
+| 8192 | 1.05x | 1.18x | 1.21x | 0.88x |
+| 16384 | - | 0.98x | 1.01x | 0.74x |
+
+The Ada row at `n = 16384` is `nprimes=13` pinned, 17.28 against 17.60 TF,
+the one throttled-part cell where GEMMul8 is ahead.
+
+## NVIDIA's cuBLAS FP64 emulation
+
+cuBLAS gained FP64 emulation on Blackwell-class parts in CUDA 13.0
+Update 2. With cuBLAS 13.6 on consumer Ampere and on Ada, enabling the
+emulation strategy leaves both output and timing bit-identical to native
+FP64: the feature does not engage below Blackwell. On the RTX PRO 6000
+Blackwell, NVIDIA reports up to a 13x speedup over native FP64; fp64-emu
+measures 25.5x on the same part at accuracy above native.
+
+## End to end
+
+A tiled right-looking Cholesky factorization (`bench/cholesky.py`) routes
+its trailing updates through `bmm` while the panel factorization and
+triangular solves stay native in both configurations. On the RTX 6000 Ada
+at `n = 16384`, the update phase drops from 1.21 s to 0.65 s and the total
+from 1.42 s to 0.89 s, a 1.6x end-to-end speedup; consumer Ampere at
+`n = 8192` moves from 0.83 s to 0.54 s. The factorization residuals are
+equal between the two engines at 3 - 4 x 10^-16.
+
+## Energy
+
+Mean board power over a sustained loop at `n = 8192` (`bench/energy.py`).
+The emulation draws more power than throttled FP64 but finishes 11 to 25
+times sooner, so it delivers 6 to 10 times more work per joule.
+
+| part | engine | ms/GEMM | W | J/GEMM | GFLOP/J |
+|---|---|---|---|---|---|
+| RTX PRO 6000 Blackwell | native | 721.1 | 173.5 | 125.1 | 8.8 |
+| RTX PRO 6000 Blackwell | default | 28.7 | 586.5 | 16.8 | 65.3 |
+| RTX 6000 Ada | native | 823.1 | 163.5 | 134.6 | 8.2 |
+| RTX 6000 Ada | default | 76.8 | 291.7 | 22.4 | 49.1 |
+| RTX 3070 Ti | native | 3907.5 | 73.8 | 288.2 | 3.8 |
+| RTX 3070 Ti | default | 250.8 | 114.6 | 28.8 | 38.2 |
+
+## Requirements and limits
+
+- NVIDIA GPU with compute capability 8.0 or higher, verified on 8.0, 8.6,
+  8.9, 9.0 and 12.0. The modular GEMM uses `mma.sync.aligned.m16n8k32`,
+  `cp.async` and `mbarrier`, which are unavailable below sm_80.
+- float64 inputs. A single launch covers `K < 131072`, set by the int32
+  accumulator: a balanced residue modulo 256 reaches -128, so the worst-case
+  plane accumulates `K·128²`. Deeper products run K-segmented with residue
+  accumulation, to `K = 128 · 65536` (8.4M); depth trades against the
+  126-bit recombine range through the runtime operand sizing.
+- The ops register fake kernels for `torch.compile`, and the steady-state
+  call is CUDA-graph capturable; graph replay removes the host overhead that
+  dominates below `n ≈ 512`.
+- `M`, `N` and `K` carry no alignment constraints. Batched calls require
+  uniform member shapes and `(nprimes + 2) * batch <= 65535`.
+- Published variants are Linux x86_64. On Windows, or for a torch build
+  without a matching variant, `load_local.py` in the repository JIT-builds
+  the same source and exposes the identical API.
+
+## Repository and reproduction
+
+Source home: [github.com/CharlesCNorton/fp64-emu](https://github.com/CharlesCNorton/fp64-emu),
+whose `bench/` directory carries the measurement harness behind every table
+here: the double-double accuracy reference, the card and phase benchmarks,
+the batched and small-n drills, and the GEMMul8 side-by-side drivers. The
+manuscript describing RARE is in `paper/`. Compiled variants are
+distributed from this kernel repository.
+
+## Citation
+
+A manuscript describing RARE is under submission; until it appears, cite
+this repository:
+
+```bibtex
+@misc{fp64emu2026,
+  author = {Norton, Charles C.},
+  title  = {fp64-emu: range-adaptive residue emulation of FP64 GEMM
+            on integer tensor cores},
+  year   = {2026},
+  url    = {https://huggingface.co/kernels/phanerozoic/fp64-emu}
+}
+```
+
+## References
+
+Ozaki, Ogita, Oishi, Rump 2012 (Numerical Algorithms 59); Ozaki, Uchino,
+Imamura 2025 (Ozaki Scheme II, arXiv:2504.08009; GEMMul8, RIKEN-RCCS); Ootomo,
+Ozaki, Yokota 2024 (ozIMMU, enp1s0/ozIMMU); NVIDIA, floating-point emulation
+in cuBLAS (Developer Blog, 2025).
+
+## License
+
+Apache-2.0.

@@ -1,0 +1,72 @@
+---
+title: Dr. Grasp-RL
+emoji: 🤖
+colorFrom: green
+colorTo: blue
+sdk: docker
+app_port: 7860
+pinned: false
+short_description: Interactive dexterous grasping with DAgger 33 and teacher V0
+---
+
+# Dr. Grasp-RL interactive demo
+
+Run the final **DAgger student, iteration 33**, on eight examples or your own mesh. Move the object, drag the XHand, randomize the 3B starting state, and inspect the live teacher **V₀** curve.
+
+The selected "latest" model is iteration **33**, not 34. The critic is Teacher Stage3 Level2, iteration **1017**. Inference weights and the frozen visual PointNet are included; no training archive or optimizer state is required.
+
+## Try it
+
+1. Select **Upload your object** to prepare your own mesh, or **Example objects** to choose a training or unseen object.
+2. Click **Random 3B state**, or enter an object offset and drag the hand using Move/Rotate.
+3. Click **Run student**. Each trial lasts at most 20 simulated seconds.
+4. Watch V₀ and download samples with **Trace**.
+
+Offsets are independently sampled from X ∈ [−5, 25] cm and Y ∈ [−15, 15] cm. Robot poses come from the 200-pose 3B library. Joint limits, self-collisions and robot–object/floor clearance are checked before reset. Invalid random combinations are resampled; invalid manual edits retain the previous valid state.
+
+The hand-root frame, 35 mm cylindrical connector, action scales, joint ordering, IK and servo control are preserved.
+
+**V₀ is not a probability.** It evaluates the critic with only state[143] (episode age) zeroed. Live pose, velocity, contact, action-history and progress inputs remain unchanged. This is a diagnostic counterfactual input, not a separately trained time-independent value function.
+
+## Upload a mesh
+
+The upload tab shows progress through **Check mesh**, **Generate collision meshes**, **Load robot & environment**, and **Ready to grasp**.
+
+Use a self-contained STL, OBJ or PLY, up to 20 MiB and 250,000 faces/vertices. Choose its up axis and AABB diagonal (default 20 cm; range 8–25 cm).
+
+The server records topology diagnostics, scales and centers it, then runs CoACD with auto manifold checking/repair (at most 124 parts), and checks settling. Shape features use **512 points on the original visual surface**, sampled before simplification and encoded with the frozen PointNet. Mass is 0.1 kg.
+
+New uploads may wait for active GPU trials to finish while a new batch is compiled. Uploaded objects are accessible only through the submitting session; geometry is temporarily cached. The bounded cache is excluded from repository uploads.
+
+## Local run
+
+Python 3.12:
+
+    python3.12 -m venv .venv
+    .venv/bin/pip install -r requirements.txt
+    DEMO_BACKEND=auto bash scripts/serve.sh
+
+Open http://127.0.0.1:7860. Use DEMO_BACKEND=gpu to require CUDA or DEMO_BACKEND=cpu for a laptop preview.
+
+The browser interpolates positions and orientations between received states. This smooths display only; policy control stays at 10 Hz and critic traces contain actual simulation samples.
+
+GPU mode uses the original **mjlab / MuJoCo-Warp** environment in one process batching independent users. Defaults: **16 physical slots, 2 per built-in object**. Excess requests queue. It does not create thousands of idle environments or a CUDA process per visitor.
+
+CPU mode uses native MuJoCo with matching model/input/control contracts. Solver numerics and some contact-failure classification differ; use GPU mode for faithful deployment checks. This demo is not the dataset benchmark evaluator.
+
+## Hugging Face
+
+    .venv/bin/pip install huggingface-hub==2.4.0
+    .venv/bin/hf auth login
+    .venv/bin/python scripts/publish.py --dry-run
+    .venv/bin/python scripts/publish.py --repo robokq/DR-Grasp-RL
+
+The publisher uses an explicit code/asset allowlist. It excludes .venv, uploads, runtime state, credentials, logs and screenshots. It **does not request paid hardware**. A new Space starts on default hardware and uses CPU when CUDA is absent.
+
+Account prerequisite: on November 24, 2026, Hugging Face rejected creation of this Docker Space on free `cpu-basic` with HTTP 402 because a PRO subscription is required. Free CPU hardware does not mean the account subscription is free. See the current [HF pricing](https://huggingface.co/pricing); the publisher does not purchase a subscription.
+
+Select persistent GPU hardware in Space Settings after reviewing cost. This Docker service needs a persistent CUDA worker, not per-request ZeroGPU allocation. The tested torch wheel uses CUDA 13.0; the host driver must support it. Check startup logs.
+
+See [architecture](docs/architecture.md), [provenance](docs/provenance.md) and [validation](docs/validation.md).
+
+Source project: https://github.com/xkq1qkx/Diverse-Robotic-RL.

@@ -1,0 +1,52 @@
+---
+title: Hub Stats
+emoji: 📈
+colorFrom: red
+colorTo: yellow
+sdk: static
+pinned: true
+license: apache-2.0
+header: mini
+---
+
+# Hugging Face Hub Stats
+
+Growth, downloads, licenses, model trees, trending repos and papers across the
+[Hugging Face Hub](https://huggingface.co/), from the
+[cfahlgren1/hub-stats](https://huggingface.co/datasets/cfahlgren1/hub-stats) dataset.
+
+## How it works
+
+The page is one static `index.html` (~75 KB) with every number precomputed and inlined.
+The browser downloads no parquet and runs no queries.
+
+`build/build.py` uses DuckDB to read only the needed columns from the dataset's parquet
+files, computes every stat (~25 s), and renders `site/template.html` into `index.html`.
+
+```sh
+uv run build/build.py              # build locally into dist/
+uv run build/build.py --publish    # build and push index.html + stats.json to this Space
+```
+
+It runs daily as a scheduled HF Job, shortly after the dataset refreshes (~13:45 UTC):
+
+```sh
+hf jobs scheduled uv run --namespace huggingface --secrets HF_TOKEN "0 15 * * *" \
+  https://huggingface.co/spaces/huggingface/hub-stats/resolve/main/build/build.py --publish
+```
+
+`stats.json` is published next to the page for anyone who wants the raw numbers.
+
+## Sections
+
+Overview, growth, downloads, licenses, dataset modalities, robotics, model tree and base-model
+families, hardware formats (GGUF, MLX, ONNX, NPU…), model size and task (made vs downloaded),
+Spaces, evals (eval datasets, leaderboard Spaces, official benchmark leaderboards), science domains,
+trending and Daily Papers. Every table sorts by clicking a column header.
+
+Science domains use the rules in `build/sci_rules.py` (with `build/data/lang_codes.json`), the
+same rules as [evijit/hf-science-growth](https://huggingface.co/spaces/evijit/hf-science-growth).
+The Job fetches them from this Space when `build.py` runs from its URL.
+Bulk uploads are left out of the science numbers, as in that Space: when one account uploads 100
+or more models (or datasets) in a domain in one quarter, more than half of that domain's quarter,
+all of that account's repos in that domain are dropped, so one batch upload doesn't read as a field taking off.

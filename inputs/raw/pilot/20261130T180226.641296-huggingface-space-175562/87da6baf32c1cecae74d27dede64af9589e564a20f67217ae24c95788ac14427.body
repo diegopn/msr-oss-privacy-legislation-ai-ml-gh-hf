@@ -1,0 +1,62 @@
+---
+title: Open Vision Banana
+emoji: 🍌
+colorFrom: red
+colorTo: green
+sdk: gradio
+sdk_version: 6.32.0
+app_file: app.py
+short_description: Generative visual perception — segment, depth, normals
+python_version: "3.12"
+startup_duration_timeout: 1h
+---
+
+# 🍌 Open Vision Banana · Generative Visual Perception
+
+Demo of [FunAILab/Open-Vision-Banana](https://huggingface.co/FunAILab/Open-Vision-Banana)
+("Open Vision Banana: A Fully Open Recipe for Generative Visual Perception",
+[paper](https://huggingface.co/papers/2611.15844)) — a fully open recipe that
+turns a pretrained image generator into a **multi-task visual perception
+system**: the fine-tuned
+[FLUX.2 [klein] Base 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B)
+transformer regenerates the input image *as* a perception map, and the prompt
+selects which perception task to produce.
+
+This Space runs the **4B non-zero-shot weight-averaged checkpoint**
+(`final_models/4B/nonzeroshot/checkpoint-avg90000-92500-97500-100000_uniform`),
+the paper's final 4B model, with the reference sampling settings from the model
+card (`guidance_scale=3.5`, `num_inference_steps=28`, bfloat16, seed 0).
+
+## Tasks
+
+| Task | Prompt payload | Output |
+|---|---|---|
+| **Semantic segmentation** | JSON legend `{"class": [R,G,B], …}` | color-coded mask (colors = your legend) |
+| **Referring segmentation** | region description, e.g. `"the wooden coffee table"` | binary mask (red on black) |
+| **Instance segmentation** | a noun phrase, e.g. `car` | one distinct color per instance (32-color ordering) |
+| **Relative depth** | — | grayscale inverse-depth map (near bright, far dark) |
+| **Surface normals** | — | camera-space RGB normal map, `R=(1-x)/2, G=(1+y)/2, B=(1+z)/2` |
+
+The perception maps are generated at the input's aspect ratio (capped at
+1 megapixel) and resized back to the input size — with `NEAREST` for masks so
+the prompted colors stay exact, `BILINEAR` for the continuous depth/normal
+maps, per the model card.
+
+## Readout / decoding
+
+The generated image *is* the prediction: for segmentation tasks each pixel is
+read out as the nearest prompted color → class label (the legend makes the
+output human-readable directly). In the paper this same mechanism powers
+test-time scaling: re-run with different color legends and majority-vote the
+decoded labels.
+
+## Examples
+
+The bundled example images are CC0-style free-to-use assets from the
+[`linoyts/repo-to-space-example-inputs`](https://huggingface.co/datasets/linoyts/repo-to-space-example-inputs)
+pool.
+
+## License
+
+The model weights are derived from FLUX.2 [klein] Base and are distributed
+under the [FLUX Non-Commercial License](https://huggingface.co/black-forest-labs/FLUX.2-klein-base-9B/blob/main/LICENSE.md).

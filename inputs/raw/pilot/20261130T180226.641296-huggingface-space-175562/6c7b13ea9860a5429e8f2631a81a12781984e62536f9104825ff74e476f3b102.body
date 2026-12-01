@@ -1,0 +1,52 @@
+---
+title: Qwen-Image-2.1 Outfit Swap
+emoji: 👕
+colorFrom: purple
+colorTo: indigo
+sdk: gradio
+sdk_version: 6.29.1
+python_version: "3.12"
+app_file: app.py
+pinned: false
+startup_duration_timeout: 1h
+short_description: Dress a person in a new outfit, on their own frame
+license: other
+license_name: qwen-research
+license_link: https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE
+models:
+  - ausboss/Qwen-Image-2.1-Outfit-Swap-Consistency-LoRA
+  - Qwen/Qwen-Image-2.1
+---
+
+# 👕 Qwen-Image-2.1 Outfit Swap
+
+Upload a **person** and an **outfit**, and the person comes back wearing it. Face, hair,
+hands, pose and background stay on the person's own pixels.
+
+Runs [ausboss/Qwen-Image-2.1-Outfit-Swap-Consistency-LoRA](https://huggingface.co/ausboss/Qwen-Image-2.1-Outfit-Swap-Consistency-LoRA)
+(step-1,000 file, strength 1.0) on [Qwen/Qwen-Image-2.1](https://huggingface.co/Qwen/Qwen-Image-2.1).
+Measured by the author on 16 unseen swaps: the result sits 0.1 px from the original picture
+(3.6 px without the LoRA), 1.7 % of face pixels change (14.1 % without) and 0.9 % of
+background pixels change (10.8 % without).
+
+## Recipe (from the author's ComfyUI workflow)
+
+- Person = image 1, resized to ~2 MP; outfit = image 2, resized to ~1 MP; the output is the
+  size of the person picture.
+- Prompt: `Dress {who} in image 1 in {outfit}. Keep their face, hair, hands, pose and the background exactly the same. Replace everything they wear.`
+- If you leave the outfit box empty, the pipeline's own Qwen3-VL text encoder writes `{outfit}`
+  the way the workflow does. It first checks whether the person picture shows feet and legs,
+  then describes only the garments that will fit.
+- 25 steps, CFG 1, flow-match Euler; the alpha channel of the RGBA VAE output is dropped.
+
+## Implementation notes
+
+- The adapter is in ComfyUI key format with a fused `img_mlp.gate_up` projection. It is split
+  into diffusers' `gate_layer` / `proj` and fused into the transformer weights at startup. This
+  keeps the precompiled ZeroGPU AOTI kernels from `hugging-apps/qwen-image-2-1-aoti` usable.
+- Text inputs are screened with `hfmlsoc/ncii-guard-v02` before any GPU time is spent.
+
+## Licences
+
+Qwen Research License (non-commercial) for the base model and the adapter. The example
+pictures come from [linoyts/repo-to-space-example-inputs](https://huggingface.co/datasets/linoyts/repo-to-space-example-inputs) (CC0).

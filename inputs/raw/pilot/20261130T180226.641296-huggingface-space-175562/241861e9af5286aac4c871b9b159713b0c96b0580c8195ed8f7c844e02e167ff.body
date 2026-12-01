@@ -1,0 +1,100 @@
+---
+title: Ming Image Design Studio
+emoji: 🎨
+colorFrom: purple
+colorTo: blue
+sdk: gradio
+sdk_version: 6.17.3
+app_file: app.py
+python_version: "3.12"
+pinned: false
+startup_duration_timeout: 1h
+short_description: Text-rich visual design with Ming-Image-0.2-Design
+tags:
+  - ml-intern
+  - text-to-image
+  - image-generation
+  - graphic-design
+  - ming-image
+models:
+  - inclusionAI/Ming-Image-0.2-Design
+---
+
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 2em"><a href="https://hf.co/chat?mode=ml-intern"><img src="https://hf.co/datasets/huggingface/badges/resolve/main/built-with-ml-intern-lg.svg" alt="Built with ML Intern" style="margin:0"></a><a href="https://hf.co/chat?mode=ml-intern&prompt=Optimize%20akhaliq%2Fming-image-0-2-design%20for%20faster%20ZeroGPU%20inference" style="display:inline-flex;align-items:center;gap:5px;padding:4px 12px;border:1.5px solid #eee;border-radius:16px;background:#f9fbfc;color:#c2410c;font-weight:600;font-size:14px;text-decoration:none">Optimize inference ›</a><a href="https://hf.co/chat?mode=ml-intern&prompt=Add%20an%20image-editing%20workflow%20to%20akhaliq%2Fming-image-0-2-design" style="display:inline-flex;align-items:center;gap:5px;padding:4px 12px;border:1.5px solid #eee;border-radius:16px;background:#f9fbfc;color:#c2410c;font-weight:600;font-size:14px;text-decoration:none">Add image editing ›</a></div>
+
+# Ming Image · Design Studio
+
+A Gradio Server and Workflow interface for
+[`inclusionAI/Ming-Image-0.2-Design`](https://huggingface.co/inclusionAI/Ming-Image-0.2-Design),
+focused on text-rich UI concepts, e-commerce heroes, infographics, posters, and
+transparent RGBA assets.
+
+## App views
+
+- **`/` — Studio:** an original responsive frontend with prompt examples, output-size
+  and sampling controls, a transparency-aware result stage, PNG download, session
+  history, and dark/light themes. It calls the queued Gradio Server `/generate` API.
+- **`/workflow` — Workflow:** a typed node canvas with Design Brief, Output Size,
+  Steps, CFG, and Seed references feeding one Ming Generate operator and an RGBA
+  output subject. Edit `workflow.json` to change the starter graph.
+
+The interaction pattern is inspired by
+[`PrunaAI/P-Image-OSS`](https://huggingface.co/spaces/PrunaAI/P-Image-OSS), while the
+studio styling, workflow graph, and Ming inference adapter are implemented for this
+model rather than duplicated from that Space.
+
+## Enable generation
+
+This Space is initially deployed on **free CPU hardware**. To run the model:
+
+1. Open **Settings → Hardware** for this Space.
+2. Select **ZeroGPU** and restart the Space.
+3. Wait for the first model load. The BF16 checkpoint is approximately **53 GB**,
+   so initial download and startup can take some time.
+
+The Generate function already uses `@spaces.GPU(size="xlarge")`, which requests a
+full **96 GB** ZeroGPU worker. This is required rather than the default 48 GB
+worker because the authors validate the model on an 80 GiB GPU. The `xlarge`
+worker consumes **2×** the normal ZeroGPU quota. On plain CPU, the app does not
+download the checkpoint and displays a hardware instruction if generation is
+attempted.
+
+## Controls
+
+- **Output sizes:** 1024×1024 for faster generation; 2048×2048, 2560×1440,
+  2432×1824, and 1664×2496 at the authors' 2K working-resolution bucket.
+- **Sampling:** 12 steps and CFG 1.0 by default, as recommended by the model card.
+- **Seed:** fixed for reproducibility or randomized per request.
+- **Examples:** populate the controls only; no example generation or caching runs
+  during startup.
+
+## Implementation
+
+Unlike a standard Diffusers pipeline, this checkpoint is a package containing a
+BailingMoE prompt encoder, connector, learned projections, a 6B flow-matching
+DiT, and a four-channel RGBA VAE. The app therefore calls the authors' own
+`load_model_and_processor()` and `run_generation()` functions from
+[`inclusionAI/Ming-Image`](https://github.com/inclusionAI/Ming-Image), pinned to
+commit
+[`d5615110e3ae7d27f270eafe5556d669b2069971`](https://github.com/inclusionAI/Ming-Image/tree/d5615110e3ae7d27f270eafe5556d669b2069971).
+The source archive is downloaded only when a CUDA runtime is initialized.
+
+When ZeroGPU exposes its CUDA emulation at module scope, the model loads eagerly
+at startup as recommended by the ZeroGPU documentation. Plain CPU skips loading;
+a guarded lazy fallback covers other environments. Generation uses one process-wide
+engine and a queue.
+
+## Dependency notes
+
+Transformers 4.57.1 and Diffusers 0.36.0 follow the official Ming dependency
+stack. Gradio is pinned to 6.17.3 because it includes `gr.Server` and `gr.Workflow`
+while retaining a `huggingface-hub<2` range compatible with Transformers 4.57.1's
+`huggingface-hub<1` requirement. Gradio 6.18 and newer require Hub 1.x, so they
+cannot share this environment with the official Ming stack. Torch 2.8.0 is the oldest PyTorch
+release supported by current ZeroGPU, with matching Torchvision 0.23.0. NumPy is
+raised from the official 1.23.1 pin because that release does not support Python
+3.12. Transformer Engine and FlashAttention are not installed: the official code
+makes Transformer Engine optional, and this app uses eager attention.
+
+Model weights are MIT licensed; see the
+[model card](https://huggingface.co/inclusionAI/Ming-Image-0.2-Design).

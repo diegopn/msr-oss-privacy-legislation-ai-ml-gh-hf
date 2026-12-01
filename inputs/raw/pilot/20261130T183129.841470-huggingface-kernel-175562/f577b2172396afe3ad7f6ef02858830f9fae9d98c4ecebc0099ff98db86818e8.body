@@ -1,0 +1,40 @@
+---
+license: apache-2.0
+tags:
+- cuda
+- kernel
+- gpu-optimization
+- hpc
+---
+
+# hopper_tensor_core_bf16_async_square_k64
+
+Hopper BF16 async WMMA square lane with a 128x128x64 CTA to test the last cheap work-per-stage lever before the WGMMA/TMA path takes over.
+
+This repository contains the standalone CUDA source for the `hopper_tensor_core_bf16_async_square_k64` lane from
+ the PyC kernel lab. It is a source artifact for inspection and benchmarking;
+it is not a precompiled binary and the result below is not a universal ranking.
+
+## Performance
+
+| Kernel | GPU / architecture | Shape | Best recorded result | Evidence |
+|---|---|---|---|---|
+| `hopper_tensor_core_bf16_async_square_k64` | sm90 | 4096x4096x4096 | 0.926 ms / 148.394 TFLOPS | Measured on sm90, shape 4096x4096x4096; evidence `hopper-sm90-gap-close-20260421T202304Z.json`. |
+
+![Performance plot](performance.svg)
+
+The result is reported with the original campaign's timing and correctness
+context. Compare kernels only when GPU, CUDA version, matrix shape, warmup,
+repeats, and reference/correctness mode match.
+
+## Source
+
+- `kernel.cu` — copied from `kernels/prototypes/hopper/tensor_core_async/kernel.cu`.
+- Original lane tags: `cuda, matmul, hopper, sm90, prototype, tensor-core, bf16, async, cpasync, double-buffered, square, k64, gap-close`.
+
+## Build/run contract
+
+```text
+{nvcc} -O3 -std=c++17 -lineinfo -DPYC_HOPPER_TENSOR_CORE_USE_BF16=1 -DPYC_HOPPER_TC_WARP_ROW_GROUPS=4 -DPYC_HOPPER_TC_WARP_COL_GROUPS=4 -DPYC_HOPPER_TC_TILE_K=64 -gencode arch=compute_90,code=sm_90 -gencode arch=compute_90,code=compute_90 {source} -o {build_dir}/{name}
+{build_dir}/{name} 4096 4096 4096 3 30 1
+```

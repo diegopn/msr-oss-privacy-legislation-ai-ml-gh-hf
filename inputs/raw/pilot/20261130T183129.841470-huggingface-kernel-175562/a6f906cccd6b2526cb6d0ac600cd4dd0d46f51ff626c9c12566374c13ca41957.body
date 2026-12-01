@@ -1,0 +1,87 @@
+---
+library_name: kernels
+license: mit
+tags:
+  - cuda
+  - cute-dsl
+  - fp32
+  - relu
+  - blackwell
+  - b200
+---
+
+# Fused Add and ReLU for NVIDIA B200
+
+A CuTe-DSL kernel computing `torch.relu(left + right)` in one GPU launch.
+This small example exercises KDA's optional export of an accepted kernel submission.
+
+## Usage
+
+```python
+import torch
+from kernels import get_kernel
+
+kernel = get_kernel("humanfia-lab/add-relu-cute-b200", version=1, trust_remote_code=True)
+left = torch.randn(1_048_576, device="cuda", dtype=torch.float32)
+right = torch.randn_like(left)
+output = kernel.run(left, right)
+torch.testing.assert_close(output, torch.relu(left + right), rtol=0, atol=0)
+```
+
+`run(left, right)` accepts equal-length, contiguous, one-dimensional CUDA
+float32 tensors on the same current CUDA device. Inputs must be finite and
+have fewer than 2^31 elements. It returns a fresh tensor and leaves both
+inputs unchanged. Empty tensors and contiguous views with unaligned starting
+addresses are supported. This is a forward-only inference kernel without
+autograd integration.
+
+The first call for a new length compiles a kernel. Warm up each length before
+CUDA graph capture. Subsequent calls use the current CUDA stream; graph replay
+reads the current contents of the captured input buffers.
+
+## Tested environment
+
+- NVIDIA B200, CUDA compute capability 10.0
+- NVIDIA driver 595.58.03
+- Python 3.12, PyTorch 2.11.0 with CUDA 13.0
+- `nvidia-cutlass-dsl==4.4.2`
+- `kernels==0.17.2`
+
+Install PyTorch with CUDA 13 support and the Python dependencies:
+
+```sh
+pip install kernels==0.17.2 'nvidia-cutlass-dsl[cu13]==4.4.2'
+```
+
+## Correctness
+
+The submitted implementation passed zero-tolerance equality checks with the PyTorch
+reference for 18 cases: lengths 0, 1, 17, 257, 4097, 4096, 65536, 1048576,
+and 4194304, each with two random seeds. Checks also cover input immutability,
+repeated calls after input changes, unaligned contiguous views, a nondefault
+stream, and CUDA graph replay after input changes.
+
+## Performance
+
+| Elements | PyTorch (us) | Kernel (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 4096 | 2.281 | 1.170 | 1.95x |
+| 65536 | 2.560 | 1.280 | 2.00x |
+| 1048576 | 3.966 | 2.254 | 1.76x |
+| 4194304 | 8.287 | 5.513 | 1.50x |
+
+The geometric-mean speedup across these four sizes is **1.79x**.
+Measurements are median GPU times over seven CUDA graph replays containing
+100 complete `run` calls each, with the PyTorch reference measured before
+and after the candidate. Compilation and Python launch overhead are excluded.
+Buffers are reused, so measurements can benefit from GPU caches.
+
+Four short optimization rounds progressed from 32 threads per block to 256,
+then four elements per thread for large inputs, and finally size-based
+dispatch to retain the faster small-input path. The final submission passed
+KDA's host-side evaluation service. Its contents were exported from the
+judged archive, with the local helper import adapted to a relative import.
+
+## Available functions
+
+- `run`

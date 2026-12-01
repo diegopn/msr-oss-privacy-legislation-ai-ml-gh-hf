@@ -1,0 +1,157 @@
+---
+title: Equity Desk
+sdk: docker
+app_port: 7860
+---
+
+# Equity Desk
+
+Research board deployed as a single Hugging Face Docker Space.
+Backend is FastAPI (modular); the vanilla-JavaScript SPA uses `index.html` as
+its entry point and serves gradually extracted files from `frontend/`.
+
+## Project layout
+
+```
+backend/
+  main.py          FastAPI app + lifespan + serves index.html at /
+  config.py        Settings (env-driven)
+  schemas.py       Pydantic request models
+  auth.py          Admin-token gate
+  quant.py         纯金融数学:XIRR / TWR(Modified Dietz) / ATR / RSI(零依赖,tests 覆盖)
+  alerts_engine.py 提醒引擎:存储/邮件/定时提醒/哨兵规则/分钟循环(单向依赖 core)
+  core.py          DB, migrations, finance providers, serialization, cache
+  routers/
+    system.py stocks.py portfolio.py industry.py
+    app_settings.py logs_search.py exports.py steptrade.py alerts.py
+_maintenance/tests/
+  test_quant.py    金融数学回归(python _maintenance/tests/test_quant.py 直接跑,无 pytest 依赖)
+frontend/          Browser assets served at /assets/ (no build step)
+index.html         SPA entry point (Chinese UI, full CRUD)
+Dockerfile
+requirements.txt
+```
+
+改收益/风险计算前先跑 `python _maintenance/tests/test_quant.py`。写接口是同步落库后才返回(`write_result_response`,
+`committed=true` 即已提交),不是 202 异步受理。
+
+## Runtime
+
+- Backend serves `index.html` at `/` and `frontend/` at `/assets/` (vanilla JS, **no React / no Node build step**); any other non-`/api` path falls through to the SPA entry point
+- Frontend calls the API same-origin (`/api/...`); the admin token is kept in `localStorage` and sent as `X-Admin-Token`
+- PostgreSQL is the primary database (pool + migrations + LISTEN/NOTIFY)
+- 交易系统 = 新版「分步交易系统」(StepSystem)。日线行情见下方 `TIINGO_API_KEY` / `STEP_OHLCV_URL_TEMPLATE`。旧版五步交易卡已移除,由 StepSystem 接管。
+
+## Required secrets (HF Spaces → Settings → Variables and secrets → Secrets)
+
+- `ADMIN_WRITE_TOKEN` — any strong random string; needed for all write endpoints
+- `DATABASE_URL` — direct PG connection (used for migrations + LISTEN)
+- `FINANCE_API_KEY` — only if you use FMP or another keyed provider
+
+## Recommended variables
+
+```text
+DATABASE_POOL_URL=                      # optional, pooled connection (e.g. pgbouncer/Aiven pooler)
+DATABASE_POOL_MIN_SIZE=1
+DATABASE_POOL_MAX_SIZE=5
+DATABASE_POOL_TIMEOUT_SECONDS=15
+
+FINANCE_PROVIDER=finnhub+fmp             # 股票池报价/基本面。推荐 finnhub+fmp 分工:
+                                         #   Finnhub 管实时报价(现价尽量新)、FMP 管基本面+EOD历史(P/E/市值/财务/日线尽量全),互为兜底。
+                                         #   需同时配 FINNHUB_API_KEY + FINANCE_API_KEY(=你的 FMP key)。
+                                         # 也可设 finnhub(只用 Finnhub)。别用 yfinance+finnhub —— 镜像没装 yfinance,会判定未配置。
+FINANCE_API_KEY=                         # FMP 的 key(finnhub+fmp 组合要用;只用 finnhub 时可不填)
+FINANCE_API_KEY_QUERY_NAME=apikey        # FMP key 的 query 参数名(FMP 用 apikey)
+FINANCE_TIMEOUT_SECONDS=15
+FINANCE_CACHE_TTL_SECONDS=900
+FINANCE_HISTORY_LIMIT=12
+FINNHUB_RATE_LIMIT_PER_MINUTE=55         # 免费档官方 60/分;预留 5 次,满窗自动等待
+FINNHUB_RATE_LIMIT_RETRY_COUNT=2         # 429 每次至少等 60 秒再继续;连续限流最多重试两次
+FINNHUB_PROFILE_CACHE_TTL_SECONDS=604800 # 公司资料最多缓存 7 天;报价和常规指标仍每日刷新
+FINNHUB_STOCK_CANDLE_ENABLED=false       # 免费档 candle 是付费接口;日线走 Tiingo/Massive/EODHD
+
+# 新版分步交易系统(StepSystem)的日线 OHLCV(含成交量+复权)。
+# 美股/海外:自定义源 > Tiingo 主源 > Massive/Polygon 备用 > EODHD 第三备用。
+# A股个股:自定义源 > 东方财富(前复权) > 新浪(前复权,免费换主机) > EODHD。A股不会走 Tiingo/Massive。
+# A股ETF基准(510300 等):东方财富(前复权) > 新浪(用分红历史重建前复权) > EODHD。
+# 东方财富是 IP 级封锁(个股/ETF/指数接口一起挂,小区间也照样挂),切小区间没用,
+# 必须换上游主机 —— 新浪不需要任何 key。个股那条支持 qfq,复权口径无损;
+# ETF 那条接口只有不复权价,但会用新浪的分红历史(fund_etf_dividend_sina)重建前复权;
+# 重建失败(分红接口挂了/疑似份额折算)时实时诊断会如实标记不复权;
+# 历史回测/因子研究会拒绝该分片并继续备用源,不会拼接不同复权口径。
+TIINGO_API_KEY=                          # 美股主源:Tiingo token(美股直接用 AAPL,无需后缀)
+MASSIVE_API_KEY=                         # 美股备用:Massive/Polygon key;也兼容 POLYGON_API_KEY
+MASSIVE_RATE_LIMIT_PER_MINUTE=4          # 免费档5次/分;全局主动限到4次并保留1次余量
+MASSIVE_RATE_LIMIT_RETRY_COUNT=8         # 429按Retry-After或至少60秒等待后重试同一分页
+EODHD_API_KEY=                           # 美股第三备用 + A股稳定备用(自动映射 600519.SHG / 000001.SHE / 510300.SHG / 159915.SHE)
+                                         # A股ETF基准另有免费的新浪兜底,所以这个 key 不是硬依赖
+# STEP_OHLCV_URL_TEMPLATE=              # 可选:你自己的数据源/代理,返回 CSV 或 JSON,支持 {ticker}/{TICKER}/{start}/{end}
+# STEP_AKSHARE_ENABLED=true             # A股主源;需 requirements 安装 akshare,不需要 API key
+# STEP_OHLCV_SOURCE_ERROR_CACHE_TTL_SECONDS=60      # 付费源失败缓存:避免为同一个错误反复烧额度
+# STEP_OHLCV_FREE_SOURCE_ERROR_CACHE_TTL_SECONDS=5  # 免费源(AKShare)失败缓存:没额度可省,只挡紧凑循环
+# STEP_OHLCV_USE_ADJUSTED=true          # 只有 open/high/low/close 可完整复权时才使用复权 OHLC
+# STEP_OHLCV_MIN_ROWS=150               # 少于此根数会继续尝试备用源
+# STEP_OHLCV_MAX_STALE_DAYS=10          # 最新 K 线超过 N 天视为数据过旧,继续尝试备用源
+# STEP_MASSIVE_CACHE_TTL_SECONDS=90     # Massive/Polygon 按分钟额度计,即使手动刷新也保护性缓存
+# STEP_INTRADAY_INTERVAL=5m             # 精细结构成交密集区默认 5m;前端也可选 1m
+# STEP_INTRADAY_LOOKBACK_DAYS=20        # 分钟层进入交易系统结构确认,默认看最近 20 天
+# STEP_INTRADAY_CACHE_TTL_SECONDS=180   # 分钟层缓存;保护 Massive/Polygon/EODHD 额度
+# STEP_INTRADAY_URL_TEMPLATE=           # 可选:自定义分钟源,支持 {ticker}/{TICKER}/{interval}/{from}/{to}/{start}/{end}
+# STEP_TICK_URL_TEMPLATE=               # 可选:自定义逐笔源;支持 price + size/volume,优先于分钟源
+
+RESEARCH_BOARD_CACHE_TTL_SECONDS=300
+STOCK_DETAIL_CACHE_TTL_SECONDS=45
+
+# 季度基本面 + 财报日(美股优先 FMP;没配/免费档 402/空时,自动用 Finnhub 免费档兜底。A股走 AKShare)
+# 取数优先级(非 A 股):FMP(FINANCE_API_KEY)> Finnhub(FINNHUB_API_KEY,免费 financials-reported,约 1 年≈4 季)。
+# EPS 为空时再查 Finnhub stock/earnings 最近 4 季;只按财年+季度+截止日补空,不覆盖财报值,来源记为 finnhub_earnings。
+# Finnhub 免费 60 次/分、无日上限;数据是 SEC as-reported,概念标签因公司而异,建议拉取后抽 2~3 只核对数值。
+QUARTERLY_FINNHUB_FALLBACK=true         # Finnhub 季报和 reported EPS 兜底总开关;若异常可临时设 false
+EARNINGS_REFRESH_DAYS=3                 # 下一个财报日 staleness:每只最多 N 天查一次
+
+# 提醒哨兵(收盘后由外部 cron 打 POST /api/alerts/run 触发;provider 刷新成功后也会自动跑一遍)
+ALERT_EARNINGS_DAYS=5                   # 财报日前 N 天开始提醒;有活跃交易的股票升级 high 并发邮件
+ALERT_WEEKLY_DIGEST_WEEKDAY=0           # 每周组合摘要:0=周一 … 6=周日,-1=关闭
+ALERT_REBALANCE_DAY=0                   # 月度调仓提醒:每月几号,0=关闭
+RESEND_API_KEY=                         # Resend 邮件(可选);severity=high 或 meta.emailWanted 的提醒会发信
+ALERT_EMAIL_TO=
+ALERT_EMAIL_MARKET_DAYS_ONLY=true       # 邮件只在美股开盘日发;周末/假期不发也不补发,站内提醒不受影响
+
+APP_CORS_ORIGINS=*                      # same-origin in prod; tighten if you split frontend
+
+SELF_PING_ENABLED=true                  # keeps free HF Space awake
+SELF_PING_INTERVAL_SECONDS=240
+
+SEMANTIC_SEARCH_ENABLED=true            # 注意:这是哈希确定性向量(≈关键词余弦匹配),不是真语义嵌入,
+SEMANTIC_VECTOR_DIMS=96                 # 同义词不召回;当"更聪明的关键词搜索"用,别当语义搜索用
+DB_LISTENER_ENABLED=true
+```
+
+## One-time setup checklist (zero-cost HF deployment)
+
+1. **HF Space**: Docker SDK, port `7860` (already set in this README front-matter).
+2. **Postgres**: any free 1 GB Postgres (Aiven/Neon/Supabase). Copy the connection string into `DATABASE_URL`. If the provider offers a pooled connection, put that into `DATABASE_POOL_URL` and keep the direct one as `DATABASE_URL`.
+3. **Secrets**: add `ADMIN_WRITE_TOKEN` + `DATABASE_URL` + `FINNHUB_API_KEY`(股票池基本面)+ `TIINGO_API_KEY`(美股主源)+ `MASSIVE_API_KEY`(美股备用)+ `EODHD_API_KEY`(美股第三备用/A股备用)。A股主源 AKShare 不需要 key,但依赖已在 `requirements.txt` 里。
+4. **Variables**: paste the block above. 默认 `FINANCE_PROVIDER=finnhub`。**不要**设成 `yfinance+finnhub`,除非你自己在镜像里装了 yfinance —— 否则会被判定为 provider 未配置、股票池整库拉不到数据。`fmp` 免费档已 402,勿用。
+5. **Push the repo**. HF Spaces 直接跑 Dockerfile(纯 Python,无 Node/React 构建),用 `backend.main:app` 同时服务 API、`index.html` 和 `/assets/` 静态文件。启动时自动跑数据库迁移(含新版 `step_trades` 建表)。
+6. **Open the Space**. Any browser works without a token (read-only). Click **Set token** in the sidebar and paste `ADMIN_WRITE_TOKEN` to unlock writes. The token stays in `localStorage`; clear it on a shared machine.
+
+## Local development
+
+```bash
+pip install -r requirements.txt
+export DATABASE_URL=postgres://...
+export ADMIN_WRITE_TOKEN=dev
+uvicorn backend.main:app --reload --host 0.0.0.0 --port 7860
+```
+
+Then open `http://127.0.0.1:7860`. The backend serves the API, `index.html`, and `/assets/`.
+
+## Notes
+
+- 数据口径(2026-07 重构):**history 表已彻底删除**(迁移 027,评分自动迁入 `stocks.metrics.score`,在「编辑股票」里维护)。当天全部行情(现价/涨跌/日内区间/52周区间/成交量/技术指标)每次刷新覆盖进 `stocks.metrics`;中长周期跟踪走 `stock_quarterly`(FMP/Finnhub 季报,营收/净利/利润率/EPS/同比),仅在单股详情点击「拉取季报」时更新,不参与后台自动刷新。
+- 交易系统信号(前端盯盘命中 + 后端哨兵跌破止损)会自动写入该股票研究日志(type=signal),按信号签名去重。
+- Writes require `X-Admin-Token` matching `ADMIN_WRITE_TOKEN`; reads are public.
+- CRUD writes commit to PostgreSQL before the API responds.
+- The old monolithic `stock_backend.py` and `index.html` are preserved under `_archive/` — delete them once you're happy with the new structure.
+- Do not hardcode `DATABASE_URL` or API keys anywhere — keep them in HF Secrets only.

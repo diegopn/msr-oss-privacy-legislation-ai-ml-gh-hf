@@ -1,0 +1,95 @@
+---
+title: GLiNER PT-BR PII Detector
+emoji: 🛡️
+colorFrom: gray
+colorTo: indigo
+sdk: gradio
+sdk_version: 6.13.0
+app_file: app.py
+pinned: false
+short_description: Identificação de PII em PT-BR — 24 categorias canônicas
+hf_oauth: false
+tags:
+  - gliner
+  - pii
+  - ner
+  - privacy
+  - lgpd
+  - portuguese
+---
+
+# GLiNER PT-BR — Identificação de PII
+
+Demonstração de detecção de informações pessoais em português brasileiro com **24 labels canônicos**, incluindo categorias de dados sensíveis previstas no art. 5º, II da LGPD. A interface responsiva conecta os parâmetros selecionados à inferência GLiNER em ZeroGPU; uma interface anterior continua disponível em `/legacy`.
+
+## O que o Space faz
+
+- **3 modelos** selecionáveis (carregados na inicialização):
+  - `arthrod/gliner-mmbert-small-ptbr-pii-full-3x-v1` — multilíngue, F1 = 0.827 segundo o README (**recomendado**, público)
+  - `arthrod/gliner-ettin-68m-ptbr-pii-easter-egg-v1` — 68M parâmetros (privado)
+  - `arthrod/gliner-ettin-32m-ptbr-pii-easter-egg-v1` — 32M, menor latência (privado)
+- **24 labels canônicos por padrão**: documentos (CPF, RG, PIS), cartão, telefone, e-mail, nomes (primeiro/meio/último), data de nascimento, localização (rua/número/bairro/cidade/UF/abreviação/CEP/endereço completo) e 6 descrições pessoais sensíveis (etnia, saúde, filiação organizacional, opinião política, convicção religiosa, informação sexual).
+- **Agrupamento por categoria LGPD** com paleta de cores sóbria e painel-resumo por categoria; labels arbitrárias em **zero-shot** (nº de contrato, OAB, processo, empresa, cargo…).
+- **Labels "easter egg" de avaliação**: `berco-de-tiradentes` (mmBERT) e `bestest-city-ever` (ettin) — marcadores de teste treinados para medir robustez/falsos positivos (commit "examples: 100% mmBERT … berco-de-tiradentes").
+- Exemplos embutidos com textos sintéticos em PT-BR, threshold padrão 0.40, exemplos otimizados para mobile.
+
+## Arquivos
+
+| Arquivo | Papel |
+|---|---|
+| `app.py` | Inicialização dos modelos, inferência ZeroGPU, Gradio Server e interface anterior |
+| `frontend/` | Interface responsiva, fontes e integração com a fila de inferência |
+| `tests/` | Testes do adaptador JavaScript para modelos e offsets Unicode |
+| `gliner/` | Biblioteca GLiNER completa "vendored" no Space (incl. multitask, ONNX, trie de labels) |
+| `requirements.txt` | `gradio`, `torch`, `transformers>=5.1.0`, `onnxruntime`, … |
+| `.agents/skills/`, `.claude/skills/` | Skills de agente (referências Gradio) usadas durante o desenvolvimento |
+
+## Arquitetura
+
+O navegador envia texto, modelo, labels, limiar e opção de sobreposição à fila `analyze` do Gradio. A função decorada com `spaces.GPU` executa o modelo e devolve os spans e scores reais. A anotação mostra spans não sobrepostos; o resumo apresenta todas as predições retornadas. Os offsets recebidos do Python são convertidos para as unidades usadas pelo navegador.
+
+## Recipe (do README)
+
+- Encoder Ettin pré-treinado (`jhu-clsp/ettin-encoder-{32m,68m}`); span mode `token_level`
+- 69 000 passos, batch 128–256, cosine schedule + 10% warmup, bf16 (MI300X)
+- Focal loss α=0.75, γ=2.0; ~984 mil amostras de treino
+- Easter-egg fine-tune: 100 passos extras a partir do melhor checkpoint com 20 amostras manuais de Ritápolis + 100 PT-BR replay
+
+## Repos relacionados
+
+| Repo | Papel |
+|---|---|
+| [arthrod/gliner-mmbert-small-ptbr-pii-full-3x-v1](https://huggingface.co/arthrod/gliner-mmbert-small-ptbr-pii-full-3x-v1) | Modelo recomendado (público) |
+| [arthrod/gliner-opf-ptbr-pii-demo](https://huggingface.co/spaces/arthrod/gliner-opf-ptbr-pii-demo) | Demo pública anterior da família OPF PT-BR PII |
+| [arthrod/ptbr_gliner_showcase](https://huggingface.co/spaces/arthrod/ptbr_gliner_showcase) (private) | Showcase de 11 modelos GLiNER PII |
+| [arthrod/gliner-pii-showcase](https://huggingface.co/spaces/arthrod/gliner-pii-showcase) (private), [arthrod/cicero-gliner-pii](https://huggingface.co/spaces/arthrod/cicero-gliner-pii) (private) | Showcases Cicero de 8 modelos |
+| `arthrod/gliner-ettin-68m/32m-ptbr-pii-easter-egg-v1` (privados) | Modelos easter-egg do dropdown |
+
+## Limitações
+
+- Os dois modelos ettin easter-egg são privados; sem credenciais arthrod apenas o mmBERT carrega.
+- O `gliner/` vendored congela a biblioteca na versão do commit — não acompanha correções upstream.
+- Labels easter-egg são marcadores de avaliação, não entidades reais de PII.
+- Todos os textos de exemplo são sintéticos.
+
+## Licença
+
+Não documentada no repositório (a biblioteca GLiNER vendora é Apache-2.0 upstream).
+
+## Executar localmente
+
+Requer Python, as dependências em `requirements.txt`, acesso aos repositórios dos modelos e uma GPU CUDA compatível. O código usa `spaces.GPU` e carrega os modelos na inicialização; executá-lo fora do ZeroGPU pode exigir adaptar o ambiente e a configuração de GPU. Os dois modelos Ettin exigem credenciais com acesso aos respectivos repositórios.
+
+```sh
+git clone https://github.com/jandira-tech/gliner-ptbr-pii-demo.git
+cd gliner-ptbr-pii-demo
+pip install -r requirements.txt
+python app.py
+node --test tests/inference-adapter.test.mjs
+```
+
+Informe um texto, selecione o modelo e as categorias, ajuste o limiar e clique em **Analisar texto**. Labels adicionais, separados por vírgula, são enviados ao modelo como categorias zero-shot. O controle de sobreposição permite classificações concorrentes; a visualização de texto não pinta spans que se sobrepõem, enquanto o resumo considera as predições retornadas.
+
+## Privacidade e uso responsável
+
+O texto enviado é processado pelo Space e pelo modelo hospedado. Não envie informações confidenciais ou dados pessoais reais sem avaliar a infraestrutura, o acesso e as políticas aplicáveis. Esta demonstração pode deixar de identificar dados ou atribuir rótulos incorretos; revise os resultados antes de compartilhar, anonimizar ou tomar decisões. Os exemplos são sintéticos e as métricas publicadas não garantem desempenho em outros domínios.

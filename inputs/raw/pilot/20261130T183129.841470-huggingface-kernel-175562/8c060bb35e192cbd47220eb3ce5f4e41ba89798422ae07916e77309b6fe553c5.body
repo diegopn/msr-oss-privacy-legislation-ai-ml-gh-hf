@@ -1,0 +1,178 @@
+---
+license: apache-2.0
+library_name: kernels
+tags:
+  - kernel
+  - neuron
+  - nki
+  - trainium
+  - trn2
+  - moe
+  - mixture-of-experts
+  - fp8
+  - swiglu
+  - decode
+  - qwen3-moe
+  - deepseek
+---
+
+# fp8-moe-decode-neuron-kernels
+
+A fused **routed-expert SwiGLU MoE decode kernel** for AWS Trainium2, written in NKI. Expert weights stay in **FP8
+(e4m3) with 128 x 128 block scales**: the `weight_scale_inv` format of the HF FP8 checkpoints (Qwen3-FP8, DeepSeek-V3,
+GLM-FP8, ...). The kernel uses them as FP8 matmul operands and applies the scales after the matmul.
+
+```
+out[t] = sum_k w[t, k] * down_e( silu(gate_e(x[t])) * up_e(x[t]) ),   e = top_k_index[t, k]
+```
+
+One kernel call replaces the whole routed-experts part of a MoE layer for decode batches of up to 128 tokens:
+- the per-expert gate_up matmul, activation, down matmul and weighted combine;
+- the dequant;
+- the dispatch / `index_add_` combine.
+
+## Usage (PyTorch Native / TorchNeuron)
+
+```python
+import torch
+from kernels import get_kernel
+
+moe = get_kernel("jburtoft/fp8-moe-decode-neuron-kernels", version=1, trust_remote_code=True)
+
+# once, at load (CPU): HF FP8 expert tensors -> the kernel's packed layout
+blob = moe.pack_experts(gate_up_proj, gate_up_proj_scale_inv,   # fp8 [E, 2I, H], fp32 [E, ceil(2I/128), H/128]
+                        down_proj, down_proj_scale_inv          # fp8 [E, H, I],  fp32 [E, H/128, ceil(I/128)]
+                        ).to("neuron")
+
+# every decode step
+y = moe.fp8_moe_decode(hidden_states,      # bf16 [T, H], T <= 128
+                       top_k_index,        # int [T, K]
+                       top_k_weights,      # [T, K] (already normalised)
+                       blob, intermediate_size=I)   # -> bf16 [T, H]
+```
+
+As a module, it is a drop-in replacement for the experts of an HF MoE block (`forward(hidden_states, top_k_index,
+top_k_weights)`), with the router left as is:
+
+```python
+block.experts = moe.FP8MoEDecodeExperts(gate_up_q, gate_up_scale_inv, down_q, down_scale_inv)
+# or, from an HF FP8Experts module (FineGrainedFP8, 128x128 blocks):
+block.experts = moe.FP8MoEDecodeExperts.from_hf(block.experts)   # falls back to the original forward above 128 tokens
+```
+
+`examples/moe_block_e2e.py` runs exactly this on a `transformers` `Qwen3MoeSparseMoeBlock`.
+
+**Requirements:**
+- A Trainium2 instance (trn2) at LNC=2, the default.
+- The AWS Neuron SDK 2.33 PyTorch Native environment: DLAMI venv `aws_neuronx_venv_torch_neuronx_2_14_0`,
+  torch-neuronx 2.14, nki 0.7.0.
+- `kernels >= 0.17`.
+
+If `nki.runtime` reports "not available", the venv lacks `nrtpy`:
+`pip install nrtpy --extra-index-url https://pip.repos.neuron.amazonaws.com`. It is only needed for the standalone
+`nki` benchmark path, not for `get_kernel` use under torch.
+
+**Constraints:**
+- H % 256 == 0, I % 64 == 0, T <= 128 (verified to 128 on device), any E and K.
+- Weights must be FP8 e4m3 with 128 x 128 block scales.
+- `swiglu_limit` gives the clamped SwiGLU variant (gate clamped from above, up into [-limit, limit]).
+
+## Results
+
+All measured on trn2.3xlarge, one logical core (LNC=2), SDK 2.33 (neuronx-cc 2.28, nki 0.7.0), random weights and a
+random top-8 routing.
+
+### Correctness
+
+| Check | Result |
+|---|---|
+| NKI simulator vs the kernel's own arithmetic (`emulate`) | bit-exact, all shapes tested |
+| Device vs an fp32 MoE reference (dequantized weights), kernel alone | cosine >= 0.999994, rel. L2 3.4-3.7e-3 |
+| Device: HF `Qwen3MoeSparseMoeBlock` with `FP8MoEDecodeExperts` vs the fp32 HF block | cosine >= 0.999987, rel. L2 4.6-5.2e-3 |
+
+The error is the designed bf16 rounding of the gate_up output and the activation (they are matmul operands); the
+accumulation is fp32.
+
+### Speed: kernel alone
+
+Device time in µs, from nki `benchmark`, mean of 10 after 5 warmup.
+
+**Qwen3-30B-A3B-FP8 per rank at TP=4** (H 2048, I 192, 128 experts, top-8):
+
+| T (decode tokens) | 1 | 4 | 8 | 12 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| **this kernel** | **44.7** | **92.9** | **155.9** | **216.5** | **276.7** | **515.4** |
+| nki-lib `moe_tkg` (selective experts, FP8 row scale) | 137.0 | 209.2 | 390.0 | 566.7 | 745.2 | 1457.5 |
+| speedup | 3.1x | 2.3x | 2.5x | 2.6x | 2.7x | 2.8x |
+
+**GLM-5.3-Flash per rank at TP=32** (H 4096, I 64, 288 experts, top-8):
+
+| T | 1 | 4 | 8 | 12 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| **this kernel** | **43.7** | **78.9** | **126.6** | **168.9** | **212.9** | **382.4** |
+| nki-lib `moe_tkg` (FP8 row) | 139.4 | 245.3 | 460.3 | 674.3 | 888.5 | 1738.2 |
+| speedup | 3.2x | 3.1x | 3.6x | 4.0x | 4.2x | 4.5x |
+
+nki-lib has no 128 x 128 block-scale FP8 mode; its FP8 row-scale mode is the closest it has. It measured the same speed
+as its BF16 mode at these shapes, so its decode path is not limited by weight bytes.
+
+### Speed: called from PyTorch
+
+Wall clock per call through `get_kernel`, Qwen3-30B-A3B TP=4 shapes. The baseline is the same MoE in PyTorch:
+dequantized bf16 experts, gather + `bmm`, `torch.compile(backend="neuron")`. These times include eager dispatch
+overhead on both sides (`examples/get_kernel_moe.py`).
+
+| T | 1 | 4 | 8 | 16 |
+|---|---|---|---|---|
+| this kernel | 70.5 µs | 111.9 µs | 170.9 µs | 309.0 µs |
+| torch.compile (bf16 gather + bmm) | 101.8 µs | 3.61 ms | 4.87 ms | 31.2 ms |
+
+## How it works
+
+The design follows the decode FFN half of [TrnRT](https://github.com/RunanywhereAI/trnrt) (Apache-2.0;
+`kernels/moe_dedupe.py` `moe_tiles_pairs_v1`, `kernels/ffn_half_pb.py`), generalised to any intermediate size and
+wrapped for PyTorch:
+
+- **Packed units.** `pack_experts` lays out each (expert, 64-row block of the intermediate dim) as one
+  [128 partitions x F bytes] unit: gate_up FP8, down FP8, gate_up scales and down scales. One DMA per unit fetches
+  everything that unit needs.
+- **Weights-stationary FP8 matmuls.** Each 128 x 128 FP8 weight tile is the stationary operand and the token is a
+  one-column moving operand, so a PSUM column is that tile's dot product. The tile's block scale is then one multiply.
+  Gate rows sit on partitions 0-63 and up rows on 64-127; a 0/1 "fold" matmul brings up onto gate for the SwiGLU.
+- **Ring of expert buffers with a skewed pipeline.** Step i issues the loads of group i+2, gate_up of group i, and
+  SwiGLU / down / combine of group i-1. The routed expert ids are used only as DMA addresses; all compute is static
+  code.
+- **Two cores.** At LNC=2 each of the two physical cores takes half the work and the fp32 partials are exchanged by
+  column halves. This is the single biggest lever: 202 -> 127 µs at GLM shapes, T=8.
+- **Layouts handled on chip.** x is laid out k-major on chip by identity matmuls (exact), and the output is transposed
+  back on chip, so the interface is plain `[T, H]`.
+
+Expert weights stream at ~580 GB/s per logical core at T=8 (profile), versus a ~700 GB/s practical ceiling for two
+programs. At T=1 the kernel is bound by fixed costs (~43 µs).
+
+## Changelog
+
+- **v1.0.2** (2026-11-10): T up to 128 (PSUM-bank chunking of the input transpose and the weight broadcast; T=40-128
+  failed to compile before). Device-verified at T=40/64 (Qwen3 TP4 shapes) and T=128 (GLM shapes), cos >= 0.99997.
+- **v1** (2026-11-09): first release. Group size chosen per call (`auto_group`: 1 work item per instruction group
+  when a call has <= 8 items, else 4; -8 % at GLM T=1).
+
+## Known limitations / roadmap
+
+- **Decode only (T <= 128).** For prefill use a grouped/blockwise MoE kernel; `FP8MoEDecodeExperts.from_hf` falls back
+  to the module's own forward above `max_tokens`.
+- **No expert deduplication (measured: not worth it on trn2 at these shapes).** We ran each (expert, 64-row block)
+  unit as a pseudo-expert through a slot-dedupe kernel (TrnRT's `moe_dedupe_v8` design: each distinct unit loaded
+  once, its tokens as extra matmul columns). It cut HBM bytes by 20-57 % but was slower at T <= 16 (Qwen3 TP4 T=16:
+  304 vs 273 µs) and only 4-13 % faster at T=32-64 (459 vs 513 µs at T=32; GLM T=64: 656 vs 714 µs). At decode the
+  kernel is limited by DMA issue rate and tensor-engine instruction count (165 ns per [128x128] x [128xN] matmul,
+  nearly independent of N <= 4), not by bytes. Dedupe adds a routing plan (~30 µs) and keeps one matmul per unit,
+  so it wins only when distinct units are far fewer than pairs. That happens at T >= 32, and much more with skewed
+  routing: Zipf-1.2 popularity gives 78-91 % fewer distinct experts at T >= 16. For those batches, a dedupe kernel is
+  on the roadmap.
+- **Hardware DGE for the expert loads** measured slower (+5 % at T=8) than the default software DGE; kept off.
+- **trn2 only** (FP8 e4m3, LNC=2). Not tested on trn1 or trn3.
+
+## License
+
+Apache-2.0. The design is derived from TrnRT (Apache-2.0, Copyright the TrnRT authors).

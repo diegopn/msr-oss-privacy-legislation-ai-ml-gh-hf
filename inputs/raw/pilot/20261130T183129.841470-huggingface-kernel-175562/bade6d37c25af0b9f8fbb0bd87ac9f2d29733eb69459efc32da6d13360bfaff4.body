@@ -1,0 +1,96 @@
+---
+license: mit
+tags:
+- kernels
+- quantization
+---
+
+# exlr8 kernels
+
+CUDA kernels for [exlr8](https://github.com/kindlingai/exlr8/blob/main/FORMAT.md) trellis-coded weights, packaged for Hugging Face's
+[kernel-builder](https://huggingface.co/docs/kernels). They were written from FORMAT.md and support every codebook
+and width the format defines: mcg, mul1, pmcgx and pmul1x, their `-f16` forms, K1-K5 (K6 for `-f16`), and the half
+widths of the pair codebooks.
+
+## Ops
+
+A coded matrix W (in, out) is `codes`, uint8 `[in / 16, out / 16, 32 K]`, with side vectors `suh` [in] and `svh`
+[out]: W = diag(suh) · Hb · T · Hb · diag(svh), where T is the decoded tile grid and Hb the block-diagonal 128 × 128
+Hadamard. The HF weight is Wᵀ.
+
+| function | does |
+|---|---|
+| `linear(x, codes, K, codebook, suh, svh)` | x @ W without building W. Up to 8 rows decode inside the product; more rows decode T once and use a dense matmul |
+| `dequantize(codes, K, codebook, suh, svh, dtype)` | W (in, out) |
+| `decode(codes, K, codebook)` / `decode_tiles(raw, K, codebook)` | the tile grid T, before rotation and scales |
+| `hadamard_128(x, pre, post)` | H128(x · pre) · post on each 128-element block |
+| `expert_codes(units, proj, K)` | an exlr8 expert projection's unit bytes, reordered into `codes` |
+
+```python
+from kernels import get_kernel
+
+exlr8 = get_kernel("kindlingai/exlr8", version=1)
+y = exlr8.linear(x, codes, 3, "mul1", suh, svh)
+```
+
+## Correctness
+
+`tests/` checks the kernels three ways:
+- Every tile test vector in FORMAT.md "Test values" (all four codebooks and the `-f16` forms) decodes to the
+  published hash.
+- Random tiles at every codebook and width decode bit for bit like the torch reference decoder (a copy of
+  [`loader/exlr8.py`](https://github.com/kindlingai/exlr8/blob/main/loader/exlr8.py)).
+- `dequantize` and `linear` (1 to 33 rows, fp32 and bf16) match the reference W and x @ W.
+
+```sh
+EXLR8_KERNEL_DIR=build/torch214-cu130-aarch64-linux python -m pytest tests
+```
+
+## Benchmark
+
+`benchmarks/benchmark.py`, on one GB10 (DGX Spark class, sm_121), torch 2.14.1 + CUDA 13.0. W is a 6144 × 2048
+expert projection: mul1 K3 codes are 4.72 MB, against 25.2 MB for the bf16 matrix.
+
+| rows | exlr8.linear | dense bf16 matmul |
+|---|---|---|
+| 1 | 63-64 µs | 55-73 µs |
+| 8 | 80-82 µs | 86-118 µs |
+
+Ranges are over three runs, two of them on the kernel-builder build; the dense matmul varies more from run to run. The fused
+decode reads 5.3x fewer weight bytes, is about even with the dense matmul at one row and faster at eight. Above
+eight rows, `linear` decodes the whole matrix on every call, so a prefill path should call `dequantize` once and
+keep W.
+
+## Builds
+
+Branch `v1` holds all 17 aarch64 Linux variants (GB10 / DGX Spark class and other aarch64 CUDA hosts). Each was
+tested on a GB10 (sm_121, driver 580) where that hardware can run it:
+
+| torch | CUDA 12.6 | CUDA 12.8 | CUDA 13.0 | CUDA 13.2 | CUDA 13.4 |
+|---|---|---|---|---|---|
+| 2.10 | untested ¹ | pass | 4 fail ² | | |
+| 2.11 | untested ¹ | pass | pass | | |
+| 2.12 | untested ¹ | | pass | untested ³ | |
+| 2.13 | untested ¹ | | pass | untested ³ | |
+| 2.14 | untested ¹ | | pass | untested ³ | |
+| 2.15 | | | | untested ³ | untested ³ |
+
+"pass" = all 126 tests.
+1. torch's own CUDA 12.6 wheels have no sm_121 kernels, so torch fails on a GB10 before these kernels run.
+2. The 4 failures are in torch 2.10's own fp32 cuBLAS GEMM, which `linear` uses above 8 rows.
+3. The test GB10s run driver 580, which cannot run CUDA 13.2 or later.
+
+## Build from source
+
+Source: `kernels/` on the [hf-kernels branch](https://github.com/kindlingai/exlr8/tree/hf-kernels/kernels) of github.com/kindlingai/exlr8.
+
+
+```sh
+kernel-builder check-config .
+kernel-builder build --variant torch214-cu130-aarch64-linux .
+```
+
+## License
+
+MIT or Apache-2.0, at your option, except `tests/reference.py`, which keeps exllamav3's MIT license
+(`tests/LICENSE-exllamav3`).

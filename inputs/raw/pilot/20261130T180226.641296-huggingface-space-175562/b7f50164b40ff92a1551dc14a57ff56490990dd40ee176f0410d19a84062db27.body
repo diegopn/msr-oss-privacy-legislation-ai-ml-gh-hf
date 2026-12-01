@@ -1,0 +1,91 @@
+---
+title: MiniMax H3 Video Generator
+emoji: 🎬
+colorFrom: indigo
+colorTo: purple
+sdk: gradio
+sdk_version: 6.8.0
+app_file: app.py
+pinned: false
+license: other
+license_name: minimax-h3-community-license
+license_link: LICENSE
+short_description: Text or first/last frame to video with a matching soundtrack
+models:
+  - MiniMaxAI/MiniMax-H3
+---
+
+# MiniMax-H3 Video Generator
+
+Video **and** its soundtrack out of a single denoising pass, unquantized in bfloat16, from a text prompt
+alone or from a first and/or last keyframe. 24 fps, 2 to 10 seconds, up to 1344x768.
+
+Derived from
+[`MiniMaxAI/MiniMax-H3-Turbo-Lora`](https://huggingface.co/spaces/MiniMaxAI/MiniMax-H3-Turbo-Lora); see
+the header of `app.py` for what was changed from the reference implementation and why. Model weights are
+used under the [MiniMax H3 Community License](./LICENSE).
+
+## Split across two Spaces
+
+MiniMax-H3 is 195.9 GiB in bfloat16 and a ZeroGPU Space is evicted at 150 GB of storage, so an
+unquantized single Space is impossible. The pipeline is cut at its `text_encoder` step and both halves
+fit:
+
+| Space | Subfolders | Download | Resident |
+|---|---|---|---|
+| [`Upsampler/qwen3vl-conditioner`](https://huggingface.co/spaces/Upsampler/qwen3vl-conditioner) | `text_encoder/` + `tokenizer/` + `processor/` | 66.7 GB | 62.14 GiB bf16 |
+| this one | `transformer/` + `vae/` + `audio_vae/` | 77.3 GB | 61.73 GiB bf16 + 10.43 GiB fp32 |
+
+`H3_CONDITIONER` defaults to **our** clone, not the upstream third-party Space: every request calls it,
+so it has to be one we control.
+
+The wire format between the halves is one safetensors file — `prompt_embeds` `(1, num_text_tokens, 5120)`
+bfloat16 and `text_token_tags` `(num_text_tokens,)` int64 — with the resolved `height` / `width` /
+`num_frames` in its metadata header. A text-only request is 246 KB of it; one 768x1344 keyframe adds 1016
+vision rows and takes it to 10.7 MB.
+
+## First and last frame conditioning
+
+`fl2va` is the feature this Space exists for, and it works: upload a first frame, a last frame, or both,
+and MiniMax-H3 interpolates between them with sound. The keyframe is EXIF-transposed, cover-cropped to
+the closest supported aspect ratio and encoded by **both** halves — the conditioner needs it to build its
+vision blocks, this Space needs it for the video VAE — so the crop is deterministic and the conditioner
+returns the canvas it resolved rather than each half re-deriving one.
+
+The upstream Space could not do this over its API. It serves a custom `index.html` studio through
+`gradio.Server`, and an `image_path: FileData` parameter of a `Server` route is not advertised as a file
+input in the API schema, so `gradio_client.handle_file` never uploaded anything and the route was handed
+the *caller's* local path (`No such file or directory`, every time; text-only worked). Rewriting the app
+as ordinary `gr.Blocks` with `gr.Image(type="filepath")` components is what fixed it.
+
+## GPU cost
+
+`@spaces.GPU(size="xlarge")` — 61.73 GiB of transformer plus 10.43 GiB of fp32 autoencoders; `large` does
+not fit. An `xlarge` booking costs **twice** its seconds against the caller's ZeroGPU quota, and each
+request also books the conditioner's own `xlarge` encode (45 s). That is the honest price of running
+MiniMax-H3 unquantized; the alternative is fp8/NVFP4, which breaks ZeroGPU's startup weight packing.
+
+Placement happens on the first GPU call, not at startup: `spaces` packs every startup-resident CUDA
+tensor into a second on-disk copy, and packing all 77.3 GB busts the 150 GB storage quota. `H3_PLACEMENT`
+defaults to `pack`, which packs the 61.7 GB transformer only and moves the fp32 VAEs on the first call.
+
+## Space variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `H3_MODEL_REPO` | `MiniMaxAI/MiniMax-H3` | The diffusers-layout checkpoint. Public. |
+| `H3_CONDITIONER` | `Upsampler/qwen3vl-conditioner` | The Space this one asks for embeddings. |
+| `H3_PLACEMENT` | `pack` | `pack` places the transformer at startup; `lazy` moves everything on the first GPU call; `offload` hands placement to `ComponentsManager.enable_auto_cpu_offload`. |
+| `H3_ATTENTION` | `_native_cudnn` | cuDNN's fused kernel, 10-20% faster than the SDPA default. flash-attention 3 is sm90-only and this pool is sm120. |
+| `H3_GPU_SIZE` | `xlarge` | ZeroGPU allocation size. `large` does not fit. |
+| `H3_STEPS` | `6` | Sampling steps. The `larry` 4-step Turbo LoRA's comfort zone at the released checkpoint. |
+| `H3_LORA` | `minimax_h3_turbo_4step_ema_ckpt850.safetensors` | Turbo LoRA folded into the transformer at startup. `off` disables. |
+| `H3_LIGHTX` | `off` | The second LoRA set is not loaded here; only one is ever folded. |
+| `H3_AOTI` | `0` | `1` patches in the compiled block package (`multimodalart/minimax-h3-aoti`), ~5-11% faster per step. |
+
+## Where diffusers comes from
+
+MiniMax-H3 is modular-only and not in a released `diffusers`, so `requirements.txt` installs it from
+[huggingface/diffusers#14371](https://github.com/huggingface/diffusers/pull/14371), pinned to the commit
+`665f5782` (`refs/pull/14371/head`). That PR is a WIP, so re-pin it — and re-check `h3_split_blocks.py`,
+which subclasses its block classes, against the new head — whenever it updates.

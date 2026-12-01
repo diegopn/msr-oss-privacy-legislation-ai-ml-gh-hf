@@ -1,0 +1,104 @@
+---
+title: DeepSeek V4.1 Flash Uncensored FP8 Playground
+emoji: 🔓
+colorFrom: indigo
+colorTo: purple
+sdk: static
+pinned: false
+license: mit
+short_description: Browser chat UI for the 763B uncensored DeepSeek V4.1 Flash
+models:
+  - dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-FP8
+---
+
+# DeepSeek-V4.1-Flash-1017 · UNCENSORED · FP8 — Playground
+
+A chat front end for
+[`dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-FP8`](https://huggingface.co/dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-FP8).
+
+Zero backend, zero build step: `index.html`, `style.css`, `app.js`. It talks
+straight to an OpenAI-compatible endpoint from your browser, so the Space costs
+nothing to host and the GPU box stays wherever you keep it.
+
+## Why the weights aren't here
+
+| | |
+|---|---|
+| Params | 763B — native FP8 e4m3 weights, ue8m0 block scales, FP4 MoE experts |
+| Shards | 48 safetensors files |
+| Reference setup | 4× H200, tensor-parallel 4 (564 GB VRAM) |
+| Context | 1M tokens, ~203 GB host RAM for the engram table |
+| Access | Gated repository — request access on the model page |
+| Inference Providers | None serve it |
+
+The largest GPU a Space can rent is 8× A100 (640 GB, $20/hr) and Ampere has no
+FP8 tensor cores, so self-hosting inside this Space is not viable today. Run it
+on your own hardware and point this UI at it.
+
+## Configure
+
+Paste into the **Endpoint** panel (kept in `localStorage`, never leaves your
+browser), or pre-fill it for every visitor with Space **Variables**:
+
+| Name | Example |
+|---|---|
+| `OPENAI_BASE_URL` | `https://gpu-box.example.com/v1` |
+| `MODEL_ID` | `dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-FP8` |
+
+> Variables are **public** on a static Space, and secrets aren't exposed to the
+> browser at all. Never put a private token in either — use an unauthenticated
+> endpoint behind a tunnel or network allowlist.
+
+### CORS
+
+The page calls your server from `https://<owner>-<space>.hf.space`, so the
+server must allow that origin:
+
+```bash
+# vLLM
+--allowed-origins '["https://<owner>-<space>.hf.space"]'
+
+# SGLang — flag name varies by version, check `--help`
+--allow-origin 'https://<owner>-<space>.hf.space'
+```
+
+## Serve the model
+
+```bash
+export SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE=1   # 203 GB engram table -> host RAM
+python3 -m sglang.launch_server \
+  --model-path dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-FP8 \
+  --trust-remote-code \
+  --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 \
+  --tp-size 4 --ep-size 4 \
+  --context-length 1048576 --mem-fraction-static 0.80 --max-running-requests 20 \
+  --host 0.0.0.0 --port 30000
+```
+
+Expose port 30000 on 443 (or via a tunnel) — keep the Space on HTTPS so the
+browser doesn't block mixed content.
+
+## Features
+
+- Streaming with a live **Reasoning** trace (`delta.reasoning_content`)
+- **Thinking mode** toggle plus `reasoning_effort` = `low` / `high` / `max`
+- Image attachments → `image_url` parts for the multimodal path
+- Escaped-then-rendered markdown with fenced code, lists, headings, links
+- Stop button (`AbortController`), per-chat state, settings persisted locally
+- Errors show the URL tried, the HTTP status, and the CORS hint
+
+## Upgrading to a real backend
+
+`gradio-app/` contains an equivalent server-side app (same controls, Space
+variables `OPENAI_BASE_URL` / `OPENAI_API_KEY` instead of browser storage). It
+needs a PRO plan for Gradio hardware. To switch:
+
+1. Replace the frontmatter above with `sdk: gradio`, `sdk_version: 6.30.0`,
+   `app_file: gradio-app/app.py`.
+2. Change the Space hardware to at least `cpu-basic`.
+3. Remove `## Serve the model` duplicates at your leisure.
+
+## Credits
+
+Weights, uncensoring work and model card by [@dealignai](https://huggingface.co/dealignai).
+Base model by [DeepSeek-AI](https://huggingface.co/deepseek-ai). MIT licensed.

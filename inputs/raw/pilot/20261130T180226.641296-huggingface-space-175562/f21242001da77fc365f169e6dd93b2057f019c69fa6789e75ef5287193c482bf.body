@@ -1,0 +1,56 @@
+---
+title: LATO.2
+emoji: 🔺
+colorFrom: blue
+colorTo: purple
+sdk: gradio
+sdk_version: 6.15.1
+python_version: "3.12"
+app_file: app.py
+pinned: false
+license: mit
+short_description: Image or mesh to a clean artist-style mesh
+startup_duration_timeout: 1h
+models:
+  - 0x4c48/LATO.2
+  - microsoft/TRELLIS-image-large
+  - ZhengPeng7/BiRefNet
+---
+
+# LATO.2 — Artist-like Mesh Generation
+
+Demo of [0x4c48/LATO.2](https://huggingface.co/0x4c48/LATO.2)
+([code](https://github.com/LoHhhha/LATO.2),
+[project page](https://lohhhha.github.io/LATO.2/)).
+
+Give it a single image or an existing 3D mesh and LATO.2 generates a clean,
+low-poly, artist-style mesh. Both modes share the same two LATO.2 stages and
+differ only in where the coarse 64³ voxel scaffold and the conditioning image
+come from:
+
+1. **Scaffold + conditioning image**
+   - **Image → Mesh**: the image is matted with
+     [BiRefNet](https://huggingface.co/ZhengPeng7/BiRefNet) and cropped around
+     its foreground; the sparse-structure stage of
+     [TRELLIS](https://github.com/microsoft/TRELLIS) then generates the 64³
+     scaffold from it.
+   - **Mesh → Mesh**: the input is quantized onto a 1024³ grid, its surface
+     voxels are extracted at 64³, and it is rendered as a white model.
+2. **V-Flow** (a sparse rectified-flow transformer conditioned on DINO-v2
+   features of that image, plus a target vertex-count density) samples
+   64³ latents, which the **V-VAE** hierarchically decodes up to 1024³
+   vertex positions (+ a sub-voxel offset head);
+3. **T-Flow** + the **T-VAE** predict which pairs of those vertices are
+   connected, and the edges are triangulated into faces.
+
+Example meshes are the ones shipped in the LATO.2 repository, example images
+come from the [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) repository
+(both MIT licensed).
+
+Notes on this deployment: LATO.2 upstream uses `spconv` for its sparse
+convolutions, which has no wheels for the Blackwell (sm_120) GPUs ZeroGPU
+runs on. Every sparse convolution in LATO.2 is submanifold (stride 1), so
+they are served here by an equivalent pure-PyTorch gather/matmul/scatter
+implementation, validated bit-for-bit (max abs diff 6e-8) against
+`spconv` 2.3.8. Everything else follows `scripts/e2e_inference.py` and
+`scripts/image_e2e_inference.py`.

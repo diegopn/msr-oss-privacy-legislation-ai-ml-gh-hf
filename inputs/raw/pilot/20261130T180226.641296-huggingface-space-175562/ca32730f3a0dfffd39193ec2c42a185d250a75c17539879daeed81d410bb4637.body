@@ -1,0 +1,75 @@
+---
+title: Ming-Image 0.2 Design
+emoji: 🎨
+colorFrom: green
+colorTo: blue
+sdk: gradio
+sdk_version: 6.32.0
+app_file: app.py
+python_version: "3.12"
+startup_duration_timeout: 1h
+pinned: false
+short_description: "#1 open-weight text-to-image model for UI and design"
+---
+
+# Ming-Image 0.2 Design
+
+Interactive text-to-image demo for
+[`inclusionAI/Ming-Image-0.2-Design`](https://huggingface.co/inclusionAI/Ming-Image-0.2-Design)
+- the **#1 open-weight model** on the
+[Artificial Analysis text-to-image leaderboard](https://artificialanalysis.ai/image/leaderboard/text-to-image)
+(AA-Image-T2I v2.1, Nov 2026). It produces complete, text-rich compositions
+(UI screens, e-commerce heroes, infographics, posters, spatial renderings) and
+decodes to **RGBA**, so transparent backgrounds survive the VAE round-trip.
+
+Recommended sampling settings from the model card: **12 steps**, **CFG 1.0**,
+BF16. Sizes: **2048 × 2048** by default (the configuration the authors
+validated), **1024 × 1024** for faster square generation, plus the card's 2K
+aspect buckets **2560 × 1440** (16:9), **2432 × 1824** (4:3) and
+**1664 × 2496** (2:3).
+
+## Pipeline
+
+The checkpoint ships no `model_index.json`; the pipeline in `ming/` follows the
+official reference implementation,
+[github.com/inclusionAI/Ming-Image](https://github.com/inclusionAI/Ming-Image):
+
+1. A BailingMoE-v2 "thinker" (20 layers, 256 experts) reads the
+   **chat-templated prompt** (`<role>HUMAN</role>…<|role_end|><role>ASSISTANT</role>`
+   under the no-think system prompt) followed by 256 learned query tokens.
+2. **Query stream:** the final hidden states at the 256 queries go through
+   `proj_in`, a bidirectional Qwen2 connector and `proj_out` (width 2560).
+3. **Direct stream:** the prompt tokens' own hidden states - before blocks 5
+   and 12 and after the final norm - are concatenated and projected by
+   `proj_directvlm` (RMSNorm + Linear, width 3840). This stream carries the exact
+   text to render; the checkpoint's `use_vlm_directvlm_condition` is `true`.
+4. The Z-Image flow-matching DiT (dim 3840, 30 layers, 16-channel latents) takes
+   the embedded query stream followed by the direct stream as its caption, with
+   alignment padding zeroed and masked out of attention. Sampling uses a
+   `FlowMatchEulerDiscreteScheduler` (dynamic `mu`, `sigma_min = 0`; at
+   `image_seq_len >= 4096` the official high-resolution branch sets
+   `max_shift = 1.35`) and `noise_pred = -model_out`.
+5. CFG applies only when the scale is **above 1** (the official
+   `do_classifier_free_guidance` gate), so the recommended CFG 1.0 runs a single
+   transformer batch; higher scales apply
+   `positive + scale * (positive - negative)` against zero conditioning.
+6. Decoding uses `AutoencoderKLQwenImage` with a 4-channel (RGBA) input/output.
+
+## Runtime
+
+ZeroGPU `xlarge` (~96 GB): the full checkpoint is ~53 GB in bf16 (thinker ~34 GB,
+connector ~6 GB, DiT ~12 GB, VAE + MLP < 1 GB), and everything is loaded at
+module scope and moved to CUDA eagerly.
+
+## Assets
+
+The gallery images and example prompts are the authors' own showcase assets
+from [inclusionAI/Ming-Image](https://github.com/inclusionAI/Ming-Image)
+(MIT license), including the Flow landing-page prompt from the model card and
+the four-seasons cabin structured prompt
+(`assets/t2i_four_seasons_cabin_prompt.json`).
+
+## Licence
+
+Model weights are MIT licensed (see the model card). The Space code is provided
+for demonstration purposes.

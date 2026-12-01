@@ -1,0 +1,97 @@
+---
+library_name: kernels
+license: apache-2.0
+tags:
+- kernel
+- webgpu
+- wgsl
+---
+# com.microsoft.GemmFastGelu
+
+`com.microsoft`  ·  ONNX Runtime contrib operator  ·  contrib since_version 1
+
+## Description
+
+Fuses MatMul, an optional bias, and FastGelu: `Y = FastGelu(X @ W + bias)`. `X` has rank at least 2 with shape `(..., K)`, `W` has shape `(K, N)`, and `bias` has shape `(N)`. The activation runs in the float32 accumulator before the output is narrowed, avoiding an intermediate `(..., N)` tensor. Bfloat16 is not implemented.
+
+See the [ONNX Runtime `GemmFastGelu` contrib-operator spec](https://github.com/microsoft/onnxruntime/blob/main/docs/ContribOperators.md#com.microsoft.GemmFastGelu) for the reference semantics.
+
+## Inputs
+
+| Name | Logical dtype | Rank | Shape | Description | Presence |
+| --- | --- | --- | --- | --- | --- |
+| `X` | `T` | — | — | Left operand of rank 2 or greater with shape `(..., K)`; every leading-axis coordinate identifies a row of the product. | required |
+| `W` | `T` | `2` | — | Right operand with shape `(K, N)`. | required |
+| `bias` | `T` | `1` | — | Optional bias with shape `(N)`, added before the activation. | optional |
+
+## Outputs
+
+| Name | Logical dtype | Rank | Shape | Description | Presence |
+| --- | --- | --- | --- | --- | --- |
+| `Y` | `T` | same as `X` | ONNX MatMul result of `X` and `W` | `FastGelu(X @ W + bias)`, with the same rank and leading dimensions as `X` and a trailing `N`. | required |
+
+## Type constraints
+
+| Variable | Allowed dtypes |
+| --- | --- |
+| `T` | `float32`, `float16` |
+
+## Implementation variants
+
+One implementation is selected per call from the device capabilities, the request shapes and the dtypes; these notes say what each one covers.
+
+- `native16_packed_64x64`, `native16_packed_128x128`, `native16_packed_64x128` — Uses packed half operands and padded shared tiles with f32 accumulation. Optional row bias and FastGelu execute before the single half output conversion.
+- `small_output_cooperative` — Splits each float32 dot product across one workgroup's lanes for a small output grid, combines compensated partial sums, then applies optional bias and FastGelu.
+- `vector_matrix` — Partitions a single-row vector-matrix product across device-bounded workgroup slices. Optional bias and FastGelu are fused into the f32 reduction before the single output cast; no subgroup feature is required.
+- `sgmat_medium` — Uses supported subgroup matrices with 32x32 direct activation tiles and double-buffered weights. Bias and FastGelu run on the f32 accumulator before the single output cast. Resource, alignment and matrix-type guards retain the portable path on other devices.
+- `sgmat_small` — Uses supported subgroup matrices with 32x16 direct activation tiles and double-buffered weights. Bias and FastGelu run on the f32 accumulator before the single output cast. Resource, alignment and matrix-type guards retain the portable path on other devices.
+- `sgmat_direct` — Uses supported subgroup matrices with direct activation loads and double-buffered weights. Bias and FastGelu run on the f32 accumulator before the single output cast. Resource, alignment and matrix-type guards retain the portable path on other devices.
+- `sgmat` — Uses supported subgroup matrices with staged operands. Bias and FastGelu run on the f32 accumulator before the single output cast. Resource, alignment and matrix-type guards retain the portable path on other devices.
+- `vec4_tiled` — Float32 128x64 or 64x64 register tiles with four-wide operand loads and an 8x4 or 4x4 accumulator block per lane. Each K slice is summed in fresh registers before joining the running total; the optional bias and FastGelu run on the f32 result before the store.
+- `vec4_splitk` — Cuts K of the float32 four-wide register tile into power-of-two slices across dispatch.z when its output tiles alone cannot fill the device. Each slice writes f32 partials; a second pass sums them in slice order, adds the optional bias and applies FastGelu before the single store.
+- `tiled` — Portable register tiles use the output-grid budget and a device-specific f32 tile choice to improve occupancy, with device-bounded shared padding and compensated f32 tile sums before the fused activation.
+- `subgroup_matrix_16x16x16` — Experimental `16x16x16` half-precision subgroup matrices with `f32` accumulation. Any bias and the FastGelu activation are applied in `f32` before the output cast. The matrix path runs only when the workgroup's subgroups are complete and of the expected width; otherwise the kernel computes every output element without them.
+
+## Device requirements
+
+Some implementation variants require `subgroup-matrix`, `shader-f16`, and `subgroups`. Other variants run without them; which variant runs also depends on the request's shapes and dtypes.
+
+## Files
+
+- [`metadata.json`](https://huggingface.co/kernels/webgpu-kernels/com.microsoft.GemmFastGelu/blob/v1/build/webgpu/metadata.json) — kernel metadata (id, file digests, manifest spec, provenance)
+- [`manifest.json`](https://huggingface.co/kernels/webgpu-kernels/com.microsoft.GemmFastGelu/blob/v1/build/webgpu/manifest.json) — the op contract (source of truth)
+- [`test.json`](https://huggingface.co/kernels/webgpu-kernels/com.microsoft.GemmFastGelu/blob/v1/build/webgpu/test.json) — correctness cases
+- [`bench.json`](https://huggingface.co/kernels/webgpu-kernels/com.microsoft.GemmFastGelu/blob/v1/build/webgpu/bench.json) — benchmark cases
+- [`gemm-epilogue-tiled-reg.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/com.microsoft.GemmFastGelu/blob/v1/build/webgpu/gemm-epilogue-tiled-reg.wgsl.jinja)
+- [`gemm-subgroup-matrix.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/com.microsoft.GemmFastGelu/blob/v1/build/webgpu/gemm-subgroup-matrix.wgsl.jinja)
+- [`gemmfastgelu-native16-packed-register.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/com.microsoft.GemmFastGelu/blob/v1/build/webgpu/gemmfastgelu-native16-packed-register.wgsl.jinja)
+- [`gemmfastgelu-output-cooperative.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/com.microsoft.GemmFastGelu/blob/v1/build/webgpu/gemmfastgelu-output-cooperative.wgsl.jinja)
+- [`matmul-notrans-vec4-tiled-reg.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/com.microsoft.GemmFastGelu/blob/v1/build/webgpu/matmul-notrans-vec4-tiled-reg.wgsl.jinja)
+- [`matmul-vector-matrix-vec4.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/com.microsoft.GemmFastGelu/blob/v1/build/webgpu/matmul-vector-matrix-vec4.wgsl.jinja)
+- [`matrix-shaped-projection-gemm.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/com.microsoft.GemmFastGelu/blob/v1/build/webgpu/matrix-shaped-projection-gemm.wgsl.jinja)
+- [`reduce-axis0-splitk-combine.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/com.microsoft.GemmFastGelu/blob/v1/build/webgpu/reduce-axis0-splitk-combine.wgsl.jinja)
+
+## Use with `@huggingface/kernels`
+
+```sh
+npm install --save-exact @huggingface/kernels@0.0.1-preview.4
+```
+
+Paste the example into a browser app that resolves npm imports. Serve the app over HTTPS or localhost with WebGPU available.
+
+Required output shapes and logical data types are inferred from the supplied inputs and attributes; result tensors are allocated automatically.
+
+The `version: 1` option selects the published kernel contract; it is independent of any operator opset, contrib `since_version`, or model version.
+It follows the `v1` branch as fixes land. To pin exact artifact bytes, pass a 40-character commit `revision` instead of `version`.
+
+```js
+import { getKernel } from "@huggingface/kernels";
+
+const kernel = await getKernel("webgpu-kernels/com.microsoft.GemmFastGelu", { version: 1 });
+
+const XData = Float32Array.of(0.16694432);
+const WData = Float32Array.of(0.12397314, 0.12381662, 0.11829088, 0.108854815);
+
+const { Y } = await kernel({ X: { data: XData, shape: [1, 1] }, W: { data: WData, shape: [1, 4] } });
+console.log({ Y });
+```

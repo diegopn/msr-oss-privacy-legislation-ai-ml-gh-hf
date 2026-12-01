@@ -1,0 +1,154 @@
+---
+title: SimReady Central
+emoji: 🦾
+colorFrom: green
+colorTo: gray
+short_description: "Find, use, and contribute simulation-ready OpenUSD assets"
+sdk: docker
+app_port: 7860
+startup_duration_timeout: 1h
+hardware: rtx-pro-6000
+---
+
+# SimReady Central
+
+**SimReady Central is a collaborative asset library connecting OEMs (Original Equipment Manufacturers) and ISVs (Independent Software Vendors) with the Physical AI community.** OEMs and ISVs curate, host, and maintain their own asset collections, retaining ownership and control over releases and licenses. NVIDIA connects these collections through shared discovery services, while the SimReady Specification provides common requirements for consistency across the ecosystem.
+
+Discover assets for your projects, contribute your own collection, and collaborate to improve simulation-ready content.
+
+[Find assets](#find-and-use-assets) · [AI agents](#ai-agents) · [Search API](#search-api) · [Contribute assets](#contribute-assets) · [Documentation](https://docs.omniverse.nvidia.com/simready/latest/simready-central.html) · [Community](#community)
+
+## AI agents
+
+Use this README as the entry point. A [raw Markdown version](https://huggingface.co/spaces/nvidia/simready-central/raw/main/README.md) and the [SimReady documentation index](https://docs.omniverse.nvidia.com/simready/latest/llms.txt) are available for programmatic access.
+
+| Task | Route | Required inputs | Output |
+| --- | --- | --- | --- |
+| Find assets | [Search API](#search-api) | Task, simulator/version, and selection constraints | Candidate source URLs, suitability, and missing information |
+| Download and use an asset | [Asset consumption](#find-and-use-assets) | Selected asset/revision and local destination | Package location, root USD path, and application checks |
+| Inspect a registered collection locally | [Local library workflow](#build-a-local-library) | Submission file and workspace | `library.json`, `library.html`, and a report of missing packages or evidence |
+| Publish or update a collection | [Contribution workflow](#contribute-assets) | Source folder, destination dataset, and approved contributor account | Submission pull request URL and review status |
+
+### Asset selection and handoff
+
+For asset search and consumption tasks:
+
+1. Establish the task, simulator and version, required physical behavior, dimensions, license constraints, and download budget. Identify any inputs still needed to select an asset.
+2. Use the live API schema for search parameters. Treat relevance scores as search rankings. Verify simulation support from the asset's profile and validation or runtime test results; report constraints the search did not verify.
+3. For each selected asset, report the source dataset and URL, owner, commit hash, package identifier/version, root USD path, dimensions/units, license, profile/version, and available validation and runtime test results. Explain its fit to the task and runtime. Include evidence references and mark unavailable information as unknown.
+4. When downloading, use the registered revision and a new version-specific folder. Preserve package folder names, relative paths, materials, textures, and other dependencies.
+5. Distinguish HTTP errors and timeouts from successful searches with no matches. Report failed downloads, missing packages, and incomplete evidence. Do not infer a validation pass from catalog presence or a preview.
+6. For a consumption handoff, include the local package path, download instructions, unresolved dependencies, next action, and the application check needed to confirm the asset works for the task. If an asset has not been downloaded, state that and provide the download instructions.
+
+Example request—replace the angle-bracket placeholders:
+
+```text
+Read https://huggingface.co/spaces/nvidia/simready-central/raw/main/README.md.
+Find up to five assets for <task> in <simulator and version>.
+Apply these constraints: <dimensions, physical behavior, license, download budget>.
+Follow the README's asset selection and handoff requirements.
+Recommend a candidate, explain the tradeoffs, and report missing evidence.
+Do not download packages yet.
+```
+
+## Find and use assets
+
+Browsing and downloading public assets does not require contributor approval.
+
+1. Search the [catalog](https://huggingface.co/spaces/nvidia/simready-central) for an object or task, such as `robot gripper`, `warehouse shelving`, or `server rack`. Use the filters to narrow the results.
+2. Open an asset to inspect its preview, dimensions, profile, license, and available validation and runtime test results. Check the requirements for your simulator and use case.
+3. Download the asset and its dependencies. For a CLI command pinned to the asset revision, open the download menu and select **Download with hf**. The dialog includes installation instructions.
+4. Load the root USD in your application. Keep the package structure intact so referenced files resolve. Check scale, appearance, and the behavior required by your task, then retain the asset revision and test results with your project.
+
+Isaac Sim users can also use the [Asset Search extension](https://docs.isaacsim.omniverse.nvidia.com/6.0.0/utilities/tutorial_search_extension.html). See [Find and Use Assets](https://docs.omniverse.nvidia.com/simready/latest/simready-central.html#find-and-use-assets) for download APIs and reference-based loading.
+
+A Hugging Face `/blob/` URL opens a file-view page. Use the package download instructions or a file-resolution URL supported by your application to load the USD.
+
+## Search API
+
+Use the hosted search service to find assets from applications and agents.
+
+| Resource | URL |
+| --- | --- |
+| Service base | [https://nvidia-simready-central.hf.space](https://nvidia-simready-central.hf.space) |
+| API reference | [Interactive documentation](https://nvidia-simready-central.hf.space/docs) |
+| API schema | [openapi.json](https://nvidia-simready-central.hf.space/openapi.json) |
+
+The following Python 3 example searches for three candidates and prints their source URLs and relevance scores. It uses the standard library and does not download asset packages.
+
+```python
+import json
+from urllib.parse import urlencode
+from urllib.request import urlopen
+
+base_url = "https://nvidia-simready-central.hf.space"
+query = urlencode({"description": "robot gripper", "limit": 3})
+
+with urlopen(f"{base_url}/search?{query}", timeout=60) as response:
+    candidates = json.load(response)
+
+print(json.dumps(candidates, indent=2))
+```
+
+This public query requires no authentication and returns a JSON array. See the live schema for filters, metadata, and pagination. For Python integrations, the [`simready-search` SDK](https://pypi.org/project/simready-search/) documents source configuration and authentication for the service you connect to.
+
+### Build a local library
+
+The [public package lists](https://github.com/NVIDIA-Omniverse/simready-central/tree/main/submissions) identify registered package versions. The [index-to-library guide](https://github.com/NVIDIA-Omniverse/simready-central/blob/main/docs/index-to-library-guide.md) covers prerequisites, downloads, and generation of a local JSON library and browser page.
+
+To run the workflow with an agent:
+
+```text
+Clone https://github.com/NVIDIA-Omniverse/simready-central into a new local folder.
+Read .agents/skills/index-to-library/SKILL.md and follow its referenced guide.
+Build a local library from submissions/<namespace>/<dataset> in <workspace>.
+Before downloading, summarize the package count and estimated disk space.
+Report the library.json and library.html paths, missing packages, licenses,
+and validation or benchmark failures from the package evidence.
+```
+
+Start with a small dataset: this workflow downloads the packages. Compare the number downloaded with the submission list and report any differences.
+
+## Contribute assets
+
+Share your asset collections with developers building physical AI applications. Host the packages in your own Hugging Face dataset and submit their versioned references to SimReady Central for NVIDIA review.
+
+### Request contributor access
+
+1. Join your company's Hugging Face organization and request access on the [SimReady Central Library dataset](https://huggingface.co/datasets/nvidia/simready-central-library#get-started-as-a-contributor).
+2. Open a [Community discussion](https://huggingface.co/datasets/nvidia/simready-central-library/discussions) titled `Collaborator request: <organization>`, using the template on the dataset page.
+3. Complete the verification and company-email confirmation steps and wait for NVIDIA's decision.
+
+The submission guide, acceptance criteria, and submission skill are available to approved contributors. Contributor approval starts onboarding; individual assets undergo a separate review.
+
+### Prepare and submit assets
+
+Select a profile for your use case using the [SimReady Foundation profile workflow](https://github.com/NVIDIA/simready-foundation/blob/main/nv_core/sr_specs/docs/guides/profiles_validation_workflow.md). Follow the [OEM submission guide](https://huggingface.co/datasets/nvidia/simready-central-library/blob/main/docs/oem-asset-submission-guide.md) and [acceptance criteria](https://huggingface.co/datasets/nvidia/simready-central-library/blob/main/docs/acceptance-criteria.md) for preparation, validation, runtime tests, packaging, publication, and registration.
+
+For agent-assisted submission, install the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli), sign in with your approved account using `hf auth login`, and provide this prompt:
+
+```text
+Download the current submission skill with:
+hf download nvidia/simready-central-library .agents/skills/submit-simready-assets/SKILL.md --repo-type dataset --local-dir <folder>
+Read and follow the skill and its referenced guide.
+Submit the assets in <asset-source-folder> to SimReady Central.
+Check prerequisites and identify missing inputs first.
+Ask for confirmation before modifying source assets or making remote changes.
+Stop after opening or updating the submission pull request and report its URL.
+```
+
+Submit additions, updates, and removals through pull requests on the **SimReady Central Library dataset**. The [GitHub repository](https://github.com/NVIDIA-Omniverse/simready-central) mirrors the accepted package lists and is read-only.
+
+Automated checks and NVIDIA reviewers provide feedback on the dataset pull request. Address requested changes, track acceptance, and confirm the accepted version appears in search. Each asset's license governs its use; the [license eligibility FAQ](https://docs.omniverse.nvidia.com/simready/latest/simready-central.html#which-licenses-are-eligible) explains distribution across discovery services.
+
+## Community
+
+Share examples, request assets, and report catalog or asset issues in [this Space's Community](https://huggingface.co/spaces/nvidia/simready-central/discussions). For an issue, include the query or asset URL, revision, expected behavior, and steps to reproduce it.
+
+Use the [Library Community](https://huggingface.co/datasets/nvidia/simready-central-library/discussions) for contributor access requests and your submission pull request for review questions. Include the affected package/version and check output. For specification or validation issues, use [SimReady Foundation](https://github.com/NVIDIA/simready-foundation) and include the profile/version, runtime, and results.
+
+## Resources
+
+- [SimReady Central documentation](https://docs.omniverse.nvidia.com/simready/latest/simready-central.html): workflows, ownership, licensing, and FAQs.
+- [SimReady Foundation](https://github.com/NVIDIA/simready-foundation): specifications, profiles, and validation tools.
+- [Space software license](https://huggingface.co/spaces/nvidia/simready-central/blob/main/LICENSE) and [third-party notices](https://huggingface.co/spaces/nvidia/simready-central/blob/main/THIRD_PARTY_NOTICE.md). Asset licenses are declared by their publishers.

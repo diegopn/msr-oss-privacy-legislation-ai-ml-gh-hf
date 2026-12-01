@@ -1,0 +1,63 @@
+---
+title: OCRia-nano-1
+emoji: 📄
+colorFrom: red
+colorTo: purple
+sdk: gradio
+sdk_version: 6.32.0
+app_file: app.py
+short_description: CPU document parsing to Markdown with layout boxes
+python_version: "3.12"
+startup_duration_timeout: 30m
+---
+
+# OCRia-nano-1 — document parsing on CPU
+
+A demo of [llamaindex/OCRia-nano-1](https://huggingface.co/llamaindex/OCRia-nano-1):
+an 8.1M-parameter document-parsing pipeline (line detector → script router → four CTC
+recognizers, plus **LayoutNet** for tables and layout blocks) distilled from the 4B
+`OCRia-1` document VLM. The models run on ONNX Runtime on CPU — no GPU is involved.
+
+Upload a PDF or a photo of a page and get:
+
+- **Markdown** — headings, lists, paragraphs, Markdown tables (HTML with `colspan` /
+  `rowspan` when cells span), running headers/footers stripped by default.
+- **Annotated pages** — the rendered page with LayoutNet's layout blocks outlined, or
+  every text line boxed and coloured by OCR confidence (native PDF text-layer lines are
+  distinguished from OCR'd ones).
+- **Structured JSON** — every layout block and text line with bounding boxes, block
+  kinds and confidence.
+- **Downloadable** `.md` / `.txt` copy of the result.
+
+## How it runs here
+
+OCRia-nano-1's repository holds the model files, not a standalone inference script — the
+authors document it as running inside [LiteParse](https://github.com/run-llama/liteparse).
+This Space therefore uses the `liteparse` Python package, whose CLI/Python API renders the
+page, runs the detector, router and recognizers, merges OCR with the PDF text layer, runs
+LayoutNet and emits Markdown or JSON. On startup the app runs `models.pull("ocria-nano")`,
+which downloads the weight package from this model repo (about 58 MB, sha256-verified) and
+ONNX Runtime. It then serves on `cpu-basic` (2 vCPU / 16 GB).
+
+Measured on the example documents here: roughly 0.1–0.6 s for 1–3 pages.
+
+## Limitations
+
+- Layout quality drops on very dense multi-column scans and on charts (chart
+  understanding is the teacher model's job, not the nano pipeline's).
+- Default `dpi` is 160 for responsiveness; raise it in **Advanced settings** for small
+  print.
+- Parsing is capped at 10 pages by default (`Max pages` goes to 30). Office documents
+  (DOCX/XLSX/PPTX) are not offered here since they need LibreOffice, which this Space
+  does not install.
+
+## Licences
+
+- **OCRia-nano-1 weights**: [OCRia-nano-1 Model License](https://huggingface.co/llamaindex/OCRia-nano-1/blob/main/LICENSE),
+  based on AI Pubs Open RAIL-M — free for research, personal use, and organizations under
+  $2M revenue/funding; a commercial licence is required above those thresholds and for
+  competing document-parsing/OCR products. This demo is a non-commercial research demo.
+- **LiteParse**: Apache-2.0. **ONNX Runtime**: MIT.
+- **Example documents**: taken from the Apache-2.0 [run-llama/liteparse](https://github.com/run-llama/liteparse)
+  repository — an excerpt of Apple Inc.'s public FY2024 Form 10-K (`demo/docs`) and the
+  project's own test fixtures.

@@ -1,0 +1,125 @@
+---
+title: MinerU Document Extraction Tools
+emoji: 📚
+colorFrom: purple
+colorTo: blue
+sdk: gradio
+sdk_version: 6.28.0
+python_version: 3.12
+app_file: app.py
+pinned: true
+license: apache-2.0
+models:
+- opendatalab/MinerU-4_models_torch
+thumbnail: >-
+  https://cdn-uploads.huggingface.co/production/uploads/668f77a3b3991ac0c308a441/dsQTqtqf8SiM5oDe1FKFY.png
+short_description: Embedded MinerU document extraction demo
+fullWidth: true
+---
+
+Check out the configuration reference at https://huggingface.co/docs/hub/spaces-config-reference
+
+Paper: https://huggingface.co/papers/2409.18839
+
+## ZeroGPU runtime
+
+`app.py` launches the code in `mineru_space/`. Flash TXT and native Office/HTML/OFD
+inputs run in a CPU/PDFium sidecar; Flash OCR and all Basic PDF requests use
+ZeroGPU. The maximum is Basic, with 20 pages and a 60-second GPU parse watchdog.
+By default the Space submits GPU requests to the Hugging Face scheduler as soon
+as routing finishes. Hugging Face allocates GPU time using the visitor's quota.
+CPU/PDFium work queues in one sidecar process. To cap concurrent conversions across
+the web UI and its public Gradio API, set `MINERU_WEBUI_CONCURRENCY` to a positive
+integer. Cancellation waits for native work to finish before releasing resources.
+The same setting applies to `mineru-webui` and `mineru-kit webui`. Their managed
+Router and worker default to one conversion at a time. With `--api-url` the
+existing server schedules requests by default. An explicit `--concurrency N`
+overrides the environment and limits only that WebUI when using an external server.
+
+The Space image supplies Python 3.12. The launcher reuses that interpreter to
+create an isolated environment, installs MinerU's exact dev HEAD, verifies it,
+and activates it only after success. Failed updates keep an existing compatible
+runtime; no usable runtime means startup fails clearly. The cache defaults to
+`~/.cache/mineru-space-runtime` (`MINERU_RUNTIME_CACHE` overrides it), outside
+the checkout, and follows the Space's storage lifetime. Current and previous
+runtime manifests are retained for rollback.
+
+The root `requirements.txt` installs launcher dependencies. The Space-specific
+pins for `spaces`, `gradio`, and `torch` are in `mineru_space/runtime-requirements.txt`.
+Other dependencies, including CPU `onnxruntime`, are resolved from MinerU's
+package metadata. Table inference is fixed to CPU and inherits MinerU's default 4/1
+intra/inter-op threads. The Space does not set `MINERU_INTRA_OP_NUM_THREADS` or
+`MINERU_INTER_OP_NUM_THREADS`; explicit deployment overrides still work. Torch
+models still use CUDA and preload through ZeroGPU's emulation at startup.
+PDFium and ONNX sessions are not initialized in that parent process.
+
+`MINERU_PROFILE_STAGES=1` enables stage timings. Dispatch-to-entry time includes
+GPU scheduling and worker preparation. GPU-worker PDF rendering is serial;
+its deadline is the whole-request watchdog, not a separate render timeout.
+The GPU daemon adapts both page rendering and visual-block
+cropping, accepts the new `session` argument, and selects `legacy` rendering only
+inside that worker. The CPU sidecar keeps DocVortex's normal render sessions.
+This preserves DocVortex's native Rust computation. Startup preflight
+reports the actual native backend and checks page pixels, rotated crops and the
+MinerU render call in an isolated CPU daemon, without requesting a GPU.
+
+Startup preflight also constructs the embedded client and a real Gradio interface
+in a temporary directory, without launching a server, downloading models or requesting
+a GPU or starting the CPU sidecar. Production and preflight share `build_space_app()`.
+The adapter requires MinerU's `GradioDocumentIO` and the `document_io` argument to
+`build_gradio_app()`, including the required `prepare_source()` method returning
+`PreparedSource`. Upload preparation, image-to-PDF conversion, page metadata, page-range validation and result persistence
+are explicitly routed to the CPU sidecar; no Gradio module globals are replaced.
+The adapter uses the current capability structure without `model_output`;
+results contain Middle JSON and materialized assets, without ModelJson export.
+An incompatible client or interface prevents activation before normal startup.
+MinerU and this adapter must be upgraded together. An older environment without
+the document-operation interface is rejected, including during rollback; reverting
+across this boundary requires restoring the matching adapter and MinerU versions.
+
+The runtime fingerprint includes the adapter source. A cached environment must
+pass the current checks before reuse or rollback. GPU parse failures log the
+request ID and full traceback and return their original type and message through
+Gradio instead of only the exception class name.
+
+## Status updates
+
+The embedded client reports local/ZeroGPU queueing before dispatch. Each request
+passes a one-way pipe to its worker: only entering the parser starts the processing
+clock, and returning from the parser switches to output preparation before result
+serialization. Cancellation retains the pipe and any configured WebUI slot until
+native work finishes. The embedded client reports status directly from its workers.
+
+MinerU's WebUI sends stage changes immediately and repeats the current status once
+per second. Queue dots and the two-decimal processing clock animate independently
+in the browser. Deploy the matching MinerU WebUI changes alongside this adapter;
+verify the activated dev commit in the startup log, since bootstrap may retain the
+previous working runtime after a failed update.
+
+Run `python -m pytest tests` in an environment with MinerU and pytest installed.
+These tests cover process notification and cancellation, real daemon render
+compatibility, the complete Gradio conversion through a real CPU sidecar with
+parent-process PDFium guards, result transfer/persistence, and runtime validation/rollback.
+Real ZeroGPU scheduling still requires a deployed Space smoke test.
+
+## LLM configuration
+
+Set the Space secret `apikey` to an Alibaba Cloud Model Studio API key. Before
+starting the application, the launcher trims the key and writes the `llm_aided`
+section of MinerU's `config.yaml`. It uses `MINERU_CONFIG` when set, otherwise
+`$MINERU_HOME/config.yaml`, defaulting to `~/.mineru/config.yaml`. Other configuration
+sections are preserved, and the file is replaced atomically with mode `0600`.
+
+Both heading leveling and cross-page cell merging are enabled when the key is
+available. They use `qwen3.8-flash` at
+`https://dashscope.aliyuncs.com/compatible-mode/v1`, with `enable_thinking=false`
+and `max_concurrency=16`. A missing or blank key disables both features and
+allows ordinary parsing to continue.
+
+CPU and ZeroGPU workers load the configuration through MinerU's standard parsing
+pipeline. The launcher sets `allow_partial_title_leveling=true`, so heading leveling
+uses the selected pages, including the default first 20 pages and manual page ranges.
+Partial results carry `is_full_document=false` and source page indices. Enhancement
+time is included in parsing time and, for ZeroGPU work, the configured GPU duration.
+
+Uploaded images are converted once in the CPU sidecar before parsing. The resulting PDF is shared by the persistent PDF.js preview and the parser. PDF inputs retain their full original preview; conversion only updates overlays and navigates to the first parsed source page. WebUI consumes complete parsed assets and never re-crops missing images from the source PDF.

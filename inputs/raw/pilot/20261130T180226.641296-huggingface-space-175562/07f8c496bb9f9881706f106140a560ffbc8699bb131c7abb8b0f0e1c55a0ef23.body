@@ -1,0 +1,76 @@
+---
+title: Change Clothes in a Video (by prompt)
+emoji: 👕
+colorFrom: blue
+colorTo: red
+sdk: gradio
+sdk_version: 5.44.1
+app_file: app.py
+pinned: false
+license: apache-2.0
+short_description: Change a person's clothing in a video from a text prompt
+hardware: zero-gpu-xlarge
+---
+
+# Video-to-video clothing editor (Wan2.1-VACE, ZeroGPU free 300s/day)
+
+**Identity:** send the whole clip in **one generate** (up to 10s). Independent
+2s chunks re-roll tattoos, breasts, and body every cut. If you must split for
+1080p, pass the **same reference image** (API output 2) into every later chunk.
+
+Split / merge: **[video-chunker](https://huggingface.co/spaces/kulkas2pintu/video-chunker)**
+
+- **≤10s one shot** → **1280px / 720p**, locked appearance
+- **2s** chunk → **1920px / 1080p** (only with a shared reference image)
+
+Describe a new outfit in the prompt. A reference frame is edited first, then
+VACE copies that look onto clothing regions while keeping face and motion.
+
+This Space uses a remote frame editor plus Wan VACE on ZeroGPU. FREE 300s/day.
+
+## Pipeline
+
+1. Upload a video
+2. YOLOv8-pose finds the frame with the clearest full-body view
+3. **FireRed** (local) edits that frame using your prompt
+4. **Wan 2.2** (local) animates using the original video + edited image
+
+## Inference cost (per call)
+
+| Model | GPU duration reserved |
+|---|---|
+| FireRed | 60s |
+| Wan 2.2 (Low Res, ≤5s video) | ≤290s (hard-capped under 5 min) |
+| Wan 2.2 (Medium Res, ≤5s video) | ≤290s (hard-capped under 5 min) |
+
+The Wan 2.2 GPU reservation is capped just under 5 minutes, so a single
+animation call can never exceed that wall-clock bound.
+
+## Boot / first-call setup
+
+The heavy one-time setup now runs on **CPU at import time**, before any GPU
+call — so it no longer eats (and gets killed by) the GPU time budget:
+- FireRed/Qwen-Image-Edit weights (~10 GB) — prefetched in `firered_engine`
+- Wan 2.2 Animate 14B weights (~28 GB) — downloaded in `wan_engine`
+- SAM2 weights (~200 MB)
+- flash-attn compiled from source (~5 min; non-fatal — falls back to PyTorch
+  SDPA if it fails)
+
+The first generation after a cold container therefore takes ~10-15 min of
+one-time setup; every call after that is fast and finishes under 5 minutes.
+
+## Requirements
+
+- **HF PRO + ZeroGPU xlarge** strongly recommended. Free-tier ZeroGPU may
+  not have enough VRAM for the Wan 2.2 model (~24 GB peak).
+- `MAX_VIDEO_SECONDS` env var caps input duration (default: **10**). Longer
+  inputs are rejected (not silent-trimmed). Independent 2s V2V chunks re-roll
+  appearance — prefer one shot, or reuse the returned reference image.
+
+## Credits
+
+- FireRed: [FireRedTeam/FireRed-Image-Edit-1.1](https://huggingface.co/FireRedTeam/FireRed-Image-Edit-1.1) ·
+  parent Space [kulkas2pintu/FireRed-Image-Edit-1.0-Fast](https://huggingface.co/spaces/kulkas2pintu/FireRed-Image-Edit-1.0-Fast)
+- Wan 2.2: [Wan-AI/Wan2.2-Animate-14B](https://huggingface.co/Wan-AI/Wan2.2-Animate-14B) ·
+  parent Space [alexnasa/Wan2.2-Animate-ZEROGPU](https://huggingface.co/spaces/alexnasa/Wan2.2-Animate-ZEROGPU)
+- SAM2: [alexnasa/sam2_C_cpu](https://huggingface.co/alexnasa/sam2_C_cpu)

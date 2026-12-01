@@ -1,0 +1,110 @@
+---
+title: Meeting Transcript
+emoji: 📝
+colorFrom: gray
+colorTo: blue
+sdk: static
+app_build_command: npm run build
+app_file: dist/index.html
+pinned: false
+license: apache-2.0
+short_description: 브라우저 안에서 회의를 전사하고 요약합니다
+models:
+  - onnx-community/gemma-4-E2B-it-ONNX
+  - onnx-community/gemma-4-E2B-it-qat-mobile-ONNX
+  - onnx-community/gemma-4-E4B-it-ONNX
+  - onnx-community/gemma-4-E4B-it-qat-mobile-ONNX
+  - onnx-community/silero-vad
+---
+
+# Meeting Transcript
+
+한국어 회의를 브라우저에서 실시간으로 전사하고, 버튼을 누르면 요약과 회의 정리를 만듭니다.
+서버가 없습니다. 음성 인식과 요약은 모두 방문자 기기의 WebGPU에서 돌고, 음성과 전사는 기기 밖으로 나가지 않습니다.
+
+## 쓰는 법
+
+1. 데스크톱 Chrome 또는 Edge 최신 버전에서 엽니다. WebGPU가 필요합니다.
+2. 아래쪽에서 소리를 받을 곳을 고릅니다. 마이크, 온라인 회의가 열린 탭의 오디오, 또는 둘 다입니다.
+3. 녹음 버튼을 누릅니다. 처음에는 모델(기본 3.4 GB)을 내려받고, 다음부터는 브라우저에 저장된 모델을 바로 엽니다.
+4. 말이 끊길 때마다 한 발화씩 전사됩니다.
+5. 오른쪽의 요약 버튼을 누르면 요약, 결정 사항, 할 일, 미결 사항이 나옵니다. 항목마다 근거가 된 발화 번호가 붙고, 번호를 누르면 그 발화로 이동해 녹음을 재생합니다.
+
+화면 테마는 시스템 설정을 따르고, 설정 메뉴에서 라이트나 다크로 고정할 수 있습니다.
+
+노트와 녹음은 이 브라우저의 IndexedDB에 저장됩니다. 탭을 닫아도 남고, 다른 기기와는 공유되지 않습니다.
+
+## 구성
+
+| 단계 | 모델 | 실행 |
+| --- | --- | --- |
+| 말소리 구간 검출 | [onnx-community/silero-vad](https://huggingface.co/onnx-community/silero-vad) | WASM |
+| 전사와 요약 | [Gemma 4 ONNX 모음](https://huggingface.co/collections/onnx-community/gemma-4-onnx)의 모델 하나 | WebGPU |
+
+Gemma 4 E2B와 E4B는 음성을 직접 입력으로 받습니다. 그래서 모델 하나를 한 번만 올려 전사와 요약에 함께 씁니다.
+설정 메뉴에서 모음의 네 모델 중 하나를 고를 수 있습니다.
+
+- `src/engine/` 캡처, 구간 검출, 인식, 요약. 화면과 측정 페이지가 같은 코드를 씁니다.
+- `src/ui/` 화면.
+- `src/bench/`, `bench.html` 방문자 기기에서 정확도와 속도를 다시 재는 페이지.
+- `eval/` Playwright로 Chrome의 가짜 마이크에 WAV를 재생해 재는 측정 장치. `eval/results/`에 결과가 쌓입니다.
+
+## 말이 없을 때 글이 올라오지 않게 하는 장치
+
+말이 아닌 소리가 인식 모델까지 가면 모델이 문장을 지어냅니다. 세 곳에서 막고, 버릴 때마다 이유를 브라우저 콘솔에 `[drop] 이유 …`로 남깁니다.
+
+| 단계 | 버리는 조건 | 콘솔의 이유 |
+| --- | --- | --- |
+| 구간 검출 | 말소리 길이가 0.25초 미만 | `length` |
+| 구간 검출 | 구간의 평균 말소리 확률이 0.45 미만 (기침, 웃음, 재채기) | `confidence` |
+| 구간 검출 | 평균 음량이 하한 미만 (기본은 꺼짐) | `level` |
+| 인식 결과 | 절반 넘게 같은 구절의 반복 | `repetition` |
+| 인식 결과 | 빈 결과, 또는 모델이 말이 없다고 답함 | `no-speech` |
+| 인식 결과 | 토큰 한도를 다 쓰고도 끝나지 않음 (그 길이의 음성에 담길 수 없는 양) | `overrun` |
+| 인식 결과 | AI가 자기를 소개하며 도움을 제안하는 문장 | `assistant-reply` |
+
+Gemma의 출력 길이는 음성 1초당 12토큰에 8토큰을 더한 만큼으로 제한하고, 10토큰짜리 구절이 그대로 반복되지 못하게 합니다.
+실제 발화 394건 중 이 한도의 57%를 넘긴 것은 없었습니다. 그래서 한도를 다 쓴 출력은 전사가 아니라고 보고 버립니다.
+
+Gemma는 대화 모델이라 들은 말을 받아쓰지 않고 대답해 버릴 때가 있습니다. mobile 모델(2비트 양자화)에서 자주 보고되어, mobile 모델에는 "대답하지 말고 받아쓰기만 하라"와 "말이 없으면 표식만 내라"는 지시를 기본으로 넣습니다. 이 지시의 효과는 아직 모델로 재지 못했습니다.
+
+값은 주소 뒤에 붙여 바꿔 볼 수 있습니다. 다시 빌드하지 않아도 됩니다.
+
+| 주소 뒤에 붙이는 값 | 뜻 |
+| --- | --- |
+| `?minSpeechMs=400` | 말소리 최소 길이(ms) |
+| `?minMeanProb=0.5` 또는 `off` | 평균 말소리 확률 하한 |
+| `?threshold=0.6` | 말소리 시작 확률 |
+| `?minRmsDb=-50` 또는 `off` | 평균 음량 하한(dBFS) |
+| `?strictPrompt=1` 또는 `0` | 들은 말에 대답하지 말고 받아쓰기만 하라는 지시. mobile 모델은 기본 켜짐, 나머지는 꺼짐 |
+| `?noSpeechExit=1` 또는 `0` | 말이 없으면 표식만 내도록 모델에 지시. mobile 모델은 기본 켜짐, 나머지는 꺼짐 |
+| `?noRepeat=0` | 구절 반복 금지 끄기 |
+
+설정 메뉴의 "잡음 억제와 자동 음량"은 브라우저의 마이크 처리를 켭니다. 기본은 꺼짐입니다.
+
+조합별 숫자는 `npm run vad-sweep`으로 다시 냅니다. 아무도 말하지 않는 방을 앱으로 녹음해 내보낸 WAV를 `eval/fixtures/room.wav`로 두면 그 녹음으로도 셉니다.
+
+## 개발
+
+```sh
+npm install
+npm run dev        # http://localhost:5173
+npm run build      # dist/
+npm run fixtures   # 측정용 음성 스트림 생성 (FLEURS 한국어를 eval/fixtures/raw 에 받아 둔 뒤)
+npm test           # 인식 결과 검사(반복, 말 없음) 테스트
+npm run vad-sweep  # 구간 검출 설정 조합별 표
+npm run eval -- --mode live --source mic --model gemma-4-e2b --fixture fleurs-heldout
+```
+
+## 한계
+
+- 측정에 쓴 음성은 FLEURS 한국어 낭독과 합성 음성 회의입니다. 실제 회의 녹음으로 잰 숫자가 아닙니다.
+- 한 발화는 최대 28초로 잘립니다. 모델의 음성 입력 한도가 30초이기 때문입니다.
+- 화자 구분은 하지 않습니다.
+- 요약은 작은 모델이 씁니다. 근거 발화 번호를 눌러 확인해 주세요.
+
+## 라이선스와 출처
+
+코드는 Apache 2.0입니다. Gemma 4는 Google DeepMind의 모델이고, Silero VAD는 MIT 라이선스입니다.
+측정 페이지에 포함된 시험 음성은 [FLEURS](https://huggingface.co/datasets/google/fleurs) 한국어 테스트 세트의 일부(CC BY 4.0)입니다.
+구조는 [google-gemma/gemma-translator](https://github.com/google-gemma/gemma-translator)에서 출발했습니다.

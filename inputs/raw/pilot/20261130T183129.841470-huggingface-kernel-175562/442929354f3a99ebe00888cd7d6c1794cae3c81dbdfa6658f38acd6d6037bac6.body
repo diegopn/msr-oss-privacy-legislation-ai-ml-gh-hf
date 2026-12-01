@@ -1,0 +1,116 @@
+---
+license: apache-2.0
+library_name: kernels
+tags:
+  - kernel
+  - neuron
+  - nki
+  - trainium
+  - trn2
+  - layernorm
+  - bert
+  - roberta
+---
+
+# post-ln-layernorm-neuron
+
+A residual add + LayerNorm NKI kernel for **post-LN transformer encoders** (BERT, RoBERTa, XLM-R,
+DistilBERT, NewBERT, ...) on AWS Trainium2 with PyTorch Native (`torch.compile(backend="neuron")`).
+
+Stock PyTorch Native lowers `nn.LayerNorm` with generic Vector-engine reductions. This kernel computes the
+statistics with the Vector engine's `bn_stats` / `bn_aggr` instructions and does the residual add and the
+`+ beta` on the DMA engines, so each `LayerNorm(x + residual)` site costs roughly half as much.
+
+## Usage
+
+```python
+import os
+os.environ.setdefault("NEURON_LOGICAL_NC_CONFIG", "2")   # read once, when the kernel is imported
+
+import torch
+from kernels import get_kernel
+from transformers import AutoModel
+
+pln = get_kernel("jburtoft/post-ln-layernorm-neuron", version=1, trust_remote_code=True)
+
+model = AutoModel.from_pretrained("bert-base-uncased").eval().to(torch.bfloat16)
+print(pln.patch_post_ln(model))        # 25 LayerNorm sites for a 12-layer BERT (2 per layer + embeddings)
+model = torch.compile(model.to("neuron"), backend="neuron", dynamic=False)
+```
+
+With Transformers 4.x (which pins `huggingface_hub < 1.0`), use `kernels==0.12.3` and
+`get_local_kernel(Path("<clone of this repo>"), "post_ln_layernorm_neuron")` instead.
+
+`patch_post_ln(model)` rewrites, in place:
+
+* BERT-family `*SelfOutput` / `*Output` modules (`dense` -> `dropout` -> `LayerNorm(h + input)`): BERT,
+  RoBERTa, XLM-R and other models that reuse these modules;
+* DistilBERT `TransformerBlock` (`sa_layer_norm`, `output_layer_norm`);
+* NewBERT (Alibaba-NLP gte) `NewLayer` (`attn_ln`, `mlp_ln`);
+* every `*Embeddings.LayerNorm` (no residual), unless `embeddings=False`.
+
+`NeuronLayerNorm(ln)` is a drop-in for any `nn.LayerNorm(H)` with `forward(x)` or `forward(x, residual)`.
+
+## Performance (trn2.3xlarge, one logical core)
+
+Measured 2026-10 on PyTorch Native Beta 6 (torch 2.13.0, torch-neuronx 2.13.3, NKI 0.7.0b1). "Stock" is
+the same model compiled with `torch.compile(backend="neuron")` without the kernel, in the same container.
+
+**Per LayerNorm site** (12 chained `LayerNorm(x + r)` sites in one graph, 8192 rows, microseconds per site):
+
+| Input | LNC=2 stock | LNC=2 kernel | LNC=1 stock | LNC=1 kernel |
+|---|---|---|---|---|
+| bf16, H = 768 | 211 | **136** (1.55x) | 424 | **220** (1.93x) |
+| bf16, H = 1024 | 276 | **177** (1.56x) | 501 | **291** (1.72x) |
+| fp32, H = 768 (4096 rows, 1 site) | 294 | **274** (1.07x) | 399 | **318** (1.26x) |
+
+**Whole model** (bf16, ms per batch, median):
+
+| Model | L x batch | LNC=2 stock | LNC=2 kernel | LNC=1 stock | LNC=1 kernel |
+|---|---|---|---|---|---|
+| bert-base-uncased | 128 x 32 | 27.2 | **25.2** (1.08x) | 47.2 | **44.3** (1.07x) |
+| bert-base-uncased | 512 x 16 | 55.5 | **53.1** (1.05x) | 109.3 | **102.4** (1.07x) |
+| roberta-base | 128 x 32 | 26.9 | **24.9** (1.08x) | 46.2 | **44.1** (1.05x) |
+| roberta-base | 512 x 16 | 55.5 | **53.1** (1.05x) | 108.5 | **102.2** (1.06x) |
+| distilbert-base-uncased | 128 x 32 | 12.5 | **12.3** (1.02x) | 23.7 | **23.0** (1.03x) |
+| distilbert-base-uncased | 512 x 16 | 29.6 | **27.0** (1.10x) | 55.6 | **52.0** (1.07x) |
+| xlm-roberta-base | 128 x 32 | 26.8 | **25.2** (1.07x) | 46.1 | **44.7** (1.03x) |
+| xlm-roberta-base | 512 x 16 | 55.6 | **52.8** (1.05x) | 108.5 | **102.4** (1.06x) |
+
+LayerNorm is a small share of an encoder's time, so the whole-model gain is 2-10%. At 256 x 32 the gain
+is 1-5%.
+
+## Accuracy
+
+Last hidden state of the bf16 model on device vs the fp32 model on CPU (rel_l2 over non-padded tokens, 32
+real-text inputs per shape):
+
+| Model | Stock bf16 | With the kernel |
+|---|---|---|
+| bert-base-uncased | 0.0140-0.0180 | 0.0150-0.0165 |
+| roberta-base | 0.0145-0.0231 | 0.0132-0.0223 |
+| distilbert-base-uncased | 0.0112-0.0117 | 0.0112-0.0116 |
+| xlm-roberta-base | 0.0066-0.0077 | 0.0081-0.0093 |
+
+The mean is in fp32 and `(x - mean) * gamma` is kept in fp32; the output is in the input dtype. On
+xlm-roberta-base the result is slightly further from fp32 than stock bf16 (CLS-token cosine against fp32
+0.99989, stock 0.99995). Across all four models and shapes the lowest CLS-token cosine was 0.99971 with the
+kernel and 0.99972 for stock.
+
+## Constraints
+
+* Inference only. LayerNorm over the last dimension with an elementwise affine (weight and bias).
+* bf16 or fp32 inputs; `x` and `residual` must have the same dtype (otherwise the stock path is used).
+* Any hidden size and any number of rows.
+* Set `NEURON_LOGICAL_NC_CONFIG` before importing.
+
+## Tests
+
+`pytest -m sim` runs the kernel under `nki.simulate` against NumPy (13 shapes: ragged rows, LNC 1/2, odd
+H, fp32) and `patch_post_ln` end to end on 2-layer BERT, RoBERTa, DistilBERT and XLM-R models.
+`tests/bench_device.py` is the on-device A/B used for the tables above. A simulator pass is not device
+evidence.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

@@ -1,0 +1,136 @@
+---
+title: Horizon MiniMax Studio
+emoji: 🎥
+colorFrom: yellow
+colorTo: gray
+sdk: gradio
+sdk_version: 6.20.0
+python_version: "3.12"
+app_file: app.py
+pinned: true
+short_description: High-quality video, LoRAs & powerful editing tools
+suggested_hardware: zero-a10g
+tags:
+  - video-generation
+  - text-to-video
+  - image-to-video
+  - audio-video-generation
+  - video-editing
+  - lora
+  - video-upscaling
+  - frame-interpolation
+  - zerogpu
+---
+
+# Horizon MiniMax Studio
+
+A video and sound workspace powered by **MiniMax-H3 Turbo**, with a free launch period followed by separate Horizon paid access and a complete **Pro Post-Production & Storyboarding Suite**.
+
+> [!NOTE]  
+> **Distributed ZeroGPU Architecture**: MiniMax-H3 (~196 GiB bf16) exceeds Hugging Face's 150 GB per-Space disk limit. To avoid quality-degrading NVFP4/FP8 quantization, the pipeline is split across two coordinated Spaces:
+> - **Conditioner Space**: [`qwen3vl-conditioner`](https://huggingface.co/spaces/vml12/qwen3vl-conditioner) (Text/Vision encoding, ~62 GiB bf16)
+> - **Denoising Space** (This Space): Transformer & VAEs (~72 GiB bf16)
+
+---
+
+## Launch access, teaser tier, and paid keys
+
+See [MONETIZATION.md](MONETIZATION.md) for the 15-day launch deadline, configurable $18 checkout, default free-preview mode (`HORIZON_TEASER_FREE=1`), separate Horizon keys, and Space settings.
+
+## Key Features
+
+Free visitors receive a fixed **5-second silent preview** on fast canvases. Video
+and audio tools remain visible and require a validated Pro key. Pro users can
+choose longer durations and export the generated soundtrack.
+
+**Horizon Turbo** uses the reference Space's fixed six-step sampler. Its adapter is
+validated and merged on CPU at startup, before the transformer is prepared for
+ZeroGPU. Video and audio decoders retain FP32 precision. Additional creative
+adapters are prepared on CPU and can be combined with Horizon Turbo.
+
+Configure the source through the Space secrets `H3_GENERATION_REPO`,
+`H3_GENERATION_REVISION` (an immutable commit), and `HF_TOKEN` with read access.
+The source identity is excluded from studio labels and API configuration.
+
+**Shot settings → Reduce duration (seconds)** adjusts the GPU reservation.
+The field is hidden and disabled for free previews, which use zero reduction.
+For Pro users, the default reduction is **50 seconds when the requested video
+duration is above 8 seconds**, and **0 seconds at 8 seconds or below**. Canvas,
+steps, keyframes and creative adapters do not change this default.
+Manual adjustments accept 0–50 whole seconds. Larger manual reductions can cause
+a GPU timeout.
+
+**Randomize seed** is enabled by default for all users. Each generation updates
+the displayed seed within 0–2147483647. Uncheck it to reuse a manual seed.
+
+- 🎬 **Multi-Shot Scene Chaining & Storyboard Stitcher**: One-click **Extend Scene (Last Frame → First Frame)**, live frame grabbers (`→ First` / `→ Last`), 6 keyframe framing modes (`center`, `pad`, `top`, `bottom`, `left`, `right`), and a CPU **Multi-Clip Storyboard Stitcher** supporting 2–6 clips with `cut`, `fade`, `wipeleft`, `wiperight`, and `circleopen` transitions.
+- 🎵 **Audio Mastering, Stems & Custom Soundtrack Mix**: Download standalone **WAV (48 kHz lossless)** or **M4A** stems, apply 5 one-click CPU mastering chains (`cinema_bass`, `dialogue_clarity`, `spatial_wide`, `loudnorm`, `denoise_warm`), or upload external audio to **Mix**, **Replace**, or **Auto-Duck** the generated soundtrack without re-encoding video.
+- ✨ **Pro Finishing & 9 Film Emulation Grades**: CPU **1.5× Super-Resolution (up to 1080p Lanczos + Unsharp)**, **48/60 fps Motion Interpolation**, **0.5× Cinema Slow-Motion** with pitch-kept audio, and 9 bundled 3D LUTs (`warm`, `cool`, `vintage`, `cinematic`, `kodak2383`, `teal_orange`, `noir`, `cyberpunk`, `halation`).
+- 💾 **Persistent Key & IndexedDB Session Gallery**: Validated Horizon keys are remembered in `localStorage` and recent clips persist across tab reloads via browser `IndexedDB`.
+
+---
+
+## Space Architecture Split
+
+| Space | Components | Storage | GPU Memory |
+| :--- | :--- | :---: | :---: |
+| **Conditioner** ([`qwen3vl-conditioner`](https://huggingface.co/spaces/vml12/qwen3vl-conditioner)) | `text_encoder`, `tokenizer`, `processor` | 66.7 GB | 62.15 GiB bf16 |
+| **Generator** (This Space) | `transformer`, `vae`, `audio_vae` | 77.3 GB | 72.16 GiB bf16 |
+
+### Performance Benchmarks (RTX PRO 6000 Blackwell)
+
+| Resolution | Steps | Speed (AoTI) | Total Generation Time |
+| :---: | :---: | :---: | :---: |
+| 544 × 960 | 6 steps | ~3.58 s/step | ~22s |
+| 640 × 1152 | 6 steps | ~5.88 s/step | ~35s |
+| 768 × 1344 | 6 steps | ~9.73 s/step | ~58s |
+
+---
+
+## Batch generation, LoRA A/B comparison, and GIF export
+
+- Choose **Horizon Turbo** for its fixed six-step schedule and 5–14 second requests, or **Base model** for adjustable steps and 2–14 second requests.
+- Choose one **Creative LoRA** and set its strength from 0 to 2. Both models support creative adapters.
+- Set `HF_TOKEN` to a token with read access to the adapter repository. `H3_ADDITIONAL_LORA_REPO` and `H3_ADDITIONAL_LORAS` configure the creative catalog. Downloads and preparation finish before the GPU reservation.
+- Choose **Variations per batch** (1–4) or compare both generation models with the same seed. Each batch conditions its prompt once and books GPU time per clip.
+- Select a clip and click **Export GIF** (320/480/720 px, 8/10/15 fps). GIF encoding runs on CPU.
+- APIs
+  - `/generate` accepts `lora="turbo"` (default) or `lora="off"` for the base model. Turbo always uses six steps.
+  - `/generate_batch` streams `(video, report, refined_prompt, seed, index)`. Use `compare_loras="turbo,off"` or `"all"` to compare both models. Both endpoints accept `additional_lora`, `additional_strength`, and `crop_mode`.
+  - `/export_gif`: CPU GIF export (`video_name`, `fps`, `width`).
+  - `/extract_frame`: extracts `first`, `last`, or `custom` timestamp frame as PNG for scene continuation.
+  - `/extract_audio`: exports stereo soundtrack as `wav`, `m4a`, or `mp3`.
+  - `/mix_audio`: mixes, replaces, or ducks soundtrack with an uploaded audio file (`mode` in `mix`, `replace`, `duck`).
+  - `/stitch_videos`: merges 2–6 Horizon clips with normalized canvas and audio (`transition` in `cut`, `fade`, `wipeleft`, `wiperight`, `circleopen`).
+
+Local checks: `PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests -v`.
+
+## CPU video & audio editing (`/edit_video`)
+
+Select a gallery clip to open **Edit & Master this clip**. Every edit creates a new downloadable MP4 and gallery entry while keeping the original:
+
+- **Pro Super-Resolution (`operation="upscale"`)**: 1.5× Lanczos upscale + adaptive unsharp masking up to 1080p HD.
+- **Smooth Motion Interpolation (`operation="interpolate"`)**: frame-blended 48 fps or 60 fps output (`target_fps=48` or `60`).
+- **Cinema Slow-Motion (`operation="slowmo"`)**: 0.5× half-speed 48 fps slow-motion with pitch-corrected audio (`atempo=0.5`).
+- **Audio Mastering (`operation="audio_master"`)**: applies `cinema_bass`, `dialogue_clarity`, `spatial_wide`, `loudnorm`, or `denoise_warm` while copying video bit-for-bit (`-c:v copy`).
+- **Trim video (`operation="trim"`)**: enter start/end seconds and export trimmed MP4 with matching audio.
+- **Reverse video (`operation="reverse"`)**: turnaround time and 1–10 alternating passes with forward segment audio.
+- **Loop a segment (`operation="segment_loop"`)**: start/end seconds and repeat count (1–10), with optional `append_original`.
+- **Color grades (`operation="grade"`)**: 4 core LUTs (`warm`, `cool`, `vintage`, `cinematic`) + 5 Pro Film Emulation LUTs (`kodak2383`, `teal_orange`, `noir`, `cyberpunk`, `halation`).
+- **Letterbox (`operation="letterbox"`)**: `2.39:1` or `2.35:1` cinema bars.
+
+---
+
+## Credits & Dependencies
+
+- **Base Weights**: [`MiniMaxAI/MiniMax-H3`](https://huggingface.co/MiniMaxAI/MiniMax-H3)
+- **AoTI Artifacts**: [`multimodalart/minimax-h3-aoti`](https://huggingface.co/multimodalart/minimax-h3-aoti)
+- **Diffusers Integration**: [huggingface/diffusers#14371](https://github.com/huggingface/diffusers/pull/14371)
+
+## Request a 24-hour Pro trial
+
+The purchase panel links to Horizon's ERP trial request form. One trial is available
+per email. Temporary `HZN-DEMO-…` keys unlock Pro features until the emailed UTC
+expiry, 24 hours from issuance. Trial expiry is checked by ERP on privileged
+requests and by the browser countdown. Saved trial keys retain their original
+expiry across reloads. The permanent purchase option stays visible during a trial.

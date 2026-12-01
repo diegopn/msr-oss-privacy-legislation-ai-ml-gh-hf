@@ -1,0 +1,318 @@
+---
+license: apache-2.0
+library_name: kernels
+tags:
+- kernel
+- neuron
+- trainium
+- kda
+- linear-attention
+- fla-core
+- training
+- backward
+---
+
+# kda-neuron-kernels
+
+**Neuron NKI kernels for KDA (Kimi Delta Attention) linear attention** ([Kimi Linear, arXiv:2510.26692](https://arxiv.org/abs/2510.26692)).
+
+Model-agnostic implementation of the KDA algorithm described in the
+[flash-linear-attention (fla-core) library](https://github.com/fla-org/flash-linear-attention).
+Compatible with any HuggingFace Transformers model whose attention layer follows
+the KDA algorithm. Runs on AWS Trainium (trn2) under PyTorch Native.
+
+This is a `kernel`-type repository (build variant `torch-neuron`, backend `neuron`).
+Load it with the [`kernels`](https://github.com/huggingface/kernels) library on a
+Trainium machine:
+
+```python
+from kernels import get_kernel
+# Recommended: pin the stable major version (currently the latest).
+k = get_kernel("jburtoft/kda-neuron-kernels", version=3, trust_remote_code=True)
+# Or always track the latest published kernels:
+# k = get_kernel("jburtoft/kda-neuron-kernels", revision="main", trust_remote_code=True)
+# k.kda_chunk_step_exact(...), k.kda_chunk_step_exact_bwd(...), k.kda_recurrent_fwd(...), etc.
+```
+
+> `get_kernel` requires either `version=` or `revision=` — there is no zero-arg
+> default (this is a `kernels`-library requirement, not a repo setting). `version=3`
+> is the current latest major version; `revision="main"` always tracks the newest
+> published tree. Both resolve to the same content today.
+
+**Runtime requirement:** load this from a **PyTorch Native for AWS Trainium**
+environment, where `torch.neuron` is registered. If `torch` is a CUDA-tagged build
+(for example the vLLM-Neuron venv on the Neuron DLAMI), `import libtorch_neuronx_lite`
+**before** `get_kernel(...)` so `kernels` selects the `torch-neuron` variant.
+Otherwise it refuses with *"backend (neuron) does not match system backend (cuda)"*.
+Verify with `python -c "from kernels.backends import _backend; print(_backend().name)"`
+→ `neuron`.
+
+## What this package provides
+
+### Inference (forward)
+
+- **`kda_recurrent_fwd(q, k, v, g, beta)`** — decode / token-generation per-token
+  recurrence. One (batch, head) invocation processes `S` tokens sequentially.
+- **`kda_recurrent_fwd_state(q, k, v, g, beta)`** — same, and also returns the final
+  recurrent state for prefill→decode hand-off.
+- **`kda_chunk_step(q, k, v, beta, g_cumsum, g_last, state_in)`** — prefill per-chunk
+  step. Processes one 128-token chunk given the state from the previous chunk. Uses a
+  scalar-mean decay approximation for the intra-chunk term — **see the warning below**.
+- **`kda_chunk_step_exact(q, k, v, beta, g, state_in)`** — numerically exact
+  per-channel prefill (sub-chunk + WY reformulation). Use this when the model's gate
+  decay is non-trivial (see warning below). ~1.3× the latency of `kda_chunk_step`.
+- **`kda_chunk_step_exact_multihead(q, k, v, beta, g, state_in)`** — head-interleaved
+  exact prefill over `NV` heads (`[NV, C, dk]` shapes).
+ - **`kda_decode_batch(q, k, v, g, beta, state_in)`** — batched multi-(request, head)
+   decode; advances all `B*nv` items one token in a single call. Shapes `[B, nv, dk]`.
+   9.4-19.5× faster than one launch per item. **But** on the tested build a `torch.compile`d
+   plain-PyTorch batched step (three `einsum`s, below) is 1.8-6.6× faster than this kernel at
+   B=1-32 × 32 heads; prefer that when your decode step is a static batched function.
+ - **`kda_chunk_step_exact_bwd(q, k, v, beta, g, state_in, d_output, dS_final)`** —
+   exact chunked BACKWARD (gradient of `kda_chunk_step_exact`). Returns
+   `dq, dk, dv, dg, dbeta, dstate_in`, matching fla-core autograd at **cos_sim 1.0
+   for all five gradients in every gate regime** (g = 0.01…2.0). Pair this with
+   `kda_chunk_step_exact` for training. The older approximate chunked backward has
+   a broken `dg` (cos_sim ≈ 0.09 in ALL regimes) and NaNs at large decay.
+
+### Training (differentiable, `loss.backward()`-ready)
+
+- **`kda_recurrent(q, k, v, g, beta, initial_state=None)`** → `(output, final_state)`.
+  Differentiable; routes through the NKI recurrent backward. Requires zero
+  `initial_state`.
+- **`kda_chunked(q, k, v, g, beta, initial_state=None)`** → `(output, final_state)`.
+  Differentiable; loops chunks in Python around the single-chunk kernels. Supports
+  state carry-over across chunks.
+- **`kda_chunked_fused(q, k, v, g, beta, initial_state=None)`** → `(output, final_state)`.
+  Same numerics as `kda_chunked`, but processes all chunks in one NKI launch per
+  direction. Faster on multi-chunk sequences. **Its `dg` is not the exact gradient** (cos
+  0.60-0.73 vs exact, even at g=0.01; see the warning below). For exact training use
+  `kda_recurrent`, or `kda_chunk_step_exact` + `kda_chunk_step_exact_bwd`.
+ - Raw kernels also exported: `kda_recurrent_fwd_v2`, `kda_chunk_step_v2`,
+   `kda_recurrent_bwd`, `kda_chunk_bwd`, `kda_fused_chunked_fwd`, `kda_fused_chunked_bwd`.
+ - **`kda_recurrent_bwd_batched(q, k, v, g, beta, state_stack, d_output, dS_final)`**
+   — batched recurrent backward over all `B*nv` (request, head) items in one launch
+   (flat work list + ping-pong state). Use from ~16 items: 0.80× at 4 items, 0.84× at 8,
+   1.40× at 16, 1.33× at 32 vs a per-(b,h) loop (S=8). All six
+   gradients bit-match the single-item `kda_recurrent_bwd`.
+
+## Requirements
+
+- **Hardware**: AWS Trainium (tested on trn2.3xlarge).
+- **SDK / runtime**: PyTorch Native (`device="neuron"`). Tested: torch 2.13.0 / torch-neuronx 2.13.3 / neuronx-cc 2.0.404056 / NKI 0.7.0b1.
+- **NKI** ≥ 0.4.0.
+- **`kernels`** ≥ 0.17 (to load via `get_kernel`).
+- **`transformers`** with `KernelConfig` support, if using the `KernelConfig` path.
+
+## Usage
+
+### Inference — direct kernel calls
+
+```python
+import torch
+import torch.nn.functional as F
+from kda_neuron_kernels.build.torch_neuron import kda_chunk_step_exact
+
+# Prefill one 128-token chunk for a single (batch, head) slice.
+S, Dk = 128, 128
+q_raw = torch.randn(S, Dk)
+k_raw = torch.randn(S, Dk)
+v     = torch.randn(S, Dk)
+g     = -torch.rand(S, Dk) * 0.01   # per-channel log-decay (negative)
+beta  = torch.rand(S)               # per-token scalar
+
+# Caller preprocessing (fla-core convention): L2-norm q, k and scale q by 1/sqrt(Dk).
+q = F.normalize(q_raw, p=2, dim=-1) * (Dk ** -0.5)
+k = F.normalize(k_raw, p=2, dim=-1)
+beta_bc = beta.unsqueeze(-1).expand(S, Dk).contiguous()
+
+state = torch.zeros(Dk, Dk, dtype=torch.float32).to("neuron")
+chunk_out, state = kda_chunk_step_exact(
+    q.to("neuron"), k.to("neuron"), v.to("neuron"),
+    beta_bc.to("neuron"), g.to("neuron"), state,
+)
+# chunk_out: (128, 128) per-token output; state: (128, 128) carries to the next chunk.
+```
+
+See `tests/example_usage.py` for a fully-worked example.
+
+### Training
+
+```python
+import torch, torch.nn.functional as F
+from kda_neuron_kernels.build.torch_neuron import kda_chunked_fused
+
+S, D = 256, 128   # S must be divisible by 128
+q = F.normalize(torch.randn(S, D), p=2, dim=-1) * (D ** -0.5)
+k = F.normalize(torch.randn(S, D), p=2, dim=-1)
+v = torch.randn(S, D) * 0.3
+g = -torch.rand(S, D) * 0.01                                    # per-channel log-decay
+beta = (torch.rand(S, 1) - 0.5 + 1.0).expand(S, D).contiguous()  # per-token scalar bcast
+for t in (q, k, v, g, beta):
+    t.requires_grad_(True)
+
+out, final_state = kda_chunked_fused(q, k, v, g, beta, initial_state=None)  # .to("neuron") for hardware
+loss = out.sum()
+loss.backward()   # gradients flow through the NKI backward
+# q.grad, k.grad, v.grad, g.grad, beta.grad now populated
+```
+
+> `g.grad` from `kda_chunked_fused` is the gradient of the approximate forward (cos 0.60-0.73
+> vs exact on the tested build). If the gate is trained, use `kda_recurrent` instead (same call
+> signature) or the exact chunk kernels.
+
+Kernels operate per (batch, head); loop `B*H` in the caller.
+
+## Input contract
+
+Callers pass raw `q`, `k` **already L2-normed**, with `q` additionally scaled by
+`1/sqrt(dk)` (fla-core convention). The kernels compute all decay-related scaling
+internally from `g`.
+
+For `kda_chunk_step` (and `_v2`):
+- `q`, `k`: L2-normed q (scaled by `1/sqrt(dk)`), L2-normed k — shape `(128, 128)`
+- `v`: value tensor — `(128, 128)`
+- `beta`: per-token scalar, broadcast to `(128, 128)`
+- `g_cumsum`: per-channel `cumsum(g)` within the chunk — `(128, 128)`
+- `g_last`: `g_cumsum[-1:, :]` broadcast to `(128, 128)`
+- `state_in`: recurrent state from the previous chunk — `(128, 128)`
+- Returns `(chunk_out, state_out)`, each `(128, 128)`.
+
+For `kda_recurrent_fwd`:
+- `q`, `k`: `(S, 128)` L2-normed (q scaled)
+- `v`, `g`, `beta`: `(S, 128)` (`beta` per-token scalar, broadcast across the dim)
+- Returns `output (S, 128)`.
+
+## Constraints
+
+- **`head_k_dim == head_v_dim == 128`** (matches the NeuronCore SBUF partition width).
+  Other head dims are not supported.
+- **`chunk_size == 128`** for the chunked kernels; `S` must be divisible by 128.
+- **float32 inputs.**
+- `kda_recurrent` (training wrapper) requires zero `initial_state`; use `kda_chunked`
+  for state carry-over across sequence packs.
+
+## ⚠️ Functional warning — chunked gate-decay approximation
+
+`kda_chunk_step` (and its training wrappers `kda_chunked` / `kda_chunked_fused`) use a
+**scalar-mean approximation** for the intra-chunk attention decay
+(`exp(mean_c(gc)_i - mean_c(gc)_j)` instead of the exact per-channel
+`exp(gc_i - gc_j)`). This is a compute/accuracy tradeoff.
+
+**The approximation is only accurate for small gate decay.** Measured single-chunk
+cosine similarity vs the fla-core reference:
+
+| gate scale `g` | cos_sim (`kda_chunk_step`) |
+|----------------|----------------------------|
+| ~0.01 (small)  | ~0.99 |
+| ~0.3           | ~0.49 |
+| ~2.0           | ~0.22 |
+
+**If your model has non-trivial gate decay, use `kda_chunk_step_exact`** (or
+`kda_chunk_step_exact_multihead`), which is numerically exact (cos_sim ≥ 0.9999999
+across all gate regimes) at ~1.3× the latency. The recurrent kernels
+(`kda_recurrent_fwd`, `kda_recurrent`) are exact in all regimes.
+
+Because `kda_chunked` / `kda_chunked_fused` differentiate the approximate forward,
+their `dg` gradient is the gradient of the *approximate* forward, not the exact
+per-channel `dg`. Measured on the tested build, it is **cos 0.60-0.73 vs the exact
+gradient even at g=0.01**, so do not rely on it for training a model with per-channel
+gates. Use `kda_recurrent`, or `kda_chunk_step_exact` + `kda_chunk_step_exact_bwd`
+(all six gradients cos ≥ 0.9999997 in every gate regime).
+
+## Parity
+
+Against the fla-core `naive_recurrent_kda` / `naive_chunk_kda` PyTorch references
+(random inputs, `g_scale=0.01`, seq_len=128, single (batch, head)):
+
+| Kernel | cos_sim vs fla | max_abs_diff |
+|--------|----------------|--------------|
+| `kda_recurrent_fwd` (S=128) | 1.00000 | 3.4e-8 |
+| `kda_chunk_step` (C=128, small gate) | 0.99988 | 1.2e-3 |
+| `kda_chunk_step_exact` (C=128, all gate regimes) | ≥ 0.9999999 | ~1e-6 |
+
+Backward gradients vs fla-core autograd, across gate regimes (g = 0.01 / 0.3 / 1.0 / 2.0):
+
+| Backward kernel | dq | dk | dv | dg | dbeta |
+|-----------------|----|----|----|----|-------|
+| `kda_chunk_step_exact_bwd` (all regimes) | 1.0000 | 1.0000 | 1.0000 | **1.0000** | 1.0000 |
+| approximate `kda_chunk_bwd` @ g=0.01 | 0.9999 | 0.9999 | 0.9999 | **0.085** | 0.9999 |
+| approximate `kda_chunk_bwd` @ g=0.3 | 0.990 | 0.990 | 0.991 | **0.121** | 0.993 |
+| approximate `kda_chunk_bwd` @ g=2.0 | NaN | NaN | NaN | **NaN** | NaN |
+
+The exact backward fixes the approximate kernel's uncorrelated `dg` (which is wrong
+in **every** regime, not just at high decay) and its NaN at large gate decay.
+
+Training backward gradients (`kda_recurrent`, `kda_chunked`) verified end-to-end
+through `loss.backward()` against fla-core autograd: recurrent all five gradients
+cos_sim ≥ 0.9998; chunked `dq/dk/dv/dbeta` ≥ 0.9998 (with the `dg` caveat above —
+use `kda_chunk_step_exact_bwd` to fix it).
+
+## Performance
+
+Measured on trn2.3xlarge, LNC=2, single logical core, 32 heads × 128 (dk = dv = 128).
+Build: torch 2.13.0 / torch-neuronx 2.13.3 / neuronx-cc 2.0.404056 / NKI 0.7.0b1. Median device time with `torch.neuron.synchronize()` before each timer stop.
+Measured on a pre-release PyTorch Native build; re-run on the release with `bash run.sh` from the companion benchmark repo.
+
+### Prefill (one 128-token chunk, single (batch, head))
+
+| Kernel | Wall-clock per chunk |
+|--------|---------------------:|
+| `kda_chunk_step` (approximate) | 248 μs |
+| `kda_chunk_step_exact` | 318 μs (~1.3×) |
+
+`kda_chunk_step_exact_multihead`, per head: 304 / 180 / 123 / 97 μs at NV = 1 / 2 / 4 / 8,
+vs 340 / 204 / 156 / 148 μs for a per-head loop (1.53× at NV=8).
+
+### Decode
+
+| Kernel | Wall-clock per call |
+|--------|--------------------:|
+| `kda_recurrent_fwd`, S=1 | 297 μs |
+| `kda_recurrent_fwd`, S=128 | 1,078 μs |
+
+One decode step over B requests × 32 heads (μs per step):
+
+| B | per-item launches | `kda_decode_batch` | compiled PyTorch step |
+|--:|------------------:|-------------------:|----------------------:|
+| 1 | 3,649 | 387 | **213** |
+| 8 | 29,157 | 1,581 | **372** |
+| 32 | 118,191 | 6,051 | **911** |
+
+The compiled step is:
+
+```python
+def decode_step(q, k, v, g, beta, S):          # [B, nv, D], state [B, nv, D, D]
+    S = S * g.exp().unsqueeze(-1)
+    kv = torch.einsum("bhk,bhkv->bhv", k, S)
+    S = S + torch.einsum("bhk,bhv->bhkv", beta * k, v - kv)
+    return torch.einsum("bhk,bhkv->bhv", q, S), S
+
+step = torch.compile(decode_step, backend="neuron", dynamic=False)
+```
+
+### Training (fwd+bwd)
+
+| S | `kda_chunked_fused` |
+|---|--------------------:|
+| 256 | 1.41 ms |
+| 512 | 1.89 ms |
+| 1024 | 2.72 ms |
+
+`kda_chunked` (Python chunk loop) at S=1024: 7.22 ms. `kda_recurrent` at S=128: 4.24 ms.
+See the warning above before using the chunked wrappers for training.
+
+## Not provided
+
+- A full `nn.Module` drop-in replacement for a HuggingFace `Kda` layer (planned).
+
+## References
+
+- **Algorithm**: [flash-linear-attention (fla-core)](https://github.com/fla-org/flash-linear-attention)
+  — KDA is defined in `fla/ops/kda/`.
+- **Paper**: Kimi Linear: An Expressive, Efficient Attention Architecture ([arXiv:2510.26692](https://arxiv.org/abs/2510.26692)).
+
+## License
+
+Apache-2.0. This is an inference/training runtime kernel package, not a model. The
+fla-core algorithm reference is MIT-licensed and compatible.

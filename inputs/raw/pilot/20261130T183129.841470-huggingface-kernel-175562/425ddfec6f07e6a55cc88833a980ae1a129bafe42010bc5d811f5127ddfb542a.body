@@ -1,0 +1,74 @@
+---
+library_name: kernels
+license: apache-2.0
+tags:
+- kernel
+- webgpu
+- wgsl
+---
+# ai.onnx.Expand
+
+`ai.onnx`  ·  standard ONNX operator  ·  ONNX opset ≥ 13
+
+## Description
+
+Broadcasts `input` to a given `shape` following NumPy-style rules: dimensions are right-aligned, and corresponding dimensions must be equal or one of them must be 1. The output shape may differ from `shape` when a requested dimension is 1 or `shape` has fewer dimensions than `input`.
+
+See the [ONNX `Expand` spec](https://onnx.ai/onnx/operators/onnx__Expand.html) for the reference semantics.
+
+## Inputs
+
+| Name | Logical dtype | WebGPU storage | Rank | Shape | Description | Presence |
+| --- | --- | --- | --- | --- | --- | --- |
+| `input` | `T` | runtime-selected; narrow integers and bool use 32-bit slots | — | — | Input tensor to broadcast. | required |
+| `shape` | `S` | `uint32` | `1` | — | Logical int64 1-D tensor specifying the non-negative target shape; WebGPU stores it as uint32. | required |
+
+## Outputs
+
+| Name | Logical dtype | Rank | Shape | Description | Presence |
+| --- | --- | --- | --- | --- | --- |
+| `output` | `T` | derived | derived | Output tensor with the broadcasted shape. | required |
+
+## Type constraints
+
+| Variable | Allowed dtypes |
+| --- | --- |
+| `T` | `float32`, `float16`, `uint32`, `int32`, `int16`, `uint8`, `int8`, `bool`, `int64` |
+| `S` | `int64` |
+
+## Files
+
+- [`metadata.json`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Expand/blob/v1/build/webgpu/metadata.json) — kernel metadata (id, file digests, manifest spec, provenance)
+- [`manifest.json`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Expand/blob/v1/build/webgpu/manifest.json) — the op contract (source of truth)
+- [`test.json`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Expand/blob/v1/build/webgpu/test.json) — correctness cases
+- [`bench.json`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Expand/blob/v1/build/webgpu/bench.json) — benchmark cases
+- [`expand-vec4.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Expand/blob/v1/build/webgpu/expand-vec4.wgsl.jinja)
+- [`expand.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Expand/blob/v1/build/webgpu/expand.wgsl.jinja)
+
+## Use with `@huggingface/kernels`
+
+```sh
+npm install --save-exact @huggingface/kernels@0.0.1-preview.4
+```
+
+Paste the example into a browser app that resolves npm imports. Serve the app over HTTPS or localhost with WebGPU available.
+
+Required output shapes and logical data types are inferred from the supplied inputs and attributes; result tensors are allocated automatically.
+
+The `version: 1` option selects the published kernel contract; it is independent of any operator opset, contrib `since_version`, or model version.
+It follows the `v1` branch as fixes land. To pin exact artifact bytes, pass a 40-character commit `revision` instead of `version`.
+
+```js
+import { getKernel } from "@huggingface/kernels";
+
+const kernel = await getKernel("webgpu-kernels/ai.onnx.Expand", { version: 1 });
+
+const inputData = Int16Array.of(-32768, -1, 0, 32767);
+const shapeData = Uint32Array.of(2, 4);
+
+const { output } = await kernel({
+  input: { data: inputData, shape: [1, 4] },
+  shape: { data: shapeData, shape: [2] },
+});
+console.log({ output });
+```

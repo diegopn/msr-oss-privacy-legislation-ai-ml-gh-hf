@@ -1,0 +1,92 @@
+---
+title: Drama 3
+emoji: 🎭
+colorFrom: purple
+colorTo: red
+sdk: gradio
+sdk_version: 6.28.0
+python_version: '3.12'
+app_file: app.py
+pinned: false
+license: apache-2.0
+short_description: Direct Fish Audio Drama 3, streaming on ZeroGPU
+startup_duration_timeout: 1h
+suggested_hardware: zero-a10g
+preload_from_hub:
+  - fishaudio/drama-3 codec.pth,config.json,model-00001-of-00008.safetensors,model-00002-of-00008.safetensors,model-00003-of-00008.safetensors,model-00004-of-00008.safetensors,model-00005-of-00008.safetensors,model-00006-of-00008.safetensors,model-00007-of-00008.safetensors,model-00008-of-00008.safetensors,model.safetensors.index.json,special_tokens_map.json,tokenizer.json,tokenizer_config.json e0a9218aa48888270f06ef1ed9ea67622c0e17d2
+models:
+  - fishaudio/drama-3
+  - fishaudio/s2-pro
+tags:
+  - text-to-speech
+  - fish-audio
+  - zerogpu
+  - voice-cloning
+  - voice-design
+  - streaming
+---
+
+# Drama 3 on ZeroGPU
+
+Write a line, choose a voice, and direct the performance. This version runs the
+actual Drama 3 model inside a `@spaces.GPU` call for each take. It needs no inference
+endpoint or endpoint token. The Studio and Workflow tabs use the same model backend.
+
+The Space has no app-level login, daily take allowance, or allowance banner.
+Hugging Face applies each visitor's ZeroGPU quota and GPU queue priority. Platform
+quota errors are shown on the stage. First audio may take longer when a GPU must be
+allocated or a fresh GPU worker must initialize.
+
+- **Surprise** is first and selected by default.
+- **Clone** uses one of the three preset voices, an uploaded clip, or the microphone.
+  Whisper transcribes reference clips on CPU; the transcript remains editable.
+- **Design** casts a voice from a description.
+- **Give a note** produces another take with the same voice and new acting direction.
+- **Workflow** provides a real `gr.Workflow` canvas using the same generation code.
+
+## Run on Spaces
+
+Duplicate with **ZeroGPU** hardware. No secrets or app OAuth setup are required.
+The build preloads the pinned Drama 3 checkpoint (about 41 GB); the first startup
+loads and packs the weights, which takes several minutes. One best-effort startup
+GPU call prepares compilation caches. The UI does not reserve a GPU while idle.
+
+The CPU frontend forwards the Gradio visitor's request context to the actual GPU
+call so the platform applies that visitor's quota. Audio streams back as the GPU
+produces it; cancellation closes the GPU generator at its next audio window.
+References, takes, and directing history stay in memory and reset on restart.
+
+Optional variables:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `ZEROGPU_SIZE` | `xlarge` | Full GPU; `large` uses a smaller allocation and less quota per second |
+| `DRAMA3_WARM_UP` | `1` | Set to `0` to skip startup GPU warmup |
+| `ZEROGPU_COLD_START_S` | `20` | GPU duration allowance for a fresh worker |
+| `DRAMA3_COMPILE` | `1` | Set to `0` to disable regional compilation |
+| `WHISPER_MODEL` | `turbo` | CPU reference transcription model |
+
+The existing concurrent-request and burst protections remain: two concurrent takes
+per caller and 60 starts per ten minutes. These are not a daily take allowance.
+
+## Development
+
+Use `requirements-preview.txt` and `DEMO_PREVIEW=1` for the UI and backend tests on a
+CPU machine. The real inference engine requires the CUDA dependencies in
+`requirements.txt` and a GPU. Its tests do not download the checkpoint.
+
+## Sources
+
+The ZeroGPU engine and bridge are adapted from
+[Mike0021/Drama-3 at d8542ef](https://huggingface.co/spaces/Mike0021/Drama-3/tree/d8542ef0038f57dfa2a206a41a1aefa8c79e67ec).
+The model implementation is vendored from Fish Audio's fish-speech implementation;
+its license is retained in `fish_speech/LICENSE`. It preserves the release checkpoint's
+FP8 experts and bfloat16 weights. The existing Space's prompts, voice order, sampling
+defaults (temperature 1, top-p 0.9, uncapped top-k), and directing UI are retained.
+
+- [Drama 3 model and license](https://huggingface.co/fishaudio/drama-3)
+- [Fish Speech](https://github.com/fishaudio/fish-speech)
+- [SGLang Omni cookbook](https://sgl-project.github.io/sglang-omni/cookbook/fishaudio_drama3.html)
+- [Technical report](https://arxiv.org/abs/2610.18010)
+
+Built with Fish Audio. Only clone voices you have permission to use.

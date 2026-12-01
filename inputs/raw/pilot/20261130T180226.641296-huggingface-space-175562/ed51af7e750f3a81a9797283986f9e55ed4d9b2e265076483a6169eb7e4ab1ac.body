@@ -1,0 +1,89 @@
+---
+title: MiniMax-H3 Prompt Studio
+emoji: 🎬
+colorFrom: purple
+colorTo: indigo
+sdk: static
+app_file: index.html
+pinned: false
+license: mit
+short_description: Build H3-Context-IR prompts for MiniMax-H3
+---
+
+# MiniMax-H3 Prompt Studio
+
+A structured prompt builder for [`MiniMaxAI/MiniMax-H3`](https://huggingface.co/MiniMaxAI/MiniMax-H3).
+
+## Why this exists
+
+The H3 system has three modules — `H3-Context-IR`, `H3-Base`, and `H3-Regenerate-2K`. Only
+`H3-Base` is open-sourced. The model card is explicit about what that means:
+
+> H3-Context-IR is critical to the quality of the final output, so we strongly recommend
+> incorporating it into your generation pipeline or following the "Prompting Guidance" to
+> build your own context-processing system.
+
+`H3-Context-IR` is the module that turns a loose human prompt into the structured
+representation `H3-Base` actually consumes. If you run the open weights and feed them a
+one-line prompt, you are skipping it — and the released checkpoint was trained on the
+structured form.
+
+This Space is a client-side implementation of that "build your own" path. It produces the
+prompt format specified in the two official guides, and it enforces the rules those guides
+state, so the output matches what H3-Base expects.
+
+## What it does
+
+**Five task modes**, each with its own required header instruction, reproduced verbatim
+from the guides:
+
+| Mode | Inputs |
+|---|---|
+| `T2VA` | text only |
+| `I2VA` | first frame |
+| `FL2VA` | first + last frame |
+| `L2VA` | last frame |
+| `Ref2VA` | multimodal references (images / video / audio) |
+
+**Assembles the format so you write the content.** Shot headers and their strictly
+increasing `MM:SS.mmm` cut times, the camera-motion grammar (motion type + amplitude +
+speed, written as natural English rather than stacked labels), speaker IDs, and `<d>`
+dialogue tags with language markers.
+
+**Lints against the guides' actual rules**, including several that fail silently at
+generation time rather than raising an error:
+
+- Cut times strictly increasing, inside the duration, and absent from `[Shot 1]`
+- Frame snapping — 24 fps with `num_frames ≡ 5 (mod 17)`. A request for 15.0 s snaps to
+  362 frames (15.083 s), which the released checkpoint refuses; the last valid count under
+  the ceiling is 345 (14.375 s). The studio shows the snapped value as you drag.
+- `<d>` blocks missing a `[Language]` tag
+- Voiceover lines missing the required lips-remain-closed follow-up
+- Speaker IDs used before the first appearance establishes an identity
+- `overall_soundscape` restating dialogue that belongs in the description
+- `non_diegetic_music` using abstract mood words the guide rules out, or naming a source
+  the characters can hear (which makes it diegetic, and it belongs elsewhere)
+- On-screen text not wrapped in double quotes
+
+**Ships the official worked examples** from both guides as one-click presets, and embeds
+the reference outputs from the model repo so you can see what the format buys you.
+
+## Where the prompt goes
+
+The studio does not generate video — it produces the prompt. Copy the output into any H3
+deployment:
+
+- [`multimodalart/minimax-h3`](https://huggingface.co/spaces/multimodalart/minimax-h3) —
+  runs the open weights unquantized on ZeroGPU
+- A local SGLang / vLLM / diffusers deployment of `H3-Base`
+- The MiniMax platform API, `video-generation-v2-create` — the only path to
+  `H3-Regenerate-2K` 2K output, which is not open-sourced
+
+## Sources
+
+Everything the linter enforces comes from the two official guides in the model repo:
+
+- [`VIDEO_PROMPT_WRITING_GUIDE_base_en.md`](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_base_en.md) — T2VA / I2VA / FL2VA / L2VA
+- [`VIDEO_PROMPT_WRITING_GUIDE_ref_en.md`](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md) — Ref2VA
+
+Runs entirely in the browser. No API key, no backend, no data leaves the page.

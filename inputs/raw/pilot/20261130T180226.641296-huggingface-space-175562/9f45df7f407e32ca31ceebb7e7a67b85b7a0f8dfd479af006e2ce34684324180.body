@@ -1,0 +1,50 @@
+---
+title: Counterfactual World Models
+emoji: 🌊
+colorFrom: red
+colorTo: gray
+sdk: gradio
+sdk_version: 6.30.0
+python_version: '3.11'
+app_file: app.py
+license: other
+short_description: What would have happened, in the same unseen event?
+---
+
+# Counterfactual World Models: Natura Non Facit Saltus
+
+Randall Balestriero, Kerda Varaku, Yann LeCun. Code: https://github.com/galilai-group/counterfactual-WM
+
+A world model predicts what usually happens. After a surprise, an agent needs what *would* have happened under
+another action, in the same unseen event. The counterfactual world model gets it from any factual world model:
+
+    z_hat(a') = z_{t+1} + mu(z_t, a') - mu(z_t, a_t)
+
+**Boat (live).** Set the start, the hidden current, the action taken and the alternative. The current is the paper's
+title-page one: an east-west mean flow (the slider) plus eddies that vary slowly in space and time, drawn anew for
+every event ("new eddies" redraws them). The simulator renders the 224 px frames, the frozen MAE-B encoder embeds them,
+the paper's factual predictor predicts, and the counterfactual world model adds the observed surprise. This exact
+pipeline reproduces the paper's title-page predictions to within 5e-4 boat lengths (`build_assets.py`).
+
+**HandReach, Ball-in-Cup, FetchReach, BlueROV2 (live).** The paper's own simulator code (MuJoCo, dm_control,
+Gymnasium-Robotics, and the BlueROV2 model; copied from `rjepa/envs` into `native/`) replays one of the evaluation
+starts from its reset seed and two recorded steps, then steps it under the visitor's command and hidden disturbance.
+The visitor picks the frozen encoder (MAE-B, DINOv2-S, DINOv2-B); each comes with the one-frame predictor and frozen
+state readout the paper fitted on it, and the counterfactual is readout transport, the rule behind the paper's main
+table. The plot is the paper's title-page figure for the visitor's event: along one command dimension (the dial), the
+possible futures under the benchmark's disturbance law (precomputed by `build_assets.py futures`), the true outcome
+under the visitor's disturbance (simulated live), the world model's prediction and the counterfactual one. Random
+events come from the evaluation's own law, so nothing is selected by how a model does. `verify_live.py` replays
+recorded evaluation events and checks the outcomes, frames and every encoder's predictions against the paper's stored
+ones; the app repeats these checks at startup, plus a sample of the precomputed futures.
+
+All tabs batch the requests of concurrent visitors: one simulator round on worker processes, one encoder pass and one
+predictor pass per encoder per batch.
+
+Rebuild the assets from the repository root with `sbatch demo/build_assets.sbatch boat`, then
+`python demo/build_assets.py native`, `sbatch demo/build_assets.sbatch live`, `sbatch demo/build_assets.sbatch futures`
+and `sbatch demo/verify_live.sbatch`.
+
+Typefaces: TeX Gyre Pagella and TeX Gyre Heros, the paper's Palatino and Helvetica, subset in `assets/fonts` under the
+GUST Font License. `python screenshots.py OUT_DIR` (or `sbatch demo/shots.sbatch OUT_DIR`) screenshots every tab at
+1440x800 and 1920x1000 and reports any tab taller than the screen.

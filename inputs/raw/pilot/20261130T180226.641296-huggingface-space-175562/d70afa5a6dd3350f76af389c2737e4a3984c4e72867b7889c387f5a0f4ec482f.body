@@ -1,0 +1,83 @@
+---
+title: Face Skin Predict
+emoji: 💅
+colorFrom: pink
+colorTo: purple
+sdk: docker
+app_port: 7860
+pinned: false
+license: mit
+---
+
+# Face Skin Predict — ML Service
+
+FastAPI service untuk klasifikasi kondisi kulit wajah (8 kelas) menggunakan
+**EfficientNet-B2** (fine-tuned, transfer learning dari torchvision ImageNet).
+Deteksi & crop wajah otomatis memakai **YOLOv8-Face** (`yolov8n-face.pt`).
+
+Di-deploy sebagai **Docker Space** di HuggingFace dan dipanggil oleh Next.js
+frontend (endpoint `/predict` & `/predict-crop`).
+
+## Endpoint
+
+| Method | Path            | Keterangan                                             |
+|--------|-----------------|--------------------------------------------------------|
+| GET    | `/`             | Info service                                           |
+| GET    | `/health`       | Status model & daftar kelas                            |
+| GET    | `/docs`         | Swagger UI (otomatis dari FastAPI)                     |
+| POST   | `/predict`      | Foto penuh → YOLO-Face crop → prediksi. **422** jika wajah tidak terdeteksi |
+| POST   | `/predict-crop` | Gambar **sudah ter-crop** wajahnya → langsung prediksi |
+
+Request: `multipart/form-data` dengan field `file` berisi gambar (jpg/png).
+
+Contoh response:
+
+```json
+{
+  "predicted_class": "wrinkles",
+  "confidence": 0.6851,
+  "probabilities": { "wrinkles": 0.6851, "...": 0.0 },
+  "severity_score": 0.30,
+  "severity_level": "low",
+  "model_used": "EfficientNet-B2"
+}
+```
+
+## Kelas
+
+`Redness`, `dark spots`, `inflammatory acne`,
+`non inflammatory acne black heads`, `non inflammatory acne white heads`,
+`pigmentation`, `pores`, `wrinkles`
+
+## Struktur
+
+```
+.
+├── Dockerfile           # base image + deps + run uvicorn :7860
+├── main.py              # FastAPI app (endpoints)
+├── requirements.txt
+├── yolov8n-face.pt      # bobot YOLOv8-Face (face crop)
+└── models/
+    ├── best_efficientnet_b2.pth  # checkpoint (state_dict + metadata)
+    ├── class_names.json
+    ├── test_results.json
+    ├── training_history.csv
+    └── model_metadata.json
+```
+
+## Test cepat (setelah Space "Running")
+
+```bash
+curl https://akazelll-face-skin-predict.hf.space/health
+
+curl -X POST https://akazelll-face-skin-predict.hf.space/predict \
+  -F "file=@foto-wajah.jpg"
+```
+
+## Jalankan lokal
+
+```bash
+docker build -t face-skin-predict .
+docker run -p 7860:7860 face-skin-predict
+# buka http://localhost:7860/docs
+```

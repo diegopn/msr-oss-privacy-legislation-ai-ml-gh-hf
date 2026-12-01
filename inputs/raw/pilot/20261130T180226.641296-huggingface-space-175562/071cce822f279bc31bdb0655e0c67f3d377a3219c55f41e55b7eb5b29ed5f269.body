@@ -1,0 +1,294 @@
+---
+title: MiniMax H3 Studio
+emoji: 🎬
+colorFrom: purple
+colorTo: pink
+sdk: gradio
+sdk_version: 6.32.0
+python_version: "3.12"
+app_file: app.py
+startup_duration_timeout: 1h
+short_description: Create video and stereo audio with Comfy-Org MiniMax H3
+models:
+  - Comfy-Org/MiniMax-H3
+  - observantdistressed/plora-h3
+tags:
+  - text-to-video
+  - image-to-video
+  - audio-video-generation
+  - comfyui
+  - zerogpu
+license: gpl-3.0
+---
+
+# MiniMax H3 Studio
+
+A Gradio demo for [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3).
+Describe a scene, motion, camera direction, and sound to create an MP4 with native
+stereo audio. Optionally upload an opening frame, an ending frame, or both.
+
+Select **图生视频** to show the required opening-image uploader and optional
+ending-image uploader. Describe how the subject and camera should move, then
+generate. **文生视频** uses only the prompt and ignores previously uploaded frames.
+API callers may keep using optional keyframes with the default `mode="auto"`, or
+set `mode="image"` / `mode="text"` explicitly.
+
+## LoRA switching and reference images
+
+The **加速 LoRA** dropdown supports automatic matching, no accelerator, FL2V Turbo 4-step,
+and `minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors`. Selecting Ref2V
+opens **参考图生视频（Ref2V）** and uses the matching
+`minimax_h3_ref2va_pruned_int8_convrot.safetensors` checkpoint and
+`MiniMaxH3ReferenceToVideo` node. Upload 1–9 images; refer to them in upload-list
+order as `<Picture 1>`, `<Picture 2>`, etc. These references guide appearance and
+scene content. First/last-frame generation remains available under **图生视频**.
+
+LoRA strength defaults to 1.0 and ranges from 0.1 to 2.0. Explicit Turbo choices
+always use 4 steps; **不使用加速 LoRA** uses 20 steps. Automatic mode follows the selected
+Turbo/Standard preset and the current generation mode. Unsupported base/adapter
+combinations are rejected. Each request starts from the matching unadapted base
+and creates a fresh LoRA-patched clone, avoiding adapter accumulation on switches.
+
+The API adds `mode="reference"`, `reference_images=[...]`, `lora_choice="ref2v4"`
+and `lora_strength=1.0`. Other accelerator values are `auto`, `none`, and `fl2v4`.
+In `mode="auto"`, supplying reference images selects the reference workflow.
+
+### Optional custom LoRA: independent of 4/20 steps
+
+The **附加 LoRA** dropdown defaults to **不使用附加 LoRA**. Select a catalog item or **PLORA H3 V2**,
+or type a Hugging Face model repo ID such as `observantdistressed/plora-h3`.
+The selection never changes the sampling preset or accelerator:
+
+- **4 steps + additional LoRA**: matching FL2V/Ref2V Turbo, then the additional adapter.
+- **20 steps + additional LoRA**: base model, then the additional adapter.
+- **No additional LoRA**, an empty repo, or strength **0**: no optional download or patch.
+
+Click Generate to resolve/download the selected file on the CPU before GPU
+allocation. Single-file repos are selected automatically; for repos containing
+multiple `.safetensors` files, fill in the optional filename, including any repo
+subdirectory. Downloads are reused from `/tmp/h3-extra-loras`; the current HF
+Token is used for repository access, or explicitly anonymous access if the field
+is empty. Existing cached private files still require a successful access check
+with the current credential. Optional files are not downloaded during app startup.
+
+Additional strength is independent of accelerator strength. Catalog selections
+use their `scale`, and unknown manual repos default to 1.0. The slider is visible
+next to the selection controls, uses increments of 0.01 and expands to include
+the catalog's largest scale (currently 0–5, covering 4.25). The worker starts from a clean base, applies the accelerator if any,
+then applies the additional LoRA to that clone. A fresh request with no optional
+selection cannot inherit the previous adapter. The loader rejects adapters that
+match no model weights. The current worker keeps at most one optional adapter's
+tensors in RAM; files remain cached on disk.
+
+The PLORA preset uses `PLORA_H3_V2-step00006300.safetensors` (~298 MB) at reviewed
+revision `48daa5bd70156f4edb72cf61aada66aa1d04adec`. Its header identifies
+`ss_h3_training_mode=fl2va`, the same pruned FL2VA base used here, and rank/alpha 16.
+It supports loading with either step preset in text/first-last-frame modes;
+known FL2VA/Ref2VA metadata mismatches are rejected before scheduling. Other
+compatible H3 LoRA repositories can be entered directly without editing code.
+Files must be safetensors LoRAs, at most 4 GiB. This verifies loading compatibility;
+generation quality, including a particular LoRA/Turbo combination, remains to be
+tested on the deployed GPU. The author has not supplied a README or trigger word,
+so no trigger is injected automatically.
+
+Technical details: `extra_lora.py` resolves the repo to an immutable commit for
+each download, validates the cached header and model family, and issues a signed,
+expiring reference bound to the generation request. The public GPU API accepts
+these server-prepared references rather than arbitrary filesystem paths. Use the
+web UI for downloading a new optional adapter. To add a dropdown shortcut, add
+its repo, filename and optional revision to `EXTRA_LORA_PRESETS` in `settings.py`;
+there is no step-count field for content adapters.
+
+### catalog.json: strengths and prompt triggers
+
+The supplied `catalog.json` uses `{"version": 1, "entries": [...]}`. Each entry
+has `key`, `repo`, `file`, `scale`, `label`, `trigger`, and optional descriptive
+fields. Its 94 entries populate the dropdown. Each selection uses `catalog:<key>`
+internally, so different files in the same repo stay distinct.
+
+Selecting an entry fills its file, strength and trigger. The trigger is prepended
+to the existing prompt instead of replacing the scene description. Re-selecting
+does not duplicate it; switching or choosing None removes only an unchanged
+auto-inserted prefix. User-authored occurrences and edited descriptions are
+preserved. Prompt tracking uses per-page Gradio state, not shared globals.
+Catalog-selected filenames are fixed by their entry; manual repo filenames
+remain editable. A manual repo/file with a unique catalog match uses that row's
+strength and trigger too. Unknown manual repos remain supported.
+
+Only `entries` are loaded; other root-level configuration is not automatically
+applied. Catalog selection does not download weights or change the step preset.
+Edit `catalog.json` and restart/redeploy the Space to refresh the menu. Upload
+both `catalog.json` and `lora_catalog.py` when deploying manually.
+
+The app runs the actual Comfy-Org checkpoints through ComfyUI in the same process
+as the ZeroGPU worker. It does not forward generations to another public Space.
+Choose the 4-step Turbo preset for the first run. Generation speed and the GPU
+reservation are unbenchmarked until a live deployment has been tested.
+
+## Personal HF token and ZeroGPU quota
+
+The **HF 验证与 ZeroGPU 配额** panel accepts a personal `hf_...` token as a password
+input. **验证并查询 / 刷新配额** verifies the account via `/api/whoami-v2` and reads
+`/api/spaces/zero-gpu/quota` without reserving a GPU. It displays the official
+remaining/total seconds, reset timestamp and time until reset, and last query
+time in Beijing time. Automatic refresh is opt-in at 30, 60, 120 or 300 seconds;
+clearing the token stops the timer. No reset time is invented if the API returns
+`resetsAt: null`.
+
+Fine-grained tokens need **Billing → Read billing usage and payment method status**
+to query quota. If that permission is missing, the verified account is displayed
+with the permission error instead of a fabricated balance. Space access and
+quota-read permissions are independent.
+
+Each Generate click reads the **current** token field and creates a new client
+to the current Space's public `https://...hf.space/` address, so HF authenticates
+the request before the GPU scheduler runs. Tokens travel as HTTP credentials,
+not as model inputs. No credential/client is shared across sessions or saved to
+the project. The page's previous proxy identity is not forwarded when a custom
+token is provided. A CPU-only `/hf_identity` check refuses scheduling if the HF
+proxy reports missing, expired or erroneous account attribution. Its user claim
+is opaque and is never exposed or compared with the whoami username.
+
+With an empty token field, the relay explicitly disables cached server tokens
+and forwards the current page visitor's HF proxy identity. The public `/generate`
+GPU API remains available for API callers authenticating with their own client.
+CPU relays and GPU generation use different queue concurrency groups to avoid
+self-request deadlocks. Examples fill the prompt without starting cached jobs.
+
+When readable, remaining quota is checked before generation and refreshed after
+success or failure. Default Turbo declares **120 seconds**; reference and standard
+declare **300 seconds**. ZeroGPU applies a hardware-dependent duration factor:
+Blackwell `large` currently scales these by **1.5**, making the quota checks
+**180 / 450 seconds** respectively. The UI preview and quota preflight call the
+same runtime conversion used by the scheduler, rather than assuming 1:1. Refused
+requests distinguish balance, per-call duration, run count and pending reservations,
+and retain the provider's requested/remaining seconds when present. These are
+reservations, not the requested output video's duration. Actual execution time and scheduler limits
+still determine whether a job can finish. No inference request is automatically
+retried or switched to another account.
+
+## Deploy
+
+中文部署及网络排障说明：[DEPLOY.zh-CN.md](DEPLOY.zh-CN.md)。
+
+Install the Hugging Face client and log in with a write-capable account:
+
+```sh
+pip install -U huggingface_hub
+hf auth login
+python deploy.py --name minimax-h3-studio
+```
+
+If your network requires an HTTP proxy, append `--proxy http://127.0.0.1:YOUR_PORT`.
+The script also respects `HTTPS_PROXY`. A download mirror cannot replace the
+official Hub publishing endpoint.
+
+The deployment script creates a **public Gradio Space with ZeroGPU** and uploads
+only the app files. It never selects paid dedicated hardware. Your account must
+be eligible to host a ZeroGPU Space; if Hugging Face rejects that allocation, the
+script reports the error without switching to a paid GPU. Visitors use their own
+ZeroGPU quota. A first startup downloads about 61 GB of weights and can take time.
+
+If a Space already exists, pass its full ID:
+
+```sh
+python deploy.py --repo-id YOUR_USERNAME/minimax-h3-studio
+```
+
+For a gated model, configure `HF_TOKEN` as a **Space secret** with model read access.
+Do not put credentials in app files or public Space variables. The default model
+repository is public. No model license is accepted automatically by this app.
+
+## Model and engine
+
+- Diffusion: `diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors`
+- Reference diffusion: `diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors`
+- Encoder: `text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`
+- Video VAE: `vae/minimax_h3_video_vae_int8_convrot.safetensors`
+- Audio VAE: `vae/minimax_h3_audio_vae_fp32.safetensors`
+- Turbo: `loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors`
+- Reference Turbo: `loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors`
+- Optional adapter (downloaded only when selected): `observantdistressed/plora-h3` / `PLORA_H3_V2-step00006300.safetensors`
+
+Both compatible base models and Turbo adapters are prepared at startup, adding about
+21 GB compared with the original FL2VA-only demo. Only the selected base is used
+for a request. Files are downloaded into the normal Hugging Face cache. The
+ComfyUI model directories contain symlinks, avoiding a second copy of the weights.
+ComfyUI source and its requirements are pinned to commit
+`da8bd08e48deee74d9f6c3bc00aed365b00ec209`. CUDA 13 compatible PyTorch and
+comfy-kitchen are required for the INT8 ConvRot checkpoints. ZeroGPU supplies
+PyTorch; this app does not replace the platform-managed torch or spaces packages.
+
+The engine preloads ComfyUI model wrappers at startup. It keeps initial weights
+on real CPU memory and lets ComfyUI place/offload them during the decorated GPU
+call. This follows the existing in-process ComfyUI ZeroGPU pattern: initializing
+the encoder directly on ZeroGPU's emulated CUDA device can produce empty weights.
+Dynamic VRAM allocation is disabled because it uses CUDA driver hooks outside
+ZeroGPU's PyTorch interception.
+
+Outputs use 24 fps and the H3 `17k + 5` frame grid, so a requested 5-second video
+contains 124 frames (5.17 seconds). The UI offers small canvases and 4–6 seconds
+to keep the demo bounded; it does not claim the hosted Context-IR or unreleased
+2K regeneration system is included. Output MP4 files expire after one hour.
+
+## Verify after deployment
+
+### Execution-time logs
+
+Search the Space's runtime logs for `[H3_TIME]`. Every request has a generated
+`request_id` shared between the HTTP relay and GPU handler. For example (sample
+values, not a benchmark):
+
+```text
+[H3_TIME] request_id=0123456789ab stage=sampling status=ok elapsed_s=28.400 cuda_synced=true
+[H3_TIME] request_id=0123456789ab stage=gpu_worker status=ok elapsed_s=44.254 cuda_synced=true
+[H3_TIME] request_id=0123456789ab stage=request_total status=ok elapsed_s=62.100 cuda_synced=not_applicable
+```
+
+`gpu_worker` measures wall-clock time from entry into the GPU function through
+its return, including validation, model transfers inside the function, compute,
+MP4 saving and cleanup. CUDA is synchronized at the timing boundaries, so queued
+asynchronous CUDA operations are completed before the final timestamp. Separate
+stages are `conditioning`, `lora_patch`, `sampling`, `video_decode`, `audio_decode`,
+`mp4_save` and `cleanup`. Optional files use `extra_lora_prepare` before allocation
+and `extra_lora_load` inside the worker. CPU-only stages are marked `cuda_synced=not_applicable`.
+
+`request_total` also includes token checks, HTTP/file transfer and queueing. The
+GPU function timer excludes waiting for allocation and platform initialization
+before function entry; it is not a pure CUDA-kernel utilization measurement or
+an official per-job HF quota debit. The provider remains authoritative for quota
+consumption. Errors are timed with `status=error`; a GPU process forcibly killed
+by the platform may have only a `status=started` log. A request rejected before
+scheduling emits no `gpu_worker` execution log. No tokens or prompt contents are
+included in these timing logs.
+
+For the pinned Gradio 6.32.0 release, `gradio_compat.py` replaces the synchronous
+lock/event helpers with Python 3.12's lazily bound asyncio primitives before
+Blocks and Queue construction. This avoids the unused event loops created by
+those helpers and their `BaseEventLoop.__del__` / invalid-file-descriptor errors
+during garbage collection. The workaround is restricted to this release; see
+[the upstream report](https://github.com/gradio-app/gradio/issues/12699).
+
+Check the Space build and runtime logs for the `H3 engine ready` message. Run a
+five-second Turbo example, then play the MP4 and confirm both picture and audio.
+The `/generate` API returns the video, seed, and timing report; the app also
+exposes an MCP server. A RUNNING status alone does not verify generation.
+
+## Sources and licensing
+
+- [Official text-to-video workflow](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/video_minimax_h3_t2v.json)
+- [Official image-to-video workflow](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/video_minimax_h3_i2v.json)
+- [Official reference-to-video workflow](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/video_minimax_h3_r2v.json)
+- [ComfyUI H3 guide](https://docs.comfy.org/tutorials/video/minimax/minimax-h3)
+- [Prior in-process ComfyUI demo](https://huggingface.co/spaces/mike19981/minimax-h3-comfy-nvfp4)
+- [Quantized H3 demo](https://huggingface.co/spaces/weiweiweizz/minimax-h3-comfyorg-demo)
+
+Application code is licensed under GPL-3.0; ComfyUI has its own GPL-3.0 license.
+Model weights are governed separately by the
+[MiniMax H3 Community License](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE).
+
+## Build status
+
+Prepared from the upstream model card and workflow. Syntax checks can be run
+without downloading weights. End-to-end GPU inference must be validated on the
+deployed Space; it has not been verified locally.

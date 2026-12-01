@@ -1,0 +1,74 @@
+---
+title: MiniMax H3 Ref2VA Studio Unrestricted
+emoji: 🎬
+colorFrom: purple
+colorTo: indigo
+sdk: gradio
+sdk_version: 6.28.0
+app_file: app.py
+pinned: true
+hf_oauth: true
+hf_oauth_scopes:
+  - inference-api
+  - write-repos
+short_description: MiniMax H3 video with image references and audio
+suggested_hardware: zero-a10g
+---
+
+# MiniMax-H3 Ref2VA Studio
+
+This Space generates video and synchronized stereo audio with MiniMax-H3's **Ref2VA** checkpoint. Its split
+deployment keeps the Qwen3-VL conditioner in a separate Space; this Space loads only `transformer_ref/`, the video
+VAE and the audio VAE.
+
+## Image references
+
+The workflow accepts up to nine images total:
+
+- Optional first frame and last frame images.
+- Up to seven character or object reference images. Each image has a label such as `Character 1` or `Object 1`;
+  repeat a label to group several images under the same identity.
+- Extend video extracts the uploaded video's last frame and uses it as the first visual reference.
+
+The service constructs the `<Picture N>` mapping for frames and identities behind the scenes. Users only edit the
+generation prompt and reference labels. In Ref2VA, first/last frame images are visual references described by the
+prompt; they do not impose the same hard frame anchoring as FL2VA keyframes.
+
+## Split deployment
+
+The conditioner Space is configured by `H3_CONDITIONER` (default `multimodalart/qwen3vl-conditioner`). The public
+conditioner already exposes `/encode_ref2va`; no conditioner code change or submodule checkout is needed. This app
+adds the `<Picture N>` mapping to the conditioning prompt before calling the API, keeping those instructions out of
+the workflow's editable prompt field. Set `H3_CONDITIONER` only if you want to use a different compatible conditioner.
+
+The conditioner returns a safetensors wire file with `prompt_embeds`, `text_token_tags`, and the resolved
+`height` / `width` / `num_frames` metadata. The generator pins that plan, encodes the same ordered images through the
+Ref2VA reference encoder, then denoises and muxes the audio/video output.
+
+## Model and resource notes
+
+The public [`MiniMaxAI/MiniMax-H3`](https://huggingface.co/MiniMaxAI/MiniMax-H3) repository includes separate
+`FL2VA/` and `Ref2VA/` transformer partitions. This Space loads the Ref2VA partition only. The split lets the
+conditioner hold the 62 GiB Qwen3-VL components while this Space holds the Ref2VA transformer and the two
+autoencoders.
+
+`requirements.txt` pins the Diffusers commit that provides the modular H3 blocks. Re-check
+[`h3_split_blocks.py`](h3_split_blocks.py) whenever that pin changes. Turbo LoRA and AoTI acceleration are optional
+and controlled by the `H3_LORA*` / `H3_AOTI*` environment variables.
+
+## Space variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `H3_MODEL_REPO` | `MiniMaxAI/MiniMax-H3` | Diffusers-layout model repository. |
+| `H3_CONDITIONER` | `multimodalart/qwen3vl-conditioner` | Space providing `/encode_ref2va`. |
+| `H3_PLACEMENT` | `pack` | `pack`, `lazy`, or `offload` component placement strategy. |
+| `H3_ATTENTION` | `_native_cudnn` | Diffusers attention backend. |
+| `H3_GPU_DURATION` | `900` | Maximum ZeroGPU booking duration in seconds. |
+| `H3_GPU_SIZE` | `xlarge` | ZeroGPU hardware tier. |
+| `H3_LORA` | `minimax_h3_turbo_4step_ema_ckpt850.safetensors` | Larry Turbo LoRA file; `off` disables it. |
+| `H3_LORA_REPO` | `larryvrh/MiniMax-H3-Turbo-Lora` | LoRA repository. |
+| `H3_LORA_STRENGTH` | `1.0` | Larry LoRA scale. |
+| `H3_LIGHTX` | `on` | Set to `off` to skip loading LightX weights. |
+| `H3_LORA_DEFAULT` | `larry` | Initial LoRA selection. |
+| `H3_AOTI` | `0` | Set to `1` to attempt loading the compiled transformer blocks. |

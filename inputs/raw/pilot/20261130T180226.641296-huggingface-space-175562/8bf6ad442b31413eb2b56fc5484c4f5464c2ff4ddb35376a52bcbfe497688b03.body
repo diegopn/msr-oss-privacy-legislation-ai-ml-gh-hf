@@ -1,0 +1,71 @@
+---
+title: Deep Search HF
+emoji: 🔍
+colorFrom: blue
+colorTo: indigo
+sdk: docker
+app_port: 7860
+---
+
+# Deep Search HF
+
+High-speed, browser-free deep web search backend for AI agents, designed to run on a single **Hugging Face Docker Space** (including the free 2 vCPU / 16 GB RAM tier) and serve ~2,000 users with 80%+ token savings.
+
+## Stack
+
+- **SearXNG**: Self-hosted metasearch JSON API running internally on `127.0.0.1:8080`.
+- **curl_cffi + asyncio**: Concurrent HTTP-first page fetching with Chrome TLS impersonation (~5 MB RAM per request, no Chromium).
+- **trafilatura + BeautifulSoup**: Boilerplate removal + high-signal outbound link extraction.
+- **FlashRank (`ms-marco-MiniLM-L-12-v2`)**: Tiny ~30 MB ONNX CPU reranker so your LLM only receives the top relevant passages.
+- **DiskCache**: SQLite-backed caching (30 min for search queries, 12 hrs for extracted pages).
+
+## Project Structure
+
+- `Dockerfile` — Builds FastAPI + SearXNG (in an isolated venv) + pre-downloads FlashRank ONNX model.
+- `app.py` — FastAPI server on port `7860` exposing `/health`, `/search`, and `/deep_fetch`.
+- `searxng/settings.yml` — Resilient engine config (DuckDuckGo, Brave, Qwant, Wikipedia, arXiv, GitHub, Google, Bing).
+- `start.sh` — Launches SearXNG in the background and Uvicorn on port `7860`.
+- `agent/deep_research.py` — 3-loop Deep Research agent in Python (OpenAI-compatible).
+- `agent/deep_research.ts` — 3-loop Deep Research agent in TypeScript (Next.js / Node 18+).
+
+## Deploy to Hugging Face Spaces
+
+1. Create a new **Docker** Space on Hugging Face (set it to **Private** if it's only for your app).
+2. Push this directory to your Space's Git repository (note: the YAML frontmatter at the top of this `README.md` configures `sdk: docker` and `app_port: 7860` automatically).
+3. In **Space Settings → Variables and secrets**, add:
+   - `API_KEY` (Secret): A strong random bearer token your app will send in `Authorization: Bearer <API_KEY>`.
+   - `SEARXNG_SECRET` (Secret, optional): Random 32-byte hex string.
+4. Once running, verify with:
+   ```bash
+   curl https://<your-space>.hf.space/health
+   ```
+
+## Example `/deep_fetch` Request
+
+```bash
+curl -X POST https://<your-space>.hf.space/deep_fetch \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "query": "How does FlashRank compare to bge-reranker-base on CPU?",
+    "queries": [
+      "FlashRank vs bge-reranker-base CPU latency benchmark",
+      "site:github.com PrithivirajDamodaran FlashRank"
+    ],
+    "follow_links": true,
+    "top_k_chunks": 8
+  }'
+```
+
+## Using the 3-Loop Deep Research Agent
+
+### Python
+```bash
+export HF_SPACE_URL="https://<your-space>.hf.space"
+export HF_API_KEY="YOUR_API_KEY"
+export LLM_API_KEY="YOUR_LLM_KEY"
+python agent/deep_research.py
+```
+
+### TypeScript
+Import `runDeepResearch` from `agent/deep_research.ts` into your Next.js API route or backend service.

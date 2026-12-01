@@ -1,0 +1,99 @@
+---
+title: LTX-2.5 Image + Audio to Video
+emoji: 🎬
+colorFrom: indigo
+colorTo: purple
+sdk: gradio
+sdk_version: 6.31.0
+python_version: "3.12"
+app_file: app.py
+startup_duration_timeout: 1h
+short_description: Animate one image to a video driven by your audio
+license: other
+models:
+  - Lightricks/LTX-2.5
+---
+
+# LTX-2.5 Image + Audio to Video
+
+A Hugging Face ZeroGPU Space that turns a single image and an audio clip into an
+mp4 video with [LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5). The image
+becomes the first frame (cropped to the chosen aspect ratio), the audio sets the
+video length (1–15 seconds), and the original audio is kept in the output.
+
+## Usage
+
+### In the browser
+
+1. Upload an image (it becomes the first frame) and an audio clip (1–15 seconds;
+   longer clips are cut to their first 15 seconds).
+2. Write a prompt, or click a template chip (**Natural motion**, **Talking head**,
+   **Music video**) to fill the prompt box with a ready-made prompt. Chips only fill
+   the box; edit the text freely — the text in the box when you press **Generate**
+   is what is used, and an empty box is allowed. The lip-sync templates describe
+   lips, mouth and jaw moving in sync with the audio.
+3. The aspect ratio (`16:9`, `1:1`, `9:16`) is preselected to the one nearest your
+   image; the image is center-cropped to it. Pick a resolution (`512p`, `768p`,
+   `1080p`; default `768p`), which sets the short side of the video.
+4. The **Seed** box starts with a random number and keeps it between runs; press
+   🎲 for a new one. The same inputs, options and seed give the same video.
+5. Optional: open **Style LoRA** and tick a LoRA (for example **Soft Enhance**). A
+   strength slider appears with the LoRA's default; drag it to taste. No LoRA is
+   enabled by default, and an unticked LoRA has no effect.
+6. Press **Generate**. You get the mp4 video (with your audio), a png of its last
+   frame, and the seed used.
+
+
+### Over the API
+
+The Space exposes one public endpoint, `/generate`:
+
+| Parameter | Type | Default |
+|---|---|---|
+| `image` | image file path or URL | required |
+| `audio` | audio file path or URL, 1–15 s | required |
+| `prompt` | string, or `null` for the "Natural motion" template prompt | `null` |
+| `aspect_ratio` | `"16:9"`, `"1:1"`, `"9:16"`, or `null` for the nearest to the image | `null` |
+| `resolution` | `"512p"`, `"768p"`, `"1080p"` | `"768p"` |
+| `seed` | whole number `0`–`2147483647`, or `null` for random | `null` |
+| `loras` | JSON object `{lora_id: strength}`, e.g. `{"soft-enhance": 1.0}`; strength `0.0`–`1.5` | `null` |
+
+An omitted, `null` or `{}` `loras` means no LoRA; an unknown id or an out-of-range
+strength returns an error.
+
+It returns `(video, last_frame, seed)`. Invalid input (for example audio shorter
+than 1 second) returns an error with a readable message.
+
+```python
+from gradio_client import Client, handle_file
+
+client = Client("naicoi/ltx25-image-audio-to-video")
+video, last_frame, seed = client.predict(
+    image=handle_file("portrait.jpg"),
+    audio=handle_file("speech.wav"),
+    prompt="A person speaking directly to the camera, lips in sync with the speech.",
+    api_name="/generate",
+)
+```
+
+### As an MCP tool
+
+The Space runs an MCP server; `generate` is its only tool, with a description of
+every parameter and its allowed values. Point an MCP client at
+`https://naicoi-ltx25-image-audio-to-video.hf.space/gradio_api/mcp/`.
+
+## LoRA credits
+
+Style LoRAs are third-party adapters, each pinned to an exact revision:
+
+- **Soft Enhance** by vrgamedevgirl84 —
+  <https://huggingface.co/vrgamedevgirl84/LTX_2.3_Soft_Enhance_Style_LoRa>. The
+  model card states no license.
+
+## License
+
+- **App code** in this repository is licensed under the GNU Affero General Public
+  License v3.0 — see [`LICENSE`](LICENSE).
+- **Model weights** (LTX-2.5) are distributed under the
+  [LTX-2.x Community License](https://github.com/Lightricks/LTX-2/blob/main/LICENSE).
+  Your use of the model and its outputs is subject to that license.

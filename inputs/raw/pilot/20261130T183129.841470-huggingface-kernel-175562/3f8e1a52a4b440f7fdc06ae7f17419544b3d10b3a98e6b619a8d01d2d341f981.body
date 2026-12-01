@@ -1,0 +1,319 @@
+---
+license: apache-2.0
+tags:
+  - neuron
+  - nki
+  - trainium
+  - inferentia
+  - qwen3.5
+  - deltanet
+  - gated-delta-net
+  - linear-attention
+  - prefill
+  - decode
+  - token-generation
+  - training
+  - autograd
+---
+
+# Qwen3.5 Gated DeltaNet NKI Kernels for AWS Trainium/Inferentia
+
+> **Renamed (2026-10-16):** this repo was `jburtoft/qwen35-deltanet-tkg-full`. The old name
+> redirects here, and existing `version=` pins keep working, but please update to
+> `jburtoft/qwen35-gdn-deltanet-neuron-kernels`.
+
+> **⚠️ Inference users on v5-v14: upgrade to v15.** The multi-token prefill kernel those
+> versions use (`deltanet_chunked_prefill`) returns **wrong output on real trained
+> checkpoints**. On base Qwen3.5-2B, Qwen3.5-0.8B and a LoRA fine-tune of 2B, 5 of 18
+> linear-attention layers fail at every sequence length tested (384-3072), and some outputs
+> are non-finite. Synthetic and random-weight tests do not show it. v15 replaces that core
+> with nkilib `gdn_cte` (Schur inverse). On the same real inputs every head is within
+> 7.7e-3 of fp32, and the layer is 2.9-10x faster. If you cannot upgrade, set
+> `layers.USE_CHUNKED_PREFILL = False`. Training (v8+) and decode are not affected.
+
+**Version 15 (2026-10-16)**: **Prefill correctness fix + 3-10x faster prefill.** New default multi-token core: nkilib `gdn_cte` (Schur-complement inverse, bf16 operands, fp32 state, LNC=2, native GQA, cached-state in/out), loaded from the nkilib bundled with the Neuron stack. A new real-checkpoint gate (`tests/test_real_input_parity.py`) passes on every layer and head of three checkpoints at S = 384-3072, B = 1/4. Also: an exact shift-add prefill conv1d (7-8x at B=4), and v12's fused `in_proj` limited to decode (it was 3.8x slower on prefill). Requires PyTorch Native Beta 6+. See CHANGELOG.
+
+**Version 14 (2026-09-18)**: **Backward reverse-cumsum as one matmul — 1.09-1.17x training, 33/33 paired wins.** On-core profiling showed two element-by-element `flip` loops (16384 one-element copies) were **85% of the backward kernel**. A suffix sum is a matmul against the lower-triangular mask the kernel already builds, replacing both flips and the scan. All gradients still cos 1.000000. See CHANGELOG.
+
+
+**Version 13 (2026-09-14)**: **Fuses the two `l2norm` calls into one** — ~4-7% end-to-end, **bit-identical**, and positive on every shape measured (min 1.037-1.074x, 8/9 or 9/9 paired wins). `query` and `key` are the same shape at that point, so one stacked `_l2norm` replaces two launches. Follows v12's fused `in_proj`; both remove launch overhead rather than arithmetic. See CHANGELOG.
+
+
+**Version 12 (2026-09-14)**: **Fuses the four `in_proj` matmuls into one** — ~1.5-3.5% end-to-end, **bit-identical**, no kernel changes. They all consume the same `hidden_states`, so one concatenated matmul plus a split replaces four launches (component 3.01x in isolation; ~3% end-to-end, which is what the per-layer arithmetic predicts). Tokens match stock. See CHANGELOG.
+
+
+**Version 11 (2026-09-10)**: **Sets `can_torch_compile`, fixing a 25-127x silent regression.** Without it, wrapping the model in `torch.compile` made `kernels` quietly swap our kernel back out for the stock HuggingFace layer — `0/18` layers kernelized, generation 25-127x slower, tokens still matching so nothing looked broken. Now `18/18`, at eager speed. Also fixes stale `version` pins in our own examples (they pointed at v6/v3, predating the v7 and v8 correctness fixes). No kernel changes. See CHANGELOG.
+
+
+> **⚠️ Training users: raise `torch._dynamo.config.recompile_limit` (default 8) before
+> `torch.compile`.** Every distinct padded sequence length is its own Dynamo specialization, so a
+> run touching more than 8 of them silently stops compiling — **measured 1.19x slower overall, up
+> to 1.44x per length** (7.15 vs 6.02 ms mean, B=1/H=8, 12 lengths 128–1536 on trn2), degradation
+> starting at exactly the 9th shape, `frames ok` dropping 12/12 → 8/9. No error is raised. Fix:
+> `torch._dynamo.config.recompile_limit = 256`. Detail in `training.py`.
+> Inference does not need this (Dynamo compiles no frames there), but it **does** require
+> `version >= 11` — see the v11 note above.
+
+**Version 10 (2026-09-06)**: **Transpose-free triangular solve** — 1.074x kernel-only on top of v9, and end-to-end vs stock HF improves on every workload: **1.60x prefill-heavy, 1.20x balanced, 1.16x decode-heavy** (all four measurements non-overlapping). Exploits `(A^2)^T = (A^T)^2` to carry both `Apow` and `Apow_T`, cutting `nc_transpose` from 42 to 14 per chunk, plus `dma_transpose` for two pure layout swaps that were each wasting a `[128,128]` PSUM tile. Numerically equivalent to v9 (max abs diff 4.7e-10, ~2000x under v9's own error budget) and still **token-identical to stock**. See CHANGELOG.
+
+
+**Version 9 (2026-09-02)**: **Gated-RMSNorm tail folded into the decode kernel** — ~1.05x median, up to ~1.10x on long decodes, on top of v8, and still token-identical to stock. Decode runs once per generated token, so removing ~9 kernel launches per layer scales with token count; the equivalent prefill fold (v8) measured neutral because it fires once per request. End-to-end vs stock HF: **1.11x-1.18x decode-heavy, 1.26x balanced, 1.60x prefill-heavy**. Also ships two documented negative results (BF16 GEMM operands, prefill folding) disabled by default. See CHANGELOG.
+
+
+**Version 8 (2026-09-01)**: **The v7 conditioning fix, ported to the training path.** v7 fixed the inference kernel; the training forward still had the identical global Neumann doubling product, computing an `N` with **cos 0.708** vs fp64 on real checkpoint inputs (worst head 0.253). Because that kernel saves `N` as `N_stack` for the backward, this corrupted the forward output **and every gradient**. Now fixed with the same row-block substitution and verified **on trn2 hardware**: forward, state, and all five gradients at **cos 1.000000** on both random and real-checkpoint inputs. **Training users should move to v8**; inference behavior is identical to v7. Note that random-weight tests return 1.000000 even with the broken solver — only real-checkpoint inputs expose this class of issue. See CHANGELOG.
+
+
+**Version 7 (2026-09-01)**: **Chunked-parallel prefill fixed and re-enabled.** The v5 chunked kernel was numerically wrong; v6 disabled it. v7 fixes the actual fault and turns it back on.
+
+The fault was **fp32 conditioning of the triangular inverse**, not gate underflow. Building `(I-A)^-1` as a global product `(I+A)(I+A^2)...(I+A^64)` is exact in fp64, but its intermediate powers spike to `|A^16| = 4.6e6` for `|A| ~ 25` and must cancel back to O(1) -- a 185,000x excursion fp32 cannot absorb. v7 solves the inverse by **row-block forward substitution** over 32-row blocks, which never forms those powers (median intermediate growth 0.51x vs 2647x) and needs ~12x fewer multiply-adds.
+
+Result: layer-0 cosine vs stock **0.701297 -> 0.999992**, matching the token-serial path exactly, with `generate()` output **token-identical** to stock HuggingFace at S = 60/128/200/301. End-to-end vs stock HF, measured on trn2 (median of 5, warmed):
+
+| workload | v7 chunked | v6 token-serial |
+|---|---|---|
+| prefill-heavy 512/8 | **1.51x** | 0.65x |
+| prefill-heavy 1024/8 | **1.50x** | 0.67x |
+| balanced 256/64 | **1.17x** | 0.96x |
+| decode-heavy 128/128 | **1.10x** | 1.03x |
+
+So v7 is the first release that is both correct AND faster than stock. **Anyone on v5 or v6 should move to v7.**
+
+*Validity bound*: the block solver buys ~2-3 orders of magnitude of headroom, not immunity. Past `|A|_F ~ 35`, `cond(I-A)` reaches 8e15 and fp32 cannot solve the system by any algorithm. This checkpoint sits at `|A|_F` median 12.25 / max 24.97, inside the supported range; a model with materially larger `|A|_F` should set `layers.USE_CHUNKED_PREFILL = False`. See CHANGELOG.
+
+**Version 6 (2026-08-31)**: **Correctness stopgap.** v5 enabled `deltanet_chunked_prefill` by default, and that kernel diverges from the reference at sequence lengths >= ~126 with 16 heads (cosine similarity vs stock drops to 0.9930, enough to change generated tokens). v6 defaults the multi-token path back to the token-serial kernel, which measures 0.999992 against stock at every length tested and produces **token-identical** `generate()` output. **Anyone on v5 should move to v6.** Note v6 is correctness-first: end-to-end it is ~parity with stock HuggingFace (0.86x prefill-heavy, 1.07x decode-heavy), not a speed win. Superseded by v7, which fixes the chunked kernel and re-enables it. See CHANGELOG.
+
+**Version 5 (2026-08-31)**: Chunked-parallel PREFILL is now the default multi-token path. New `deltanet_chunked_prefill` replaces the token-serial recurrence and the per-(batch, head) dispatch loop with `O(S/128)` chunks of `[128,128]` Tensor-engine matmuls in a single launch, covering fresh *and* cached prefill. **3.5x-28.6x faster at the layer level** (S=2048, H=16: 358 ms -> 12.5 ms) on synthetic configurations. NOTE: superseded by v6 -- this kernel is not numerically correct at long sequence lengths on the real model configuration, and is disabled by default from v6 onward. Handles any `seq_len`, including short and unaligned. Also: the chunked training kernels generate their triangular masks in-kernel (**breaking change** for direct kernel callers -- see CHANGELOG), and a `benchmarks/` suite is included. See CHANGELOG.
+
+**Version 4 (2026-08-14)**: Batched PREFILL. New `deltanet_recurrent_fwd_batched` runs all B*H (request, head) groups of a serving batch in ONE context-encoding launch (prefill analog of v3.3's batched decode). Bit-identical to `deltanet_recurrent_fwd` per group. **1.16-1.38x** vs grid-launching (S 512->2048). Honest note: prefill is a *serial recurrent scan*, so unlike batched DECODE (3.96-31.8x, measured against a per-request loop on the torch-xla lazy-tensor path) this is launch-overhead amortization only, NOT a compute speedup. See CHANGELOG.
+
+**Version 3.3 (2026-08-07)**: Multi-request decode throughput. New `deltanet_tkg_batched_bh` batches ALL B*H (request, head) items of a serving batch into ONE launch, and the decode path now calls it once instead of looping the batch in Python. **3.96x @ B=4, 16x @ B=16, 31.8x @ B=32** vs a per-request loop on the torch-xla lazy-tensor path (~50 ms per launch); the gain is launch amortization and scales with per-launch overhead. On-core cost is flat at ~3.1 us/item (bit-identical output+state; neutral at B=1). Recurrent + training kernels unchanged. See CHANGELOG.
+
+**Version 3.2 (2026-08-07)**: Prefill/recurrent decode throughput via the key-fold body reformulation. `deltanet_recurrent_fwd` and `deltanet_recurrent_fwd_state` get **1.32-1.40x** (bit-identical output, cos=1.0) by moving the per-token state update off the Vector engine onto the idle Tensor engine (TE 30%->56%). `deltanet_tkg_batched` and the training kernels are unchanged (the key-fold is neutral-to-regressive on single-token decode). Drop-in upgrade. See CHANGELOG.
+
+**Version 3.1 (2026-08-06)**: Inference kernel throughput optimization via SBUF preload. Applies to all three inference kernels (`deltanet_recurrent_fwd`, `deltanet_recurrent_fwd_state`, `deltanet_tkg_batched`). **Bit-identical output to v3.0** -- drop-in upgrade with 1.03-2.32x speedup depending on shape. Training kernels unchanged. See CHANGELOG for the full performance table and root-cause analysis.
+
+**Version 3.0 (2026-08-03)**: Consolidated inference + training kernels. Single package covering prefill, decode, and training (forward + custom NKI backward). Supersedes the split between `qwen35-deltanet-tkg-full` v2 (inference only) and `qwen35-deltanet-neuron-kernels` v3.x (training only) -- both are now unified here.
+
+## What ships
+
+Seven NKI kernels + two nn.Module wrappers. All parity-verified at cos_sim = 1.000000 vs a CPU FP32 reference across 20+ shapes, on both `nki.simulate` and real trn2.3xlarge hardware.
+
+| Component | Purpose | Best config |
+|---|---|---|
+| `NeuronGatedDeltaNet` (nn.Module) | Drop-in replacement for `Qwen3_5GatedDeltaNet`. Dispatches to the right kernel per phase (fresh prefill, cached prefill, single-token decode). | Inference + `model.generate()` |
+| nkilib `gdn_cte` (runtime import, `nki_ops.py`) | **Default multi-token core (v15).** Chunked-parallel Schur-inverse prefill, one launch for all (batch, head), bf16 operands / fp32 state, LNC=2, native GQA, fresh or cached. Correct on real checkpoints. | All prefill and multi-token continuation (`layers.PREFILL_CORE = "nkilib"`). |
+| `deltanet_chunked_prefill` | **DEPRECATED (v5-v14 default).** Wrong on trained checkpoints (see CHANGELOG v15). | Reproduction only (`PREFILL_CORE = "legacy"`). |
+| `deltanet_recurrent_fwd` | Fresh-state token-serial prefill kernel. Fallback / reference. | `USE_CHUNKED_PREFILL = False`. |
+| `deltanet_recurrent_fwd_batched` | Fresh-state prefill for ALL B*H (request, head) groups in one launch (v4). Bit-identical to `deltanet_recurrent_fwd` per group. | Multi-request serving prefill (BS>1). 1.16-1.38x vs grid-launching — launch-overhead amortization (prefill is a serial scan; not a compute speedup). |
+| `deltanet_recurrent_fwd_state` | Cached-state prefill kernel. DMAs state in/out of HBM. | Multi-token continuations from cache. |
+| `deltanet_tkg_batched` | Single-token decode; all H heads of ONE request batched into one launch. | Autoregressive generation, BS=1. |
+| `deltanet_tkg_batched_bh` | Single-token decode; ALL B*H (request, head) items of a serving batch in one launch (v3.3). | Multi-request serving decode (BS>1). 3.96x-31.8x vs a per-request loop on the torch-xla lazy-tensor path (launch amortization; scales with per-launch overhead). |
+| `NeuronGatedDeltaNetTrainableBatchedCompilable` (nn.Module) | Training-capable module. Batched over B*H, `torch.compile`-friendly. | Training with `torch.compile(backend="neuron")`. |
+| `deltanet_fused_chunked_fwd_batched` | Chunked-parallel training-form forward. Saves N + w per chunk for backward. | `seq_len >= 128 && seq_len % 128 == 0`. |
+| `deltanet_fused_chunked_bwd_batched` | Custom NKI backward. Reverse-chunk dS recurrence + in-kernel forward re-pass. Cos=1.0 vs FLA autograd on all 6 gradients. | Training with `.backward()`. |
+
+Head_dim = 128 (hard-coded). Chunk_size = 128 for training. FP32 state throughout. Compatible with all Qwen3.5 dense/MoE variants (0.8B, 2B, 4B, 9B, 27B, 35B-A3B).
+
+## Quick start
+
+### Inference (HF Transformers `KernelConfig`)
+
+> Pin **`version` >= 15** for inference. **v5 and v7-v14 used a chunked prefill that is wrong on
+> trained checkpoints** (v6 shipped with it disabled), and v4-v7 had a corrupted training
+> forward (pin >= 8 for training). See CHANGELOG.
+
+```python
+from transformers import AutoModelForCausalLM, AutoTokenizer, KernelConfig
+import torch
+
+kernel_config = KernelConfig({
+    "Qwen3_5GatedDeltaNet": (
+        "jburtoft/qwen35-gdn-deltanet-neuron-kernels:NeuronGatedDeltaNet",
+        {"trust_remote_code": True, "version": 15},
+    ),
+})
+
+model = AutoModelForCausalLM.from_pretrained(
+    "Qwen/Qwen3.5-0.8B-Base",
+    dtype=torch.bfloat16,
+    kernel_config=kernel_config,
+    device_map="neuron",
+)
+
+tokenizer = AutoTokenizer.from_pretrained("Qwen/Qwen3.5-0.8B-Base")
+inputs = tokenizer("The history of computing is", return_tensors="pt").to("neuron")
+outputs = model.generate(inputs["input_ids"], max_new_tokens=32, do_sample=False)
+print(tokenizer.decode(outputs[0]))
+```
+
+### Training (batched module, `torch.compile`-friendly)
+
+```python
+import torch
+from kernels import get_kernel
+
+k = get_kernel("jburtoft/qwen35-gdn-deltanet-neuron-kernels", version=15, trust_remote_code=True)
+
+model = k.NeuronGatedDeltaNetTrainableBatchedCompilable(chunk_size=128).to("neuron")
+compiled = torch.compile(model, backend="neuron", fullgraph=False)
+
+# q, k, v shape (B, T, H, 128); g, beta shape (B, T, H); T must be multiple of 128
+output, final_state = compiled(q, k, v, g, beta, initial_state=None)
+loss = output.sum()
+loss.backward()   # gradients flow through the custom NKI backward
+```
+
+### Training (raw functional API)
+
+```python
+import torch
+from kernels import get_kernel
+
+k = get_kernel("jburtoft/qwen35-gdn-deltanet-neuron-kernels", version=15, trust_remote_code=True)
+
+# For B*H flattened shapes:
+output, final_state = k.fused_chunked_gdn_batched(
+    q_bh, k_bh, v_bh, g_bh, beta_bh, initial_state=None,
+)
+```
+
+Convention: `q, k, v` shape `(BH, T, 128)`, `g, beta` shape `(BH, T, 1)`. The module wrapper handles the `(B, T, H, D) -> (BH, T, D)` reshape.
+
+## Performance (Beta 4, trn2.3xlarge, verified 2026-08-03)
+
+### Inference kernels
+
+| Kernel | Shape | Warm median (ms) | Warm min (ms) |
+|---|---|---:|---:|
+| `deltanet_recurrent_fwd` | B=1 T=15 H=1 | 0.262 | 0.248 |
+| `deltanet_recurrent_fwd` | B=1 T=51 H=1 | 0.435 | 0.418 |
+| `deltanet_recurrent_fwd` | B=1 T=128 H=16 | 1.054 | 1.011 |
+| `deltanet_recurrent_fwd_state` | B=1 T=15 H=1 | 0.285 | 0.279 |
+| `deltanet_recurrent_fwd_state` | B=1 T=51 H=1 | 0.461 | 0.452 |
+| `deltanet_recurrent_fwd_state` | B=1 T=128 H=16 | 1.043 | 1.020 |
+| `deltanet_tkg_batched` | B=1 H=1 decode | 0.220 | 0.208 |
+| `deltanet_tkg_batched` | B=1 H=16 decode | 0.308 | 0.281 |
+
+### Training module (fwd + bwd, batched)
+
+| Shape | Eager (ms) | + torch.compile (ms) | Compile speedup |
+|---|---:|---:|---:|
+| B=1 T=128 H=1 | 3.83 | **2.15** | 1.78x |
+| B=1 T=256 H=8 | 6.39 | **3.01** | 2.12x |
+| B=1 T=512 H=8 | 8.66 | **4.72** | 1.83x |
+| B=1 T=1024 H=8 | 11.00 | **8.01** | 1.37x |
+| B=1 T=2048 H=8 | 17.86 | **14.50** | 1.23x |
+| B=2 T=512 H=4 | 8.37 | **4.70** | 1.78x |
+| B=2 T=1024 H=8 | 15.78 | **14.28** | 1.10x |
+
+Backward on-core time: **247 µs at seq=1024, only 1.26x forward** (vs. the ~2x rule-of-thumb) -- see repo history for the profiling report.
+
+## Requirements
+
+- **Hardware**: trn2 (tested on trn2.3xlarge). NxDI 0.9+ dropped Trn1/Inf2 support.
+- **SDK**: PyTorch Native **Beta 6** (torch 2.13, nki 0.7.0b1) for the v15 prefill core, which needs the `nkilib.experimental.gdn` Schur `gdn_cte` bundled in that container. On older stacks the layer falls back to the token-serial prefill (correct but slow). Verified 2026-10-16 on trn2.3xlarge, DLAMI 20260818.
+- **Transformers**: `>= 5.14` (tuple-form `KernelConfig` with `version` / `trust_remote_code`).
+- **Kernels library**: `pip install "kernels>=0.17"`.
+
+## Repository layout
+
+```
+build/torch-neuron/
+├── __init__.py                              # public API re-exports
+├── metadata.json                            # HF kernels library metadata
+├── constants.py                             # P_MAX, _BROADCAST_MASK
+├── ops.py                                   # torch_causal_conv1d helpers (inference)
+├── layers.py                                # NeuronGatedDeltaNet inference module
+├── gdn_autograd_batched.py                  # FusedChunkedGDNBatched autograd.Function
+├── training.py                              # NeuronGatedDeltaNetTrainableBatchedCompilable
+└── nki_kernels/
+    ├── __init__.py                          # re-exports all 6 NKI kernels
+    ├── deltanet_recurrent_fwd.py            # inference: fresh-state CTE
+    ├── deltanet_recurrent_fwd_state.py      # inference: cached-chunk CTE
+    ├── deltanet_tkg_batched.py              # inference: batched TKG decode (H heads, 1 request)
+    ├── deltanet_tkg_batched_bh.py           # inference: batched TKG decode (all B*H items, v3.3)
+    ├── deltanet_fused_chunked_fwd_batched.py  # training: chunked-parallel fwd
+    └── deltanet_fused_chunked_bwd_batched.py  # training: custom NKI backward
+```
+
+Users load the package the standard way -- `KernelConfig` fetches all files under `build/torch-neuron/` automatically. The internal file split is transparent to consumers.
+
+## Correctness
+
+**Inference** (verified 2026-08-03 on Beta 4 hardware):
+- All 3 inference kernels: cos_sim = 1.000000, max_abs < 5e-9 across seq_len ∈ {2, 15, 51, 127, 128, 256}, H ∈ {1, 4, 16}, B ∈ {1, 4}
+- End-to-end `model.generate()` on Qwen3.5-0.8B-Base bfloat16: identical output tokens to the HF fallback path (verified in tkg-full v2 release, 2026-07)
+
+**Training** (verified 2026-08-03 on Beta 4 hardware + 2026-07-23 on Beta 3):
+- Forward parity vs FLA reference: cos_sim = 1.000000 across 22+ configurations
+- All 6 gradients (dq, dk, dv, dg, dbeta, dinitial_state) match FLA's `naive_chunk_gated_delta_rule` + `torch.autograd.grad`: cos_sim = 1.000000 (bit-identical, max_abs = 0.0)
+- Both eager and `torch.compile(backend="neuron")` paths verified at B ∈ {1, 2}
+
+## What changed vs previous published versions
+
+### From `qwen35-deltanet-tkg-full:v2` (inference-only, 2026-07)
+
+- **Adds training kernels**: `deltanet_fused_chunked_fwd_batched`, `deltanet_fused_chunked_bwd_batched`, `NeuronGatedDeltaNetTrainableBatchedCompilable`. Formerly published at `qwen35-deltanet-neuron-kernels:v3.1-batched`.
+- **Adds `FusedChunkedGDNBatched` autograd Function**: enables `.backward()` through the fused chunked kernels.
+- Inference kernels unchanged (byte-identical to `v2/build/torch-neuron/nki_kernels/*.py`).
+- No API breaks for existing inference consumers.
+
+### From `qwen35-deltanet-neuron-kernels:v3.1-batched` (training-only, 2026-07)
+
+- **Adds inference kernels**: `deltanet_recurrent_fwd`, `deltanet_recurrent_fwd_state`, `deltanet_tkg_batched`, `NeuronGatedDeltaNet` module. Formerly published at `qwen35-deltanet-tkg-full:v2`.
+- **Dropped dominated kernels**: per-slice variants (`deltanet_fused_chunked_fwd`, `deltanet_fused_chunked_bwd`), non-batched module (`NeuronGatedDeltaNetTrainable`), non-compilable batched module (`NeuronGatedDeltaNetTrainableBatched`). All confirmed dominated by their batched-compilable replacements (see Pareto audit in this repo's history).
+- **Fixed `torch.compile` regression at B >= 2**: replaced `torch.zeros(BH, D, D)` with `q.new_zeros((BH, D, D))` in `gdn_autograd_batched.py` to make the shape torch-MLIR-legalizable under Dynamo tracing. The v3.1-batched tag errored on B >= 2 with `error: failed to legalize operation 'torch.aten.zeros'`; v3.0 works cleanly at both B=1 and B=2.
+
+The `qwen35-deltanet-neuron-kernels` repo is **retired**: every ref now raises `ImportError` with a pointer here. Use this repo.
+
+## Known limitations
+
+### Design tradeoffs
+
+Where the current design is suboptimal, so you can pick the right kernel for your workload.
+
+**1. The recurrent kernels are Tensor-Engine-underutilized (v5: no longer on the default path).**
+
+`deltanet_recurrent_fwd`, `deltanet_recurrent_fwd_state` and `deltanet_tkg_batched` implement the recurrence one token at a time. Each token issues `nc_matmul(stationary=state (128, 128), moving=(k or q) (128, 1))`; because the moving tensor's free dimension is 1, only one of 128 Tensor-Engine output-partition columns does useful work per matmul. Measured MFU on these kernels is 0.02-0.03%, against a structural ceiling of 0.22-9.71%.
+
+Two rounds of optimization addressed the *actual* wall-clock bottlenecks rather than the MFU number: v3.1 collapsed 6 tiny per-token DMAs into 6 per call (GPSIMD 58% -> 7% active, 1.03-2.32x), and v3.2 moved the rank-1 state update from the Vector engine onto the Tensor engine via a contraction-1 outer-product matmul (TE 30% -> 56%, VE 46% -> 31%, 1.32-1.40x, bit-identical). `deltanet_tkg_batched` does not benefit from the v3.2 body (single-token decode has no sequence loop over which to amortize the added transposes) and retains the v3.1 form.
+
+**This limitation does not affect the default multi-token path**, which (since v15) dispatches nkilib `gdn_cte`. The recurrent kernels remain available and are used for the `USE_CHUNKED_PREFILL = False` / `PREFILL_CORE = "recurrent"` fallback.
+
+Note for anyone benchmarking the recurrent kernels directly: v3.1's whole-sequence SBUF preload amortizes across a single long call but not across per-(batch, head) launches. Measure in the launch pattern you intend to use.
+
+**2. Short-sequence prefill (RESOLVED in v5).**
+
+Previously the chunked-parallel kernels required `seq_len % 128 == 0`, so short prefills had to use the token-serial recurrent path. The multi-token path (v5+, and the v15 nkilib core) zero-pads to a multiple of 128 and slices the result back, which is exact rather than approximate: padded tokens carry `g = 0` and `beta = 0`, so they contribute nothing to the recurrent state. Short and unaligned sequence lengths now use the chunked path.
+
+**3. Training modules are FP32-only.**
+
+All matmul operands, state accumulation and PSUM traffic in the training path are FP32. BF16 operands were evaluated on the token-serial recurrent kernel and did not improve wall-clock, because the PE was not on the critical path there.
+
+The chunked-parallel kernels are PE-critical (TE-active 68-73%), so BF16 is a genuine opportunity there and has not yet been attempted.
+
+**4. `torch.compile(backend="neuron")` has known limitations that shape the API surface.**
+
+- Only works on PyTorch Native Beta 3+ (`device="neuron"`). The XLA path with `torch.compile(backend="openxla")` cannot handle NKI custom ops.
+- Requires the `torch.autograd.Function` internal state allocations to use `tensor.new_zeros(size)` rather than `torch.zeros(size, device=...)` when `size` derives from a batched input's `shape[0]`. See `gdn_autograd_batched.py` for the pattern; `torch-MLIR` fails to legalize the symbolic-shape form at B >= 2.
+
+**5. `mm_arithmetic_intensity` for the training backward is 113, vs. 455 for the forward.**
+
+The backward reads the saved `N_stack + w_stack` per chunk (128 KB per chunk per (B, H)), which makes it more DMA-heavy relative to its matmul work. This shows up in the profile: forward DMA-active 10.1%, backward DMA-active 20.9%. Sync-active is also higher on the backward (10.0% vs. 1.0%). The backward is still 1.26x forward on-core time -- much better than the 2x rule-of-thumb -- but there's less headroom to improve.
+
+### What consumers should NOT do
+
+- **Do not use these kernels expecting near-peak MFU.** They are not designed for whole-model training throughput on their own; they are one linear-attention layer in a larger Qwen3.5 stack. The end-to-end MFU is dominated by the surrounding attention/MoE/dense stack, not this kernel.
+- **Do not pin `revision="v3.0"` (or any build before v8) for training.** v3.0-v7 shipped a training forward that is numerically wrong on real-checkpoint inputs (fixed in v8).
+- **Do not pin v5 or v7-v14 for inference.** Their default prefill is wrong on trained checkpoints (fixed in v15). Use `version=15, trust_remote_code=True`.
+- **Do not validate a GDN kernel with random weights only.** Random weights give per-chunk `|A|_F` of about 12-25. Real checkpoints reach 35-84. Use `tests/test_real_input_parity.py`.
+
+## Attribution
+
+- Reference math (forward + backward): [FLA](https://github.com/fla-org/flash-linear-attention) `chunk_gated_delta_rule`.
+- GDN paper: [Gated Delta Networks](https://arxiv.org/abs/2412.06464).
+- Custom NKI kernels: original work in this repo family, published under Apache 2.0.
+
+## License
+
+Apache 2.0.

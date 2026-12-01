@@ -1,0 +1,37 @@
+---
+title: Kandinsky 6.0 Video Super-Resolution
+emoji: 🎬
+colorFrom: purple
+colorTo: pink
+sdk: gradio
+sdk_version: 6.27.0
+python_version: "3.12"
+app_file: app.py
+suggested_hardware: zero-a10g
+pinned: true
+license: apache-2.0
+short_description: Tiled ×2 / ×4 video super-resolution for 5-second clips
+---
+
+# Kandinsky 6.0 Video Super-Resolution
+
+Gradio demo of the Kandinsky 6.0 VSR pipeline: **KVAE encode → latent upscaler → 2-step distilled SR DiT (tiled) → KVAE decode**, ×2 / ×2.25 / ×4 upscaling of 5-second clips.
+
+## Setup
+
+- **Hardware**: ZeroGPU. The models are built on the emulated CUDA device at startup (about a minute after the weights are cached; ~16 GB of tensors); each request runs in `@spaces.GPU` with a dynamic duration (6 min for ×2 / ×2.25, 12 min for ×4) on an `xlarge` slot (96 GB). Measured on ZeroGPU: a ×2 run of a 768×512 clip takes about 3 minutes in a fresh worker (30 s attention-kernel warmup + 2.5 min SR) and peaks at 51 GiB of GPU memory, so the 48 GB `large` slot does not fit. A dedicated GPU Space works too: `@spaces.GPU` is a no-op there.
+- **Secrets**: `HF_TOKEN` with read access to the model repos (`kandinskylab/Kandinsky-6.0-VSR-2.0-distilled2steps-Diffusers`); `GITHUB_TOKEN`, a GitHub token that can read `gen-ai-team/k6_video_sr`: at startup `sr_demo/bootstrap.py` installs the `kandinsky-6-video-sr` package from that repository into `.sr_package/` (secrets are not available to pip at build time). `SR_PACKAGE_REF` (variable, default `v0.5.0`) selects the branch, tag or commit.
+- **Variables** (optional): `SR_CHECKPOINT` selects the Diffusers bundle containing the DiT, KVAE and both latent upscalers. `SR_VAE` and `SR_LATENT_UPSCALER` are unset by default; set them only to override individual components; `SR_ZEROGPU_SIZE` selects the ZeroGPU slot (`xlarge` by default, see the peak-memory tile in the results); `KVAE_COMPILE=0` runs the KVAE eagerly instead of compiling it in every fresh GPU worker.
+- **Examples**: cards come from `examples/examples.json` (`file`, `description`, `scale`); thumbnails are generated at startup.
+
+### ZeroGPU notes
+
+ZeroGPU forks a worker per request (a warm worker is reused when the same GPU is idle), so the flex-attention and KVAE-decode kernels compile inside the request; the on-disk inductor cache makes later compilations shorter. `sr_demo/gpu.py` carries the adaptations the worker needs: `torch._dynamo` is imported before `spaces` (dynamo's type tables must see the genuine `torch.device`), the worker restores `torch.cuda._maybe_exchange_device` (the `spaces` restore maps it to the wrong builtin, which breaks the first compile), inductor kernel autotuning is timed with wall-clock time (CUDA event pairs never complete in the worker), and flex-attention is compiled in `default` mode instead of `max-autotune` (`KSR_FLEX_COMPILE_MODE`).
+
+The [`kandinsky-6-video-sr`](https://github.com/gen-ai-team/k6_video_sr) package is not modified for ZeroGPU: every adaptation is a patch applied here (`sr_demo/zero_gpu.py` at startup, `sr_demo/gpu.py` in the GPU worker).
+
+### Stalled ZeroGPU workers
+
+The `spaces==0.52.1` dispatcher waits indefinitely for a worker reply. The demo adds a version-checked adapter that kills a stalled worker and lets the native dispatcher release its allocation and fail the request, freeing the Gradio slot for the next request. It does not restart the app or reload the parent model.
+
+`SR_GPU_STARTUP_TIMEOUT` defaults to 120 seconds before entry into the GPU function. `SR_GPU_REQUEST_TIMEOUT` defaults to 480 seconds for ×2/×2.25 and 840 seconds for ×4, including worker startup. These clocks start when the dispatcher waits for the worker reply, after scheduling; they do not limit the HF allocation queue or response deserialization. The adapter is inactive on a dedicated GPU. Review the adapter before upgrading `spaces`: unsupported ZeroGPU versions fail at startup rather than silently losing timeout protection.

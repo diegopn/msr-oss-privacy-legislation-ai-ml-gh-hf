@@ -1,0 +1,65 @@
+---
+title: Huihui Gemma 4 31B Abliterated v2
+emoji: ⚡
+colorFrom: gray
+colorTo: blue
+sdk: gradio
+sdk_version: 6.16.0
+python_version: '3.12.12'
+app_file: app.py
+header: mini
+pinned: false
+---
+
+Custom Hugging Face Space for `huihui-ai/Huihui-gemma-4-31B-it-abliterated-v2`, adapted from the original Gemma 4 multimodal Space structure.
+
+## Model
+
+This app loads `huihui-ai/Huihui-gemma-4-31B-it-abliterated-v2` with `AutoProcessor` and `AutoModelForMultimodalLM`. This Space exposes text, image, and video inputs. Audio input is intentionally disabled because this model is initialized without an audio tower/audio embedder.
+
+## Run locally
+
+```bash
+uv sync
+uv run python app.py
+```
+
+The model is about 62.6 GB in bfloat16 sharded safetensors. On Hugging Face Spaces, keep the ZeroGPU `@spaces.GPU` generation path. The app requests ZeroGPU `xlarge` by default because the 31B bfloat16 multimodal model does not fit comfortably in the default 48 GB slice.
+
+## Runtime tuning
+
+The defaults are optimized for usable ZeroGPU latency rather than maximum theoretical output length:
+
+- `max_new_tokens` defaults to 1024 instead of a long-form cap.
+- Prior chat context is bounded to the newest 8 messages.
+- Only the newest prior media turn is retained, avoiding repeated image/video preprocessing on every follow-up.
+- Markdown/math/code rendering is deferred until streaming finishes, keeping the browser responsive.
+
+Useful environment overrides:
+
+```bash
+ZEROGPU_SIZE=xlarge              # use "large" only if the model/runtime fits
+ATTN_IMPLEMENTATION=sdpa         # set to flash_attention_3 only if installed and supported
+MODEL_DEVICE_MAP=cuda            # keep root-level CUDA placement for ZeroGPU
+MAX_INPUT_TOKENS=6144
+MAX_HISTORY_MESSAGES=8
+MAX_HISTORY_TEXT_CHARS=4000
+MAX_HISTORY_MEDIA_TURNS=1
+STREAM_MIN_INTERVAL_SECONDS=0.08
+STREAM_MIN_CHARS=24
+CACHE_IMPLEMENTATION=            # optional, e.g. static if validated on the deployed runtime
+```
+
+## API
+
+The app exposes a streaming Gradio API named `chat`.
+
+```python
+from gradio_client import Client
+
+client = Client("http://127.0.0.1:7860")
+for event in client.submit("Hello", api_name="/chat"):
+    print(event)
+```
+
+Space configuration reference: https://huggingface.co/docs/hub/spaces-config-reference

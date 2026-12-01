@@ -1,0 +1,69 @@
+---
+title: Sopro-Voice-Clone
+emoji: 🌬️
+colorFrom: blue
+colorTo: indigo
+sdk: gradio
+sdk_version: 6.2.0
+python_version: '3.13'
+app_file: app.py
+pinned: false
+license: apache-2.0
+short_description: Streaming zero-shot voice cloning with a 120M Sopro model.
+---
+
+# Sopro-Voice-Clone
+
+Gradio front end for [`samuel-vitorino/sopro-v2-turbo`](https://huggingface.co/samuel-vitorino/sopro-v2-turbo),
+a 120M-parameter streaming text-to-speech model that clones a voice zero-shot from
+5-20 seconds of reference audio. Trained for English, European Portuguese, French,
+and German. Output is 24 kHz mono.
+
+The device is detected automatically: CUDA when available, CPU otherwise. The
+public Space runs on `cpu-basic`.
+
+## Preset voices
+
+Every audio file in `voices/` is a preset, and the file stem becomes the dropdown
+label. Sopro clones from audio alone, so no transcript sidecar is needed. The
+shipped presets are the Kokoro-derived samples shared with the Pocket-TTS app.
+
+A custom clip can also be uploaded or recorded in the UI; it overrides the preset.
+
+## Generation modes
+
+- **Streaming** uses Sopro's native streaming path (chunked acoustic solve plus the
+  causal vocoder). Its ~0.7 s pieces are rebuffered before they reach the player:
+  the first update waits for *Initial Buffer*, later ones for *Min Seconds Per
+  Update*. Raise those if playback stutters on slow hardware.
+- **Offline per segment** renders each text segment whole, the path the model
+  authors call slightly cleaner. `SoproTTS.synthesize` returns only after every
+  segment is done, so the app runs the same loop itself and streams each finished
+  segment.
+
+The defaults follow the detected device. On CUDA the app streams with a 2 s
+buffer (~6.5x realtime on an RTX-class GPU). On the 2 vCPU `cpu-basic` Space,
+full precision measured 0.62x realtime streaming and 0.84x offline, and int8 was
+slower (~0.4x). Below realtime, streamed playback runs dry mid-sentence, so on
+CPU the app defaults to offline mode and a 6 s streaming buffer.
+
+In both modes long text is split on sentences, then clauses, then words, and the
+last *Prompt Tokens* of each segment carry into the next for continuity.
+
+## Parameters
+
+Every option the model exposes is in the UI: language tag, temperature, top-p,
+top-k, seed, acoustic solver steps, max/min seconds per segment, max characters
+per segment, stream chunk frames, reference length, style and prompt token
+counts, and int8 quantization (CPU only; it reloads the model).
+
+## Local usage
+
+```powershell
+.\scripts\setup-app-env.ps1 -AppName "Sopro-Voice-Clone"
+.\scripts\launch-app.ps1 -AppName "Sopro-Voice-Clone"
+```
+
+Sopro needs `torchaudio`, and the CUDA 12.6 wheel index has no `torchaudio` 2.12
+build for Windows, so this app pins the `torch`/`torchaudio` 2.11.0+cu126 pair
+instead of the repo's usual 2.12.

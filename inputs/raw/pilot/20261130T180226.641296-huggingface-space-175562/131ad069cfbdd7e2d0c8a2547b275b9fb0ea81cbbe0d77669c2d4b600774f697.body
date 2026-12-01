@@ -1,0 +1,69 @@
+---
+title: VRAM & GPU Cost Calculator
+emoji: ⚡
+colorFrom: blue
+colorTo: indigo
+sdk: static
+pinned: true
+license: mit
+short_description: VRAM any HF model needs + live GPU rental prices
+tags:
+  - vram
+  - gpu
+  - gpu-prices
+  - calculator
+  - inference
+  - fine-tuning
+  - llm
+  - cloud-gpu
+  - moe
+  - cost-per-token
+models: []
+---
+
+# VRAM & GPU Cost Calculator
+
+Pick any Hugging Face model, or paste its `org/name` or its page address, and see:
+
+- how much GPU memory it needs to run, fine-tune with LoRA, fully fine-tune, generate, transcribe or embed, at its published precision or at 16, 8 or 4 bits;
+- the cheapest GPU setups that hold it (one H100, two A100s, four RTX 4090s...), each priced live across the GPU clouds [FastGPU](https://fastgpu.co/?utm_source=huggingface&utm_medium=space&utm_campaign=gpu-cost-calculator) tracks, with a link to every offer;
+- for serving it, a modelled cost per 1M tokens on each setup, for the number of requests at once and the context you pick, with the working shown.
+
+It reads each model's own metadata from the Hub (the parameter count in its safetensors or GGUF header, its quantization config) and asks FastGPU's free match API for the sizing and the live prices. Nothing to install, no sign-in. Type a size such as `70B` for a model that is not on the Hub.
+
+## Which models
+
+Any public model on the Hub that publishes a parameter count. The search box lists 16,382 of them: the text, vision-language, image, video, speech and embedding models the Hub counted at 1,000 or more downloads in the 30 days before a build day from 2026-10-11 to 2026-11-30, plus the ones trending on those days. Left out of the list: models too small to need a rented GPU, adult and refusal-stripped fine-tunes, and builds for Apple silicon, CPUs or phones. Anything else is found through the Hub's own search as you type, or by pasting its `org/name`.
+
+## How the memory is sized
+
+The same way as on fastgpu.co, where this calculator also runs at [fastgpu.co/vram-calculator](https://fastgpu.co/vram-calculator?utm_source=huggingface&utm_medium=space&utm_campaign=gpu-cost-calculator), by FastGPU's matcher:
+
+- **Run / serve:** the weights (parameters × bytes per parameter: 2 at 16-bit, 1 at 8-bit, 0.5 at 4-bit), plus the KV cache for the requests at once and the context you pick (one request at 4K tokens unless you change it) and runtime headroom.
+- **Fine-tune with LoRA:** the frozen weights plus the adapters, their optimizer state and activations.
+- **Full fine-tune:** about 16 bytes per parameter (weights, gradients and Adam states) plus activations.
+- **Image, video, speech and embedding models** FastGPU knows (FLUX, SDXL, Wan, Whisper and more) use a figure for the whole pipeline, text encoders and VAE included.
+
+A quantized repo (AWQ, GPTQ, FP8, NVFP4, bitsandbytes) is sized at the bits it is stored in unless you pick another precision.
+
+A mixture of experts holds every expert in GPU memory, so it is sized on all of its parameters. DeepSeek-V4.1's Engram tables (hashed n-gram lookups; the answer shows their size) count in GPU memory too, unless you keep them in the machine's RAM, as SGLang's Engram placement option does; the answer then says how much RAM that takes.
+
+A GGUF repo is sized from the build you pick. The Weights menu lists the builds the repo holds (Q4_K_M, Q5_K_M, Q8_0 and so on) with the size of each file on the Hub, and that file is the weights a GPU has to hold: a build called 4-bit stores more than 4 bits per parameter, so sizing it from the name comes out too small. The answer shows the file's size and the bits per parameter it works out to. The full method: [fastgpu.co/methodology](https://fastgpu.co/methodology?utm_source=huggingface&utm_medium=space&utm_campaign=gpu-cost-calculator).
+
+## The cost per 1M tokens
+
+A model, not a measurement. Generating tokens is limited by memory bandwidth: each step reads the weights once and makes one token for every request in flight, so tokens per second are the requests times the cards' usable bandwidth over the GB read per step, capped by the cards' compute and by the shortest step any serving stack has been published at for one request. A mixture of experts reads only the parameters a token runs (from FastGPU's model list, the repo's name, such as A3B, or its config.json), plus the further experts a batch touches; Engram tables are looked up a few rows at a time, never streamed. The cost is the setup's live hourly price over the tokens it makes in an hour. Real serving stacks usually reach less, so read it as the lowest cost a setup could reach. The method: [fastgpu.co/methodology](https://fastgpu.co/methodology?utm_source=huggingface&utm_medium=space&utm_campaign=gpu-cost-calculator#cost-per-token).
+
+## Where the prices come from
+
+FastGPU collects the GPU rental prices providers publish (marketplaces, neoclouds and hyperscalers) and refreshes them through the day. Each price here is the provider's own per-GPU rate times the number of GPUs in the setup. Providers that pay FastGPU a referral fee when you rent from them through FastGPU are marked ★. "Recommended" (the default) sorts by price per hour with each ★ provider placed as if its price were divided by 1 plus its lift (20% to 100%, the most for the provider whose renters earn FastGPU the most), so it can lead a slightly cheaper setup but never a far cheaper one. "Lowest per hour" sorts by price alone, and "Lowest per token" by the modelled cost per 1M tokens. "Best match" orders by FastGPU's score, led by price and weighing reliability and availability, with the same lift. No price shown is changed.
+
+The price history is open: [fastgpu/cloud-gpu-prices](https://huggingface.co/datasets/fastgpu/cloud-gpu-prices) (CC BY 4.0, updated daily).
+
+## Use it from code
+
+```bash
+curl "https://fastgpu.co/api/v1/match?model=Qwen/Qwen3-32B&params_b=32.8&task=inference"
+```
+
+No key needed. Docs: [fastgpu.co/docs](https://fastgpu.co/docs?utm_source=huggingface&utm_medium=space&utm_campaign=gpu-cost-calculator).

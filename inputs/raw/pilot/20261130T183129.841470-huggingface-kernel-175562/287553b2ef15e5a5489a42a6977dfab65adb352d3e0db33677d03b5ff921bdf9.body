@@ -1,0 +1,126 @@
+---
+library_name: kernels
+license: apache-2.0
+tags:
+- kernel
+- webgpu
+- wgsl
+---
+# ai.onnx.Gemm
+
+`ai.onnx`  ·  standard ONNX operator  ·  ONNX opset ≥ 13
+
+## Description
+
+Computes `Y = alpha * A' * B' + beta * C`, where `A'` and `B'` are optionally transposed views of the 2-D input matrices `A` and `B`, and `C` is an optional bias broadcastable to shape `(M, N)`. Output `Y` has shape `(M, N)`.
+
+See the [ONNX `Gemm` spec](https://onnx.ai/onnx/operators/onnx__Gemm.html) for the reference semantics.
+
+## Inputs
+
+| Name | Upstream name | Logical dtype | Rank | Shape | Description | Presence |
+| --- | --- | --- | --- | --- | --- | --- |
+| `a` | `A` | `T` | `2` | — | Input matrix `A` with shape `(M, K)` when `transA` is 0, or `(K, M)` when `transA` is non-zero. | required |
+| `b` | `B` | `T` | `2` | — | Input matrix `B` with shape `(K, N)` when `transB` is 0, or `(N, K)` when `transB` is non-zero. | required |
+| `c` | `C` | `T` | — | — | Optional bias tensor broadcastable to `(M, N)`; treated as scalar 0 if absent. | optional |
+
+## Outputs
+
+| Name | Upstream name | Logical dtype | Rank | Shape | Description | Presence |
+| --- | --- | --- | --- | --- | --- | --- |
+| `y` | `Y` | `T` | `2` | derived | Output matrix of shape `(M, N)`. | required |
+
+## Attributes
+
+Default values (overridable per request):
+
+| Attribute | Default | Description |
+| --- | --- | --- |
+| `alpha` | `1` | Scalar multiplier applied to the matrix product A' * B'. |
+| `beta` | `1` | Scalar multiplier applied to the optional bias tensor C. |
+| `transA` | `0` | When non-zero, A is transposed before the multiplication. |
+| `transB` | `0` | When non-zero, B is transposed before the multiplication. |
+
+## Type constraints
+
+| Variable | Allowed dtypes |
+| --- | --- |
+| `T` | `float32`, `float16` |
+
+## Implementation variants
+
+One implementation is selected per call from the device capabilities, the request shapes and the dtypes; these notes say what each one covers.
+
+- `native16_packed_splitk` — Partitions underfilled half-precision matrix products across the reduction dimension, stores f32 partials and combines them in ascending slice order before scaling, optional broadcast bias and one half-precision conversion.
+- `native16_packed_64x64`, `native16_packed_128x128`, `native16_packed_64x128` — Computes half-precision matrix products with f32 accumulation, packed operand staging and reusable result-fragment storage. Applies scaling and optional broadcast bias before one conversion to half precision. A transposed `A` (`transA = 1`) is loaded as packed words when its layout is word-aligned, and with bounds-checked scalar loads otherwise.
+- `native16_register_64x64_k32` — Reuses half-precision operand fragments across multiple result tiles, accumulates in f32 and converts once after scaling and optional broadcast bias. Each operand is loaded in whole 32-bit words when its rows are word-aligned, and element by element otherwise; a runtime check of the subgroup layout falls back to a portable path.
+- `model_bias_small_grid_vec4` — Shares each activation load across four neighboring output columns for a deep, narrow fully connected layer (`transB = 1`, unit `alpha` and `beta`) with a bias, or for a single unbiased row. Accumulates and reduces in f32, and adds bias once per output.
+- `reg_generic_transB_f32_vec4_splitk` — Splits the transposed-B `f32` four-wide register tile's K reduction across `dispatch.z`, then sums partials in slice order.
+- `reg_generic_transA_f32_vec4` — Transposed-A f32 Gemm on the four-wide 128x64 register tile: A is stored `[K, M]`, so a lane stages a 4x4 block from four M-contiguous words and transposes it in registers into the packed K words the tile consumes.
+- `reg_generic_transB_f16_vec4_wg8` — Uses an 8x8-lane f16 transposed-B register tile over 32x32 blocks when the output covers a moderate number of 128x64 blocks; other block counts use the wider tile.
+- `reg_generic_notrans_vec4_splitk` — Cuts the K reduction of the no-transpose 128x64 f32 register tile into power-of-two slices across dispatch.z, with at least four K tiles per slice, then sums the f32 partials in a second pass.
+- `reg_generic_ragged_f32` — Four-wide `f32` register tiles for K not divisible by 32, N not divisible by four, transposed A with M not divisible by four, or both operands transposed. Scalar loads pack shared tiles, zero-filling edges and the final K tile; stores cover valid outputs.
+- `model_subgroup_matrix_splitk` — Partitions the K reduction across subgroup-matrix workgroups for a fully connected layer (`transA = 0`, `transB = 1`, unit `alpha` and `beta`: weights stored as `[N, K]`), then combines float32 partials and adds the optional bias. The combine pass reassociates the reduction.
+- `model_subgroup_matrix_wide` — Runs float32 GEMM for a fully connected layer (`transA = 0`, `transB = 1`, unit `alpha` and `beta`: weights stored as `[N, K]`) on 128x64 tiles with eight subgroups, each owning a 32x32 block, so each staged weight tile serves twice the rows. Consecutive workgroups cover eight row tiles per column tile. Each output sums K in order. Needs at least 256 tiles.
+- `model_subgroup_matrix_wide_m_tail` — Runs the complete 128-row bands like `model_subgroup_matrix_wide`, then computes the remaining rows with 32-row staged tiles and guarded stores. Both passes sum K in the same order.
+- `model_subgroup_matrix_tail_split` — Runs complete 64x64 tiles through a direct subgroup-matrix bulk pass, then a guarded pass computes the remainder: the partial final row band of a deep reduction, or the unaligned columns of a wide output, so the main pass needs no bounds checks.
+- `model_subgroup_matrix` — Runs subgroup-matrix GEMM for untransposed, transposed-`A` and fully connected (`transB = 1`, unit `alpha` and `beta`) products. An M not divisible by the wider row tile runs its last band on 32-row tiles; a bias narrows short reductions to 32-column tiles when the grid stays small and is added once at output; unaligned K or N use tail-safe staging.
+- `model_band_transb` — Few-row kernel for 2 to 32 rows of a fully connected layer (`transA = 0`, `transB = 1`, unit `alpha` and `beta`: weights stored as `[N, K]`). Each lane owns four columns and a group of rows, and each vec4 word from a K-contiguous weight row feeds the whole row band.
+- `model_band_transb_splitk` — Splits the K axis of `model_band_transb` (few rows of a fully connected layer: `transB = 1`, unit `alpha` and `beta`) into up to sixteen workgroup ranges. Each range writes f32 partials that a combine pass sums, adding the optional bias.
+- `model_dense_tiled` — Tiles a fully connected layer (`transA = 0`, `transB = 1`, unit `alpha` and `beta`: weights stored as `[N, K]`) through workgroup storage with vec4 operand loads into 32x64 output tiles: for f16 inputs each lane accumulates a 4x4 block over 64-deep K steps, for f32 one row of sixteen columns over 32-deep K steps. A row bias is added once per output.
+- `model_scalar` — Fallback that runs on any device: the lanes of a workgroup cooperatively reduce each output of a fully connected layer (`transB = 1`, unit `alpha` and `beta`), with or without bias.
+- `model_bias_small_grid` — Cooperative per-output reductions for a deep, narrow fully connected layer (`transB = 1`, unit `alpha` and `beta`) with a bias, when its tiled output grid is small.
+- `subgroup_matrix_generic_transA_split_tails` — Computes the tile-aligned interior with direct subgroup-matrix stores; extra passes then add the K remainder and compute the leftover edge rows and columns. This lets a transposed `A` use subgroup matrices when none of M, N and K is a tile multiple.
+- `scalar` — Portable tile, without bias or with any broadcastable bias: scalar, full `(M, N)`, `(M, 1)` column and `(N)` row biases are shader branches, tested in that order.
+- `subgroup_matrix_16x16x16` — Experimental `16x16x16` half-precision subgroup matrices with `f32` accumulation. The `alpha` scale and any `beta`-scaled bias are applied in `f32` before the output cast. The matrix path runs only when the workgroup's subgroups are complete and of the expected width; otherwise the kernel computes every output element without them.
+
+## Device requirements
+
+Some implementation variants require `subgroup-matrix`, `shader-f16`, and `subgroups`. Other variants run without them; which variant runs also depends on the request's shapes and dtypes.
+
+## Files
+
+- [`metadata.json`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/metadata.json) — kernel metadata (id, file digests, manifest spec, provenance)
+- [`manifest.json`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/manifest.json) — the op contract (source of truth)
+- [`test.json`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/test.json) — correctness cases
+- [`bench.json`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/bench.json) — benchmark cases
+- [`dense-tiled-matmul.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/dense-tiled-matmul.wgsl.jinja)
+- [`gemm-dense-f32-tiled-reg.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/gemm-dense-f32-tiled-reg.wgsl.jinja)
+- [`gemm-epilogue-tiled-reg.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/gemm-epilogue-tiled-reg.wgsl.jinja)
+- [`gemm-model-band-transb.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/gemm-model-band-transb.wgsl.jinja)
+- [`gemm-native16-packed-register.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/gemm-native16-packed-register.wgsl.jinja)
+- [`gemm-native16-register.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/gemm-native16-register.wgsl.jinja)
+- [`gemm-subgroup-matrix.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/gemm-subgroup-matrix.wgsl.jinja)
+- [`gemm-transa-tail-correction.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/gemm-transa-tail-correction.wgsl.jinja)
+- [`gemm.model.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/gemm.model.wgsl.jinja)
+- [`gemm.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/gemm.wgsl.jinja)
+- [`gemv-contiguous.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/gemv-contiguous.wgsl.jinja)
+- [`matmul-native16-splitk-reduce.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/matmul-native16-splitk-reduce.wgsl.jinja)
+- [`matmul-notrans-vec4-tiled-reg.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/matmul-notrans-vec4-tiled-reg.wgsl.jinja)
+- [`matrix-shaped-projection-gemm.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/matrix-shaped-projection-gemm.wgsl.jinja)
+- [`reduce-axis0-splitk-combine.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Gemm/blob/v1/build/webgpu/reduce-axis0-splitk-combine.wgsl.jinja)
+
+## Use with `@huggingface/kernels`
+
+```sh
+npm install --save-exact @huggingface/kernels@0.0.1-preview.4
+```
+
+Paste the example into a browser app that resolves npm imports. Serve the app over HTTPS or localhost with WebGPU available.
+
+Required output shapes and logical data types are inferred from the supplied inputs and attributes; result tensors are allocated automatically.
+
+The `version: 1` option selects the published kernel contract; it is independent of any operator opset, contrib `since_version`, or model version.
+It follows the `v1` branch as fixes land. To pin exact artifact bytes, pass a 40-character commit `revision` instead of `version`.
+
+```js
+import { getKernel } from "@huggingface/kernels";
+
+const kernel = await getKernel("webgpu-kernels/ai.onnx.Gemm", { version: 1 });
+
+const aData = Float32Array.of(1, 2, 3, 4, -1, -2, -3, -4);
+const bData = new Float32Array(12).fill(1);
+
+const { y } = await kernel({ a: { data: aData, shape: [2, 4] }, b: { data: bData, shape: [4, 3] } });
+console.log({ y });
+```

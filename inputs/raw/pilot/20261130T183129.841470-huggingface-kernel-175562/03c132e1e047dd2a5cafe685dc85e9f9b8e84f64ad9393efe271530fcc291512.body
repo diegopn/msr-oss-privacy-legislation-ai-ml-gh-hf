@@ -1,0 +1,84 @@
+---
+library_name: kernels
+license: apache-2.0
+tags:
+- kernel
+- webgpu
+- wgsl
+---
+# ai.onnx.Upsample
+
+`ai.onnx`  ·  standard ONNX operator  ·  ONNX opset ≥ 9
+
+## Description
+
+Upsamples the input by applying a per-dimension scale factor; each output dimension equals `floor(input_dimension * scale)`. Deprecated in favor of Resize; supports `nearest` and `linear` interpolation modes.
+
+See the [ONNX `Upsample` spec](https://onnx.ai/onnx/operators/onnx__Upsample.html) for the reference semantics.
+
+## Inputs
+
+| Name | Upstream name | Logical dtype | Rank | Shape | Description | Presence |
+| --- | --- | --- | --- | --- | --- | --- |
+| `x` | `X` | `T` | — | — | Input tensor to upsample. | required |
+| `scales` | — | `S` | `1` | — | Per-dimension scale factors, one value per input dimension. | required |
+
+## Outputs
+
+| Name | Upstream name | Logical dtype | Rank | Shape | Description | Presence |
+| --- | --- | --- | --- | --- | --- | --- |
+| `y` | `Y` | `T` | same as `x` | derived | Upsampled output tensor; each dimension is `floor(input_dimension * scale)`. | required |
+
+## Attributes
+
+Default values (overridable per request):
+
+| Attribute | Default | Description |
+| --- | --- | --- |
+| `mode` | `"nearest"` | Interpolation algorithm to use when mapping output coordinates back to input values; either `"nearest"` or `"linear"`. |
+
+## Type constraints
+
+| Variable | Allowed dtypes |
+| --- | --- |
+| `T` | `float32`, `float16`, `int32`, `int8`, `uint8` |
+| `S` | `float32` |
+
+## Files
+
+- [`metadata.json`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Upsample/blob/v1/build/webgpu/metadata.json) — kernel metadata (id, file digests, manifest spec, provenance)
+- [`manifest.json`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Upsample/blob/v1/build/webgpu/manifest.json) — the op contract (source of truth)
+- [`test.json`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Upsample/blob/v1/build/webgpu/test.json) — correctness cases
+- [`bench.json`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Upsample/blob/v1/build/webgpu/bench.json) — benchmark cases
+- [`resize-coord-transform.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Upsample/blob/v1/build/webgpu/resize-coord-transform.wgsl.jinja)
+- [`resize-generic.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Upsample/blob/v1/build/webgpu/resize-generic.wgsl.jinja)
+- [`resize-linear-2x-stencil.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Upsample/blob/v1/build/webgpu/resize-linear-2x-stencil.wgsl.jinja)
+- [`resize-nearest-integer-scale.wgsl.jinja`](https://huggingface.co/kernels/webgpu-kernels/ai.onnx.Upsample/blob/v1/build/webgpu/resize-nearest-integer-scale.wgsl.jinja)
+
+## Use with `@huggingface/kernels`
+
+```sh
+npm install --save-exact @huggingface/kernels@0.0.1-preview.4
+```
+
+Paste the example into a browser app that resolves npm imports. Serve the app over HTTPS or localhost with WebGPU available.
+
+Required output shapes and logical data types are inferred from the supplied inputs and attributes; result tensors are allocated automatically.
+
+The `version: 1` option selects the published kernel contract; it is independent of any operator opset, contrib `since_version`, or model version.
+It follows the `v1` branch as fixes land. To pin exact artifact bytes, pass a 40-character commit `revision` instead of `version`.
+
+```js
+import { getKernel } from "@huggingface/kernels";
+
+const kernel = await getKernel("webgpu-kernels/ai.onnx.Upsample", { version: 1 });
+
+const xData = Float32Array.of(10, 20);
+const scalesData = Float32Array.of(1, 1, 1, 2.3333333);
+
+const { y } = await kernel({
+  x: { data: xData, shape: [1, 1, 1, 2] },
+  scales: { data: scalesData, shape: [4] },
+});
+console.log({ y });
+```

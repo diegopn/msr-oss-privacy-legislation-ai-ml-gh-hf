@@ -1,0 +1,39 @@
+---
+title: Ornith 1.5 122b Chat
+emoji: 🌖
+colorFrom: green
+colorTo: red
+sdk: gradio
+sdk_version: 6.30.0
+python_version: '3.13'
+app_file: app.py
+pinned: false
+hf_oauth: true
+tags:
+- ml-intern
+---
+
+[![Built with ML Intern](https://huggingface.co/datasets/huggingface/badges/resolve/main/built-with-ml-intern-sm.svg)](https://hf.co/chat?mode=ml-intern)
+
+# Ornith-1.5-122B Chat
+
+An Ornith-branded chat UI for [Ornith-1.5-122B](https://huggingface.co/ornith-ai/Ornith-1.5-122B) — a 122B-parameter mixture-of-experts model (MIT license) — served through the hosted Ornith API (`api.ornith.ai`, OpenAI-compatible). Inference happens on Ornith's servers, so this Space runs on free CPU hardware.
+
+Two apps in one Space, composed the way [fishaudio/Drama-3](https://huggingface.co/spaces/fishaudio/Drama-3) does it:
+
+- **`/`** — a streaming chat interface (dark Ornith theme), built with `gr.Blocks` + `gr.Chatbot`. A **Workflow tab** embeds the canvas in an iframe.
+- **`/workflow`** — a [Gradio Workflow](https://www.gradio.app/docs/gradio/workflow) canvas (`/workflow/?ui=canvas` opens the editor directly). The default pipeline is **Prompt → Ornith-1.5-122B → Response**, defined in `workflow.json` (schema v2); the `ornith_chat` node calls the same API. Remix it by chaining nodes, fanning out prompts, or wiring in other Spaces and models.
+
+Sign in with Hugging Face on the workflow page to run nodes under your own identity; the Space owner gets write access to edit and save the canvas.
+
+## Setup
+
+1. Go to **Settings → Secrets** in this Space.
+2. Add a secret named `ORNITH_API_KEY` with your API key.
+3. Restart the Space.
+
+## How it works
+
+`app.py` builds both apps and composes them with `gr.mount_gradio_app` on a single FastAPI server (uvicorn, port from `$PORT`, default 7860). Gradio 6 moved `css`/`js`/`theme` from the `Blocks` constructor to launch-time, so they're passed as `mount_gradio_app` kwargs, and both mounts use `ssr_mode=False` (the SSR node server otherwise binds port 7860 before uvicorn can). The two mounts share one anonymous browser session by dropping the duplicate `SessionMiddleware` from the workflow app.
+
+The chat page streams from `https://api.ornith.ai/v1/chat/completions` (model `ornith-1.5-122b`); the workflow's bound `ornith_chat` function uses a non-streaming call because workflow `fn` nodes execute synchronously.

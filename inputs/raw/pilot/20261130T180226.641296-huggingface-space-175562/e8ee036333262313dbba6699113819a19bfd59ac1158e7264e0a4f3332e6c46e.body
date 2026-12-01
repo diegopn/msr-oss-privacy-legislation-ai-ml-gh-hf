@@ -1,0 +1,62 @@
+---
+title: NeurIPS 2026 Papers
+emoji: 🔬
+colorFrom: blue
+colorTo: yellow
+sdk: static
+pinned: false
+short_description: Pick a NeurIPS 2026 paper to reproduce with ML Intern
+thumbnail: https://cdn-avatars.huggingface.co/v1/production/uploads/60d2dc1007da9c17c72708f8/Oa9x8ryf5jYrj_CDpGJyh.png
+---
+
+# NeurIPS 2026 Papers · Reproduce with ML Intern
+
+Browse NeurIPS 2026 papers, each with one key claim that an agent can try to reproduce or falsify. Every paper card shows:
+
+- the background and method on the left;
+- the key claim and its table or figure on the right (click the image to enlarge it);
+- details for reproducers: what is compared, the metric, what would falsify the claim, compute, code and caveats.
+
+Use **Random paper** (or press `R`) to jump to a random paper, and `J` / `K` to move between papers. A paper's URL (`#<arxiv-id>`) links straight to it. **Claim this paper** is a placeholder until claiming opens.
+
+## Task papers (shown now)
+
+Each paper is shown on one screen: title, claim, the table or figure from the paper, a task, and an **Open in ML Intern** button that opens ML-Intern with the task pre-filled. Papers can be filtered by area and searched.
+
+The papers come from two places:
+
+- `tasks.json`: a few papers written by hand. Their images are in `img/`.
+- `img/<id>.webp`: tables and figures for the papers added from the updated claim atlas (papers with no earlier claim extraction). `../atlas/crop_figures.py` crops them from the arXiv PDFs, each crop was reviewed by eye, and `build_tasks.py` copies the ones that passed here (the rejected ones are listed in `../atlas/crops_bad.json`).
+- All papers are shown in a random order that is different on every visit.
+- `data/`: built by `build_tasks.py` from the reviewed claim catalog ([AdithyaSK/paper2env-claim-atlas](https://huggingface.co/spaces/AdithyaSK/paper2env-claim-atlas), one central claim per paper) and the claim extractions in `../claims/`. `data/index.json` lists the papers with their area (the page doesn't read it: `build_tasks.py` also writes the list, hand-written papers included, into `index.html` between the `INDEX:START` and `INDEX:END` marks, so the first paper loads without waiting for a list), `data/p/<id>.json` holds one paper each, and `data/search.json` is the search text. Their images are the ones already in the dataset (`site/img/<id>.png`). `data/skipped.json` lists papers left out because the reviewed claim cites a different table or figure than the cropped image.
+
+```bash
+python3 space/fetch_pwc_tags.py   # tasks from Papers with Code, into ../atlas/pwc_tags.json (resumable)
+python3 space/build_tasks.py      # writes data/
+```
+
+Areas are the six Papers with Code uses for NeurIPS 2026 (General, Vision, Video, Language, Audio, Other). A paper's area and tags come from its tasks on Papers with Code; papers with no tasks there get them from `../atlas/areas_manual*.json`.
+
+The older cards for the first batch, described below, are hidden, not deleted: set `HIDE_FIRST_BATCH` to `false` in `index.html` to show them again after the task papers.
+
+## Data (first batch, hidden)
+
+All paper data lives in the dataset [Neurips-2026-MLIntern-Repro/papers](https://huggingface.co/datasets/Neurips-2026-MLIntern-Repro/papers), and the page loads it from there (the `site/` folder: `index.json`, `p/<id>.json`, `search.json` and `img/`). The same data is in the dataset's `data/` parquet files, with one row per paper, for the dataset viewer and `load_dataset`.
+
+## Updating the papers
+
+The data is built locally into `dataset/` (not part of the Space repo) and then uploaded to the dataset. The Space picks up changes without a redeploy.
+
+```bash
+python3 space/build_data.py        # from the claim extractions in ../claims/
+python3 space/publish_dataset.py   # build the parquet files and upload dataset/ to the Hub
+```
+
+Papers with verdict `include` or `borderline` are published; `skip` papers are left out.
+
+To refresh which papers are on Papers with Code (needs the `pwc` CLI), then upload:
+
+```bash
+python3 check_pwc.py
+python3 publish_dataset.py
+```

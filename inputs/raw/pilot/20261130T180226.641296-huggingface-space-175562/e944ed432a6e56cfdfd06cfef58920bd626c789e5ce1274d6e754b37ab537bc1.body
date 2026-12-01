@@ -1,0 +1,173 @@
+---
+title: SynthID Watermark Remover
+emoji: 🔬
+colorFrom: indigo
+colorTo: blue
+sdk: gradio
+sdk_version: 6.31.0
+app_file: app.py
+pinned: false
+license: mit
+suggested_hardware: zero-a10g
+startup_duration_timeout: 1h
+tags:
+  - research
+  - ai-safety
+  - watermark-removal
+  - diffusion
+  - controlnet
+---
+
+# 🔬 SynthID Watermark Remover
+
+A research tool demonstrating the removal of invisible SynthID watermarks from
+AI-generated images using diffusion-based reconstruction.
+
+This Space runs a two-stage diffusion reconstruction pipeline headless and
+in-process on ZeroGPU.
+
+## 🎯 Overview
+
+The core hypothesis, from the original research: if the watermark lives in
+low-level image noise, a tightly constrained diffusion reconstruction can keep
+the composition while discarding the watermark-carrying pixels.
+
+The pattern is **not deterministic** — regenerating the same prompt yields a
+different pattern each time — which is what makes a re-noising attack plausible
+in the first place.
+
+## 🔧 How It Works (V2 pipeline)
+
+V2 combines two model paths in a single graph:
+
+1. **Input normalization and adaptive denoise** — the image is loaded and a
+   denoise target is computed from its resolution by the bundled
+   `Synthid-Bypass-AdaptiveDenoise` node, so the strength scales predictably
+   across input sizes.
+2. **Global redraw pass** — a single low-denoise `KSampler` redraws the image
+   through the **Qwen-Image** path, while a Canny edge map drives
+   `QwenImageDiffsynthControlnet` to lock the composition in place.
+3. **Strict face segmentation** — faces are detected with Ultralytics and
+   refined with SAM, then converted to SEGS regions.
+4. **Adaptive face reconstruction** — the bundled
+   `Synthid-Bypass-Facedetailer` (`SEGSDetailerModelSwap`) swaps to the
+   **Z-Image Turbo** path for a face-only cleanup pass with adaptive denoise
+   scaling, keeping renoised faces close to the originals.
+5. **Composite and save** — the updated SEGS regions are pasted back onto the
+   main image.
+
+Input images are processed at their **native resolution**, matching the
+reference workflow — which ships with its `ImageScaleToTotalPixels` node
+bypassed, enabling it only for inputs above roughly 4K.
+
+## 🚀 Usage
+
+1. Upload an AI-generated image carrying a SynthID watermark.
+2. Click **Remove Watermark**.
+3. Download the result.
+
+Output is lossless PNG. **Images with transparency are supported**: the alpha
+channel is held aside while the RGB passes through the pipeline and re-applied
+to the finished render, so a transparent PNG comes back transparent rather than
+flattened onto a background.
+
+The first request after a cold start is slower, because the Space fetches the
+model weights before the first run.
+
+GPU time is requested per image rather than reserving 180 seconds for every
+request. A CPU face-count estimate and the input resolution select a limit
+between 60 and 180 seconds, including cold model loading. Typical small images
+request 60 seconds with no detected faces, or 80 seconds with one or two faces;
+larger or crowded images request more. The CPU estimate runs before GPU
+allocation, using a reusable isolated CPU process so later requests avoid
+reloading the detector. Reconstruction still uses the full GPU detector and original
+workflow, and images without faces skip the unused face reconstruction models.
+
+If an image times out, enable **GPU time → Allow extra time** to use the full
+180-second limit. This limit can still require more quota than your account has
+available. ZeroGPU may multiply requested seconds when checking quota, so the
+number in its quota error can exceed the app's execution limit. Dynamic limits
+reduce the reservation; they do not make the same processing work faster or
+guarantee every request fits the remaining quota.
+
+The four fixed prompt encodings are cached as CPU tensors across GPU workers.
+After the cache is populated, requests reuse those exact encodings instead of
+re-encoding the prompts. The cache is local to the running container and is
+keyed by prompt text, model-file fingerprints, LoRA strength and runtime version;
+the first request after a container restart still pays the encoding cost.
+
+## ⚠️ Ethical Considerations & Disclaimer
+
+**This tool is provided for educational and AI safety research purposes only.**
+
+- ❌ Do NOT use for malicious purposes
+- ❌ Do NOT use to circumvent copyright
+- ❌ Do NOT use to misrepresent content origin
+- ✅ DO use for research into watermark robustness
+- ✅ DO use to help develop more robust watermarking
+
+This proof-of-concept is presented "as-is" and without warranty.
+
+## 🛠️ Technical Details
+
+**Qwen-Image path (global redraw)**
+
+| File | Directory |
+| --- | --- |
+| `qwen-image-2512-Q4_K_M.gguf` | `models/diffusion_models/` |
+| `Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf` | `models/clip/` |
+| `qwen_image_vae.safetensors` | `models/vae/` |
+| `qwen_image_canny_diffsynth_controlnet.safetensors` | `models/model_patches/` |
+| `Qwen-Image-2512-Lightning-4steps-V1.0-fp32.safetensors` | `models/loras/` |
+
+**Z-Image Turbo path (face cleanup)**
+
+| File | Directory |
+| --- | --- |
+| `z_image_turbo-Q4_K_M.gguf` | `models/diffusion_models/` |
+| `Qwen_3_4b-imatrix-IQ4_XS.gguf` | `models/clip/` |
+| `ae.safetensors` | `models/vae/` |
+
+**Detection**
+
+| File | Directory |
+| --- | --- |
+| `yolov8n-face.pt` | `models/ultralytics/bbox/` |
+| `sam_vit_b_01ec64.pth` | `models/sams/` |
+
+V2 is GGUF-first: both the model and CLIP paths use GGUF loaders, which is what
+keeps two full model stacks resident at once.
+
+## 📚 Credits & References
+
+- **Related paper**: Hu, Y., et al. (2024). "Stable signature is unstable:
+  Removing image watermark from diffusion models."
+  [arXiv:2405.07145](https://arxiv.org/abs/2405.07145)
+- **SynthID**: [Google DeepMind](https://deepmind.google/models/synthid/)
+
+Built on [ComfyUI](https://github.com/comfyanonymous/ComfyUI) (pinned to
+v0.7.0) and the ComfyUI-GGUF, Impact Pack, Impact Subpack, KJNodes and RES4LYF
+node packs, plus the `Comfyui-SynthidBypass` node pack.
+
+Note on fidelity: of the 46 nodes in the source graph, 30 actually feed the
+output. The MediaPipe face-mesh branch, both `InpaintCropImproved` nodes and the
+`MaskToSEGS` chains are disconnected, so they are not reproduced here — which
+means `comfyui_controlnet_aux` and `ComfyUI-Inpaint-CropAndStitch` are not
+needed. The rgthree Power Lora Loader (one enabled LoRA, null `strengthTwo`) is
+exactly core `LoraLoader` with `strength_clip == strength_model`, and
+masquerade's `Get Image Size` is an image-shape read, so both are inlined.
+
+## 🤝 Contributing
+
+This is a research tool. If you develop techniques that defeat this bypass,
+produce more robust watermarking, or improve the removal process, please
+contribute to the broader AI safety dialogue.
+
+## 📄 License
+
+MIT License
+
+---
+
+**Remember**: the goal of this research is to improve AI safety, not to
+undermine it. Use responsibly and ethically.
