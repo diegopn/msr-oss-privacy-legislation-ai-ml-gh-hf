@@ -17,10 +17,15 @@ HuggingFaceCollector <- R6::R6Class("HuggingFaceCollector",
       if (!length(types) || any(!vapply(types, private$valid_type, logical(1)))) {
         stop("Informe um tipo Hugging Face válido: model, dataset, space ou kernel.", call. = FALSE)
       }
+      if (!private$pilot && !all(vapply(types, private$progress$has_dashboard_row, logical(1)))) {
+        private$progress$set_dashboard("Hugging Face | por tipo", private$type_rows(types))
+      }
       for (selected in types) {
         status <- private$run_type(selected, resume)
         if (status != "completed") return(invisible(status))
       }
+      if (private$pilot) private$progress$update_dashboard("huggingface", status = "Concluído",
+        detail = paste(length(types), "tipos concluídos"), metrics = "modelos · datasets · spaces · kernels")
       invisible("completed")
     }
   ),
@@ -29,6 +34,12 @@ HuggingFaceCollector <- R6::R6Class("HuggingFaceCollector",
     ai = NULL, matcher = NULL, tools = NULL, time = NULL, progress = NULL,
     valid_type = function(type) length(type) == 1L && is.character(type) && !is.na(type) &&
       type %in% c("model", "dataset", "space", "kernel"),
+    type_rows = function(types) {
+      labels <- c(model = "Modelos", dataset = "Datasets", space = "Spaces", kernel = "Kernels")
+      data.frame(id = types, label = unname(labels[types]), status = "Aguardando",
+        detail = "", metrics = "", stringsAsFactors = FALSE)
+    },
+    dashboard_row = function(type) if (private$pilot) "huggingface" else type,
     run_type = function(type, resume) {
       private$store$start("huggingface", private$pilot, type = type, resume = resume)
       status <- private$collect_status(type, resume)
@@ -39,6 +50,8 @@ HuggingFaceCollector <- R6::R6Class("HuggingFaceCollector",
       tryCatch(if (private$collect_type(type, resume)) "completed" else "partial",
         error = function(error) {
           tryCatch(private$store$finish("failed"), error = function(finish_error) NULL)
+          private$progress$update_dashboard(private$dashboard_row(type), status = "Falhou",
+            detail = conditionMessage(error))
           stop(error)
         })
     },
@@ -49,9 +62,15 @@ HuggingFaceCollector <- R6::R6Class("HuggingFaceCollector",
       progress$processed <- 0L
       maximum <- private$config$limit("hf_discovered_per_type", private$pilot)
       label <- c(model = "modelos", dataset = "datasets", space = "Spaces", kernel = "Kernels")[[type]]
+      private$progress$update_dashboard(private$dashboard_row(type), status = "Coletando",
+        detail = label, metrics = "descobertos 0", render = FALSE)
       private$progress$scope(paste("Tipo:", label), label, timer = "Tipo")
       licenses <- if (type == "space") list(NULL) else private$config$osi$licenses
       complete <- private$collect_scopes(type, licenses, progress, maximum, label, resume)
+      private$progress$update_dashboard(private$dashboard_row(type),
+        status = if (complete) "Concluída" else "Parcial",
+        detail = if (complete) "tipo concluído" else "coleta parcial",
+        metrics = paste("descobertos", progress$discovered, "· elegíveis processados:", progress$processed))
       if (complete) private$progress$report(paste("Coleta de", label, "concluída"), counts = FALSE) else {
         private$progress$report(paste("Coleta de", label, "parcial"), counts = FALSE)
       }
@@ -61,6 +80,7 @@ HuggingFaceCollector <- R6::R6Class("HuggingFaceCollector",
       for (license in licenses) {
         if (progress$discovered >= maximum) break
         scope <- if (is.null(license)) paste(label, "| listagem geral") else paste(label, "| licença:", license$id)
+        private$update_dashboard_progress(type, progress, scope)
         private$progress$activity("Descobrindo projetos", scope)
         if (!private$collect_scope(type, license, progress, maximum, scope, resume)) return(FALSE)
       }
@@ -86,12 +106,19 @@ HuggingFaceCollector <- R6::R6Class("HuggingFaceCollector",
           }
           if (!is.null(resume_item)) return(TRUE)
           private$process_item(item, progress, type)
+          private$update_dashboard_progress(type, progress, scope, render = FALSE)
           progress$discovered < maximum
         }, checkpoint = checkpoint, resume_cursor = cursor)
       private$store$checkpoint_state(type, scope)$complete
     },
     scope_key = function(type, license) paste("discovery", type,
       if (is.null(license)) "all" else license$id, sep = ":"),
+    update_dashboard_progress = function(type, progress, detail, render = FALSE) {
+      if (private$pilot) detail <- paste(type, "·", detail)
+      metrics <- paste("descobertos", progress$discovered, "· elegíveis processados:", progress$processed)
+      private$progress$update_dashboard(private$dashboard_row(type), status = "Coletando",
+        detail = detail, metrics = metrics, render = render)
+    },
     item_id = function(item) private$tools$scalar(item$id, private$tools$scalar(item$modelId)),
     save_checkpoint = function(type, scope, event, resume_item) {
       if (event$event == "page_start") return(invisible(NULL))

@@ -1781,6 +1781,7 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
     progress = function() {
       private$progress_times()
       private$progress_terminal()
+      private$progress_dashboard()
       private$progress_waits()
       private$progress_application()
     },
@@ -1836,6 +1837,69 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       baseline <- length(output)
       now <- 600; progress$tick()
       testthat::expect_length(output, baseline)
+    }),
+    progress_dashboard = function() testthat::test_that("painel mostra linhas e atualiza sem ANSI fora do terminal", {
+      now <- 0; output <- character()
+      progress <- ConsoleProgress$new(clock = function() now, terminal = FALSE,
+        write = function(text) output <<- c(output, text))
+      progress$begin("Coleta", 1L)
+      rows <- data.frame(id = c("GDPR", "CCPA"), label = c("GDPR", "CCPA"),
+        status = c("Aguardando", "Aguardando"), detail = c("", ""), metrics = c("", ""))
+      progress$set_dashboard("GitHub | por lei", rows)
+      progress$update_dashboard("GDPR", status = "Coletando", detail = "Busca 1/2: GDPR",
+        metrics = "resultados: 12", render = TRUE)
+      progress$update_dashboard("GDPR", status = "Concluída", detail = "Busca finalizada",
+        metrics = "resultados: 18", render = TRUE)
+      text <- paste(output, collapse = "")
+      testthat::expect_true(progress$has_dashboard_row("CCPA"))
+      testthat::expect_match(text, "GitHub \\| por lei")
+      testthat::expect_match(text, "GDPR.*Concluída.*resultados: 18")
+      testthat::expect_match(text, "CCPA.*Aguardando")
+      testthat::expect_false(any(grepl("\r", output, fixed = TRUE) |
+        grepl("\033", output, fixed = TRUE)))
+      terminal_output <- character(); now <- 0
+      terminal <- ConsoleProgress$new(clock = function() now, terminal = TRUE,
+        write = function(text) terminal_output <<- c(terminal_output, text))
+      terminal$begin("Coleta", 1L)
+      terminal$activity("Buscando")
+      terminal$set_dashboard("GitHub | por lei", rows)
+      now <- 0.3; terminal$tick()
+      terminal$update_dashboard("GDPR", status = "Concluída", metrics = "resultados: 18")
+      terminal_text <- paste(terminal_output, collapse = "")
+      testthat::expect_true(grepl("\033[1G\033[2K", terminal_text, fixed = TRUE))
+      testthat::expect_true(grepl("\033[", terminal_text, fixed = TRUE) &&
+        grepl("\033[J", terminal_text, fixed = TRUE))
+      testthat::expect_match(terminal_text, "GDPR.*Concluída.*resultados: 18")
+      testthat::expect_match(terminal_text, "Total: 00:00:00")
+    }),
+    progress_collection_tables = function() testthat::test_that("coletores atualizam os painéis por lei, tipo e hub", {
+      fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
+      fixture$config$osi$licenses <- Filter(function(x) x$id == "MIT", fixture$config$osi$licenses)
+      now <- 0; output <- character()
+      progress <- ConsoleProgress$new(clock = function() now, terminal = FALSE,
+        write = function(text) output <<- c(output, text))
+      progress$begin("Coleta completa", 4L)
+      mock <- MockHubTransport$new(private$factory)
+      github <- private$factory$http(fixture, "github", mock$perform); github$progress <- progress
+      testthat::expect_identical(GitHubCollector$new(fixture$config, fixture$store, github)$run(), "completed")
+      hf <- private$factory$http(fixture, "huggingface", mock$perform); hf$progress <- progress
+      testthat::expect_identical(HuggingFaceCollector$new(fixture$config, fixture$store, hf)$run("dataset"), "completed")
+      text <- paste(output, collapse = "")
+      testthat::expect_match(text, "GitHub \\| por lei")
+      testthat::expect_match(text, "GDPR.*Concluída.*resultados:")
+      testthat::expect_match(text, "Hugging Face \\| por tipo")
+      testthat::expect_match(text, "Datasets.*Concluída.*descobertos")
+      pilot_rows <- data.frame(id = c("github", "huggingface"),
+        label = c("GitHub", "Hugging Face"), status = "Aguardando", detail = "", metrics = "")
+      progress$set_dashboard("Piloto | por hub", pilot_rows)
+      github <- private$factory$http(fixture, "github", mock$perform); github$progress <- progress
+      testthat::expect_identical(GitHubCollector$new(fixture$config, fixture$store, github, TRUE)$run(), "completed")
+      hf <- private$factory$http(fixture, "huggingface", mock$perform); hf$progress <- progress
+      testthat::expect_identical(HuggingFaceCollector$new(fixture$config, fixture$store, hf, TRUE)$run(), "completed")
+      text <- paste(output, collapse = "")
+      testthat::expect_match(text, "Piloto \\| por hub")
+      testthat::expect_match(text, "GitHub.*Concluído.*repositórios")
+      testthat::expect_match(text, "Hugging Face.*Concluído.*tipos concluídos")
     }),
     progress_waits = function() testthat::test_that("avisos e animação preservam tentativas, cotas e tempo de espera", {
       fixture <- private$factory$create(); on.exit(fixture$cleanup(), add = TRUE)
@@ -1903,6 +1967,11 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       testthat::expect_match(text, "\\[7/7\\] Geração do site")
       testthat::expect_match(tail(output, 1L), "Execução concluída.*Total: 00:02:")
       testthat::expect_match(text, "Site gerado:")
+      testthat::expect_match(text, "GitHub \\| por lei")
+      testthat::expect_match(text, "Hugging Face \\| por tipo")
+      for (label in c("Modelos", "Datasets", "Spaces", "Kernels")) {
+        testthat::expect_match(text, paste0(label, ".*Concluída"))
+      }
       testthat::expect_false(grepl("Mensagem interna", text))
       testthat::expect_false(grepl("geração do site falhou", text))
       testthat::expect_false(any(grepl("[\r\033]", output)))
@@ -1913,6 +1982,15 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       testthat::expect_equal(nrow(utils::read.csv(file.path(root, "inputs/final/collection/sample.csv"))), 18L)
       testthat::expect_false(dir.exists(file.path(root, ".run-lock/github")))
       testthat::expect_false(dir.exists(file.path(root, ".run-lock/huggingface")))
+      pilot_output <- character()
+      pilot_progress <- ConsoleProgress$new(clock = function() now, terminal = FALSE,
+        write = function(text) pilot_output <<- c(pilot_output, text))
+      pilot_app <- ProjectApplication$new(root, private$environment, factory, pilot_progress, started = -120)
+      pilot_app$run("--pilot")
+      pilot_text <- paste(pilot_output, collapse = "")
+      testthat::expect_match(pilot_text, "Piloto \\| por hub")
+      testthat::expect_match(pilot_text, "GitHub.*Concluído.*repositórios")
+      testthat::expect_match(pilot_text, "Hugging Face.*Concluído.*repositórios")
     }),
     structure = function() testthat::test_that("uma classe por arquivo, objetos bloqueados e complexidade limitada", {
       files <- list.files(private$config$path("src"), "\\.R$", recursive = TRUE, full.names = TRUE)

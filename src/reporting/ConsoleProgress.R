@@ -42,6 +42,31 @@ ConsoleProgress <- R6::R6Class("ConsoleProgress",
       if (!is.null(context)) private$context <- context
       self$tick()
     },
+    set_dashboard = function(title, rows) {
+      required <- c("id", "label")
+      if (!is.data.frame(rows) || !all(required %in% names(rows))) {
+        stop("O painel exige uma tabela com id e label.", call. = FALSE)
+      }
+      self$clear()
+      private$dashboard_title <- as.character(title[[1L]])
+      private$dashboard_rows <- data.frame(id = as.character(rows$id),
+        label = as.character(rows$label),
+        status = private$row_values(rows, "status", "Aguardando"),
+        detail = private$row_values(rows, "detail", ""),
+        metrics = private$row_values(rows, "metrics", ""), stringsAsFactors = FALSE)
+      private$render_dashboard()
+      invisible(TRUE)
+    },
+    update_dashboard = function(id, status = NULL, detail = NULL, metrics = NULL, render = TRUE) {
+      index <- match(as.character(id[[1L]]), private$dashboard_rows$id)
+      if (is.na(index)) return(invisible(FALSE))
+      if (!is.null(status)) private$dashboard_rows$status[[index]] <- as.character(status[[1L]])
+      if (!is.null(detail)) private$dashboard_rows$detail[[index]] <- as.character(detail[[1L]])
+      if (!is.null(metrics)) private$dashboard_rows$metrics[[index]] <- as.character(metrics[[1L]])
+      if (isTRUE(render)) private$render_dashboard()
+      invisible(TRUE)
+    },
+    has_dashboard_row = function(id) as.character(id[[1L]]) %in% private$dashboard_rows$id,
     tick = function() {
       if (!self$enabled || !private$active) return(invisible(TRUE))
       now <- private$clock()
@@ -56,21 +81,29 @@ ConsoleProgress <- R6::R6Class("ConsoleProgress",
       text <- paste(fields, collapse = " | ")
       if (counts && !is.null(private$counts)) text <- paste0(text, "\n  ", private$counts())
       self$event(text)
+      if (!private$terminal && !is.null(private$dashboard_title)) private$render_dashboard()
       private$last_report <- now
     },
     event = function(text) {
       if (!self$enabled) return(invisible(NULL))
       self$clear()
       private$write(paste0(text, "\n"))
+      if (private$terminal && !is.null(private$dashboard_title)) private$render_dashboard()
     },
     clear = function() {
-      if (private$visible) private$write("\033[1G\033[2K")
+      if (private$dashboard_visible) private$erase_dashboard() else if (private$visible) {
+        private$write("\033[1G\033[2K")
+      }
       private$visible <- FALSE
       private$last_frame <- -Inf
     },
     finish = function(label) {
       private$active <- FALSE
-      self$event(paste0(label, " | Total: ", private$format_duration(private$clock() - private$started)))
+      message <- paste0(label, " | Total: ", private$format_duration(private$clock() - private$started))
+      if (!is.null(private$dashboard_title)) {
+        private$render_dashboard()
+        private$write(paste0(message, "\n"))
+      } else self$event(message)
     },
     wait = function(seconds, sleep, clock, reason = NULL) {
       until <- clock() + max(0, seconds)
@@ -90,6 +123,74 @@ ConsoleProgress <- R6::R6Class("ConsoleProgress",
     started = NULL, stage_started = NULL, scope_started = NULL, steps = 0L, index = 0L,
     stage_label = "", context = "", activity_label = "", timer = "Busca", counts = NULL,
     last_report = 0, last_frame = -Inf, frame_index = 0L,
+    dashboard_title = NULL, dashboard_rows = data.frame(id = character(), label = character(),
+      status = character(), detail = character(), metrics = character()),
+    dashboard_visible = FALSE, dashboard_height = 0L,
+    row_values = function(rows, field, default) {
+      if (field %in% names(rows)) as.character(rows[[field]]) else rep(default, nrow(rows))
+    },
+    render_dashboard = function() {
+      if (!self$enabled) return(invisible(NULL))
+      now <- private$clock()
+      if (private$terminal && private$dashboard_visible) private$erase_dashboard()
+      lines <- private$dashboard_lines(now)
+      private$write(paste0(paste(lines, collapse = "\n"), "\n"))
+      private$dashboard_height <- length(lines)
+      private$dashboard_visible <- private$terminal
+      private$last_frame <- now
+      invisible(TRUE)
+    },
+    erase_dashboard = function() {
+      if (!private$dashboard_visible) return(invisible(NULL))
+      private$write(paste0("\033[", private$dashboard_height, "A\033[J"))
+      private$dashboard_visible <- FALSE
+      invisible(TRUE)
+    },
+    dashboard_lines = function(now) {
+      width <- private$line_width()
+      label_width <- min(18L, max(8L, max(nchar(private$dashboard_rows$label, type = "width"), 0L)))
+      status_width <- min(13L, max(8L, max(nchar(private$dashboard_rows$status, type = "width"), 0L)))
+      detail_width <- max(8L, width - label_width - status_width - 9L)
+      rows <- vapply(seq_len(nrow(private$dashboard_rows)), function(index) {
+        private$dashboard_line(index, label_width, status_width, detail_width)
+      }, "")
+      lines <- c(private$dashboard_title, rows)
+      if (private$active) lines <- c(lines, private$dashboard_activity(now, width))
+      lines
+    },
+    dashboard_line = function(index, label_width, status_width, detail_width) {
+      row <- private$dashboard_rows[index, , drop = FALSE]
+      values <- c(row$detail[[1L]], row$metrics[[1L]])
+      detail <- paste(values[nzchar(values)], collapse = " · ")
+      detail <- private$truncate(detail, detail_width)
+      paste0("  ", private$pad(row$label[[1L]], label_width), " | ",
+        private$pad(row$status[[1L]], status_width), " | ", detail)
+    },
+    dashboard_activity = function(now, width) {
+      frames <- c("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+      private$frame_index <- private$frame_index %% length(frames) + 1L
+      symbol <- if (private$terminal) frames[[private$frame_index]] else "Em andamento"
+      description <- private$description()
+      timing <- private$timing(now)
+      details <- c(description, timing)
+      text <- paste(details[nzchar(details)], collapse = " | ")
+      private$truncate(paste0("  ", symbol, " ", text), width)
+    },
+    line_width = function() {
+      width <- suppressWarnings(as.integer(Sys.getenv("COLUMNS", "")))
+      if (length(width) != 1L || is.na(width) || width < 40L) width <- getOption("width", 80L)
+      min(100L, max(40L, width - 2L))
+    },
+    truncate = function(text, width) {
+      if (width < 1L) return("")
+      if (nchar(text, type = "width") <= width) return(text)
+      if (width < 4L) return(substr(text, 1L, width))
+      paste0(substr(text, 1L, width - 1L), "…")
+    },
+    pad = function(text, width) {
+      value <- private$truncate(text, width)
+      paste0(value, strrep(" ", max(0L, width - nchar(value, type = "width"))))
+    },
     format_duration = function(seconds) {
       seconds <- floor(max(0, seconds))
       days <- seconds %/% 86400
@@ -109,6 +210,10 @@ ConsoleProgress <- R6::R6Class("ConsoleProgress",
       paste0(label, ": ", private$format_duration(now - start), " | ", total)
     },
     frame = function(now) {
+      if (!is.null(private$dashboard_title)) {
+        private$render_dashboard()
+        return(invisible(NULL))
+      }
       frames <- c("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
       private$frame_index <- private$frame_index %% length(frames) + 1L
       tail <- paste0(" | ", private$timing(now))

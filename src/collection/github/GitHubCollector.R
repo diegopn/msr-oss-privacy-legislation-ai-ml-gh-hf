@@ -20,25 +20,68 @@ GitHubCollector <- R6::R6Class("GitHubCollector",
       laws <- private$config$settings$protocol$laws
       total <- sum(lengths(lapply(laws, `[[`, "search_terms")))
       index <- 0L
+      if (!private$pilot) private$progress$set_dashboard("GitHub | por lei", private$law_rows(laws))
       for (law in laws) {
-        for (term in law$search_terms) {
-          index <- index + 1L
-          private$progress$scope(sprintf("Busca %d/%d: %s", index, total, term), term)
-          received <- private$search$walk(term, law$start, private$issue,
-            private$config$limit("github_results_per_term", private$pilot))
-          private$progress$report(paste("Busca", term, "concluída; resultados examinados:", received), counts = FALSE)
-        }
+        index <- private$collect_law(law, index, total)
       }
       private$recover_pending()
       pending <- nrow(private$store$pending_recovery_items())
       status <- if (private$pilot || pending == 0L) "completed" else "partial"
       private$store$finish(status)
+      if (private$pilot) private$progress$update_dashboard("github",
+        status = if (status == "completed") "Concluído" else "Parcial",
+        detail = paste(length(laws), "leis pesquisadas"), metrics = private$hub_metrics())
       invisible(status)
     }
   ),
   private = list(
     config = NULL, store = NULL, http = NULL, pilot = FALSE, client = NULL, search = NULL, policy = NULL,
     matcher = NULL, tools = NULL, time = NULL, repos = NULL, seen = NULL, processed = 0L, progress = NULL,
+    law_rows = function(laws) {
+      data.frame(id = vapply(laws, `[[`, "", "id"),
+        label = vapply(laws, `[[`, "", "id"), status = "Aguardando",
+        detail = "", metrics = "", stringsAsFactors = FALSE)
+    },
+    collect_law = function(law, index, total) {
+      row_id <- if (private$pilot) "github" else law$id
+      terms <- law$search_terms
+      received_total <- 0L
+      requests_before <- private$request_count()
+      private$progress$update_dashboard(row_id, status = "Coletando",
+        detail = paste("Lei", law$id), render = FALSE)
+      for (term in terms) {
+        index <- index + 1L
+        detail <- sprintf("Busca %d/%d: %s", index, total, term)
+        private$progress$update_dashboard(row_id, detail = detail, render = FALSE)
+        private$progress$scope(detail, term)
+        received <- private$search$walk(term, law$start, private$issue,
+          private$config$limit("github_results_per_term", private$pilot))
+        received_total <- received_total + received
+        private$progress$update_dashboard(row_id,
+          metrics = paste("resultados examinados:", received_total), render = FALSE)
+        private$progress$report(paste("Busca", term, "concluída; resultados examinados:", received), counts = FALSE)
+      }
+      requests <- private$request_count() - requests_before
+      mentions <- private$law_evidence_count(law$id)
+      private$progress$update_dashboard(row_id, status = "Concluída",
+        detail = paste(length(terms), "termos concluídos"),
+        metrics = paste("resultados:", received_total, "· menções:", mentions, "· req:", requests))
+      index
+    },
+    request_count = function() {
+      private$store$query("SELECT COUNT(*) n FROM responses WHERE run_id=? AND attempt>0",
+        list(private$store$run_id))$n[[1L]]
+    },
+    law_evidence_count = function(law_id) {
+      private$store$query(paste("SELECT COUNT(*) n FROM evidences WHERE run_id=?",
+        "AND label=? AND kind='legal'"), list(private$store$run_id, law_id))$n[[1L]]
+    },
+    hub_metrics = function() {
+      counts <- private$store$counts()
+      total <- function(name) sum(counts[[name]]$n[counts[[name]]$platform == "github"])
+      paste("repositórios:", total("catalogued"), "· elegíveis:", total("eligible"),
+        "· com menções:", total("repositories_with_evidence"), "· req:", private$request_count())
+    },
     repository = function(item) {
       id <- sub("^https://api.github.com/repos/", "", item$repository_url)
       if (exists(id, private$repos, inherits = FALSE)) return(private$repos[[id]])

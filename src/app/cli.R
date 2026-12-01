@@ -27,6 +27,24 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
   private = list(
     root = NULL, environment = NULL, config = NULL, http_factory = NULL,
     progress = NULL, started = NULL, site_failed = FALSE,
+    hf_dashboard_rows = function(types) {
+      labels <- c(model = "Modelos", dataset = "Datasets", space = "Spaces", kernel = "Kernels")
+      data.frame(id = types, label = unname(labels[types]), status = "Aguardando",
+        detail = "", metrics = "", stringsAsFactors = FALSE)
+    },
+    hub_dashboard_rows = function() data.frame(id = c("github", "huggingface"),
+      label = c("GitHub", "Hugging Face"), status = "Aguardando", detail = "", metrics = "",
+      stringsAsFactors = FALSE),
+    metric_total = function(counts, name, platform) {
+      rows <- counts[[name]]
+      sum(rows$n[rows$platform == platform])
+    },
+    collection_metric_summary = function(store, platform) {
+      counts <- store$counts()
+      paste("repositórios", private$metric_total(counts, "catalogued", platform),
+        "· elegíveis", private$metric_total(counts, "eligible", platform),
+        "· com menções", private$metric_total(counts, "repositories_with_evidence", platform))
+    },
     begin = function(mode, type = NULL) {
       labels <- c(run = "Execução completa | GitHub + Hugging Face", pilot = "Piloto limitado | GitHub + Hugging Face",
         github = "Coleta GitHub", huggingface = "Coleta Hugging Face", huggingface_type = "Coleta Hugging Face por tipo",
@@ -84,6 +102,7 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
       private$collect_platform_only(options$mode)
     },
     collect_huggingface_type = function(type) {
+      private$progress$set_dashboard("Hugging Face | por tipo", private$hf_dashboard_rows(type))
       catalog <- CollectionCatalog$new(private$config)
       attempt <- catalog$begin("huggingface", "type", type)
       succeeded <- FALSE
@@ -116,7 +135,8 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
           if (!is.null(catalog)) try(catalog$mark_attempt("huggingface", attempt_id, "failed"), silent = TRUE)
         }
       }, add = TRUE)
-      private$progress$stage(paste("Coleta Hugging Face:", type))
+      private$progress$stage(paste("Coleta Hugging Face:", type),
+        function() private$collection_counts(store, "huggingface", type))
       http <- private$http_factory("huggingface", private$config, store)
       http$progress <- private$progress
       status <- HuggingFaceCollector$new(private$config, store, http)$run(type, resume = TRUE)
@@ -135,6 +155,7 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
       catalog <- CollectionCatalog$new(private$config)
       attempt <- catalog$begin("huggingface", "full")
       types <- c("model", "dataset", "space", "kernel")
+      private$progress$set_dashboard("Hugging Face | por tipo", private$hf_dashboard_rows(types))
       on.exit(if (!is.null(catalog$read()$platforms$huggingface$attempt)) {
         try(catalog$mark_attempt("huggingface", attempt$id, "failed"), silent = TRUE)
       }, add = TRUE)
@@ -154,6 +175,7 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
       invisible(manifest)
     },
     collect_pilot = function() {
+      private$progress$set_dashboard("Piloto | por hub", private$hub_dashboard_rows())
       catalog <- CollectionCatalog$new(private$config)
       attempt <- catalog$begin("pilot", "pilot")
       manager <- DatabaseManager$new(private$config, pilot = TRUE,
@@ -281,6 +303,8 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
     platform = function(platform, store, pilot) {
       store$clear_platform(platform)
       label <- if (platform == "github") "GitHub" else "Hugging Face"
+      if (pilot) private$progress$update_dashboard(platform, status = "Coletando",
+        detail = "Iniciando hub", render = FALSE)
       private$progress$stage(paste("Coleta", label), function() private$collection_counts(store, platform))
       journal <- CollectionJournal$new(private$config)
       http <- private$http_factory(platform, private$config, store)
@@ -289,6 +313,8 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
         HuggingFaceCollector$new(private$config, store, http, pilot)
       if (!pilot) journal$record(platform, "pending", "running", private$config)
       status <- tryCatch(collector$run(), error = function(error) {
+        if (pilot) private$progress$update_dashboard(platform, status = "Falhou",
+          detail = conditionMessage(error))
         if (!is.null(store$run_id)) store$finish("failed")
         if (!pilot) journal$record(platform, ProtocolTools$new()$scalar(store$run_id), "failed", private$config)
         stop(error)
@@ -296,9 +322,13 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
       if (!pilot) journal$record(platform, store$run_id, status, private$config)
       problems <- private$problem_counts(store, platform, store$run_id)
       if (status != "completed") {
+        if (pilot) private$progress$update_dashboard(platform, status = "Parcial",
+          detail = "Coleta parcial", metrics = private$collection_metric_summary(store, platform))
         stop("Coleta ", label, " incompleta: ", problems$pending + problems$gaps,
           " diagnósticos sem verificação; banco oficial anterior preservado.")
       }
+      if (pilot) private$progress$update_dashboard(platform, status = "Concluído",
+        detail = "Hub concluído", metrics = private$collection_metric_summary(store, platform))
       unverified <- problems$pending + problems$gaps
       label_status <- if (unverified > 0L) paste0("concluída | ", unverified,
         " item(ns) pendente(s)/inconclusivo(s)") else "concluída"
@@ -306,16 +336,20 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
       private$report_unresolved_problems(store, store$run_id)
       invisible(status)
     },
-    collection_counts = function(store, platform) {
+    collection_counts = function(store, platform, type = NULL) {
       counts <- store$counts()
-      total <- function(data) sum(data$n[data$platform == platform])
+      total <- function(data, type = NULL) {
+        rows <- data[data$platform == platform, , drop = FALSE]
+        if (!is.null(type) && "repo_type" %in% names(rows)) rows <- rows[rows$repo_type == type, , drop = FALSE]
+        sum(rows$n)
+      }
       run_id <- ProtocolTools$new()$scalar(store$run_id)
       problems <- private$problem_counts(store, platform, run_id)
       requests <- store$query("SELECT COUNT(*) n FROM responses WHERE run_id=? AND attempt>0", list(run_id))$n
       reused <- store$query("SELECT COUNT(*) n FROM responses WHERE run_id=? AND attempt=0", list(run_id))$n
-      paste0("Acumulado da plataforma: repositórios avaliados: ", total(counts$catalogued),
-        " | elegíveis: ", total(counts$eligible), " | repositórios com menções a leis: ",
-        total(counts$repositories_with_evidence), " | requisições: ", requests,
+      paste0("Acumulado da plataforma: repositórios avaliados: ", total(counts$catalogued, type),
+        " | elegíveis: ", total(counts$eligible, type), " | repositórios com menções a leis: ",
+        total(counts$repositories_with_evidence, type), " | requisições: ", requests,
         if (reused > 0L) paste0(" | respostas reaproveitadas: ", reused) else "",
         " | diagnósticos registrados: ", problems$pending + problems$gaps)
     },
