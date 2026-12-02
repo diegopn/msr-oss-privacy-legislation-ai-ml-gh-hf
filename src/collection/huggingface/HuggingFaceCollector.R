@@ -60,10 +60,12 @@ HuggingFaceCollector <- R6::R6Class("HuggingFaceCollector",
       progress$seen <- new.env(parent = emptyenv())
       progress$discovered <- 0L
       progress$processed <- 0L
+      progress$eligible <- private$eligible_count(type)
       maximum <- private$config$limit("hf_discovered_per_type", private$pilot)
       label <- c(model = "modelos", dataset = "datasets", space = "Spaces", kernel = "Kernels")[[type]]
       private$progress$update_dashboard(private$dashboard_row(type), status = "Coletando",
         detail = label, metrics = "descobertos 0", render = FALSE)
+      private$update_dashboard_progress(type, progress, label, render = FALSE)
       private$progress$scope(paste("Tipo:", label), label, timer = "Tipo")
       licenses <- if (type == "space") list(NULL) else private$config$osi$licenses
       complete <- private$collect_scopes(type, licenses, progress, maximum, label, resume)
@@ -116,8 +118,21 @@ HuggingFaceCollector <- R6::R6Class("HuggingFaceCollector",
     update_dashboard_progress = function(type, progress, detail, render = FALSE) {
       if (private$pilot) detail <- paste(type, "·", detail)
       metrics <- paste("descobertos", progress$discovered, "· elegíveis processados:", progress$processed)
+      labels <- c(model = "Modelos", dataset = "Datasets", space = "Spaces", kernel = "Kernels")
+      private$progress$update_dashboard_metric(paste0("hf_", type),
+        paste(unname(labels[[type]]), "elegíveis"), progress$eligible, render = FALSE)
+      types <- names(labels)
+      total <- private$progress$dashboard_metric_total(paste0("hf_", types))
+      private$progress$update_dashboard_metric("hf_total", "Projetos elegíveis HF",
+        total, render = FALSE)
       private$progress$update_dashboard(private$dashboard_row(type), status = "Coletando",
         detail = detail, metrics = metrics, render = render)
+    },
+    eligible_count = function(type) {
+      result <- private$store$query(paste(
+        "SELECT COUNT(*) n FROM repositories WHERE platform=? AND repo_type=? AND status='eligible'"),
+        list("huggingface", type))
+      if (!nrow(result) || is.na(result$n[[1L]])) 0L else as.integer(result$n[[1L]])
     },
     item_id = function(item) private$tools$scalar(item$id, private$tools$scalar(item$modelId)),
     save_checkpoint = function(type, scope, event, resume_item) {
@@ -146,8 +161,10 @@ HuggingFaceCollector <- R6::R6Class("HuggingFaceCollector",
       progress$discovered <- progress$discovered + 1L
       repo_key <- private$tools$key("huggingface", type, id)
       repo <- private$store$repository_record(repo_key)
+      is_new <- is.null(repo)
       if (is.null(repo)) repo <- private$repository(type, item)
       if (is.null(repo)) return(progress)
+      if (is_new && repo$status == "eligible") progress$eligible <- progress$eligible + 1L
       complete <- private$store$checkpoint_state(type, paste0("repo:", repo_key))$complete
       if (complete) return(progress)
       if (repo$status != "eligible") {
@@ -155,8 +172,12 @@ HuggingFaceCollector <- R6::R6Class("HuggingFaceCollector",
         return(progress)
       }
       eligible_limit <- private$config$limit("hf_eligible_per_type", private$pilot)
-      if (progress$processed < eligible_limit && private$discussions(repo)) {
-        progress$processed <- progress$processed + 1L
+      if (progress$processed < eligible_limit) {
+        if (private$discussions(repo)) {
+          progress$processed <- progress$processed + 1L
+        } else if (repo$status != "eligible") {
+          progress$eligible <- max(0L, progress$eligible - 1L)
+        }
       }
       private$store$checkpoint(type, paste0("repo:", repo_key), "__complete__")
       progress

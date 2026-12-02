@@ -1846,6 +1846,7 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       rows <- data.frame(id = c("GDPR", "CCPA"), label = c("GDPR", "CCPA"),
         status = c("Aguardando", "Aguardando"), detail = c("", ""), metrics = c("", ""))
       progress$set_dashboard("GitHub | por lei", rows)
+      progress$update_dashboard_metric("github", "Projetos elegíveis GitHub", 1234567)
       progress$update_dashboard("GDPR", status = "Coletando", detail = "Busca 1/2: GDPR",
         metrics = "resultados: 12", render = TRUE)
       progress$update_dashboard("GDPR", status = "Concluída", detail = "Busca finalizada",
@@ -1853,6 +1854,7 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       text <- paste(output, collapse = "")
       testthat::expect_true(progress$has_dashboard_row("CCPA"))
       testthat::expect_match(text, "GitHub \\| por lei")
+      testthat::expect_match(text, "Projetos elegíveis GitHub: 1\\.234\\.567")
       testthat::expect_match(text, "GDPR.*Concluída.*resultados: 18")
       testthat::expect_match(text, "CCPA.*Aguardando")
       testthat::expect_false(any(grepl("\r", output, fixed = TRUE) |
@@ -1877,9 +1879,13 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       pilot_rows <- data.frame(id = c("github", "huggingface"),
         label = c("GitHub", "Hugging Face"), status = "Aguardando", detail = "", metrics = "")
       terminal$set_dashboard("Piloto | por hub", pilot_rows)
+      terminal$update_dashboard_metric("github", "Projetos elegíveis GitHub", 123)
+      terminal$update_dashboard_metric("huggingface", "Projetos elegíveis HF", 456)
       now <- 600; terminal$tick()
       pilot_text <- paste(terminal_output, collapse = "")
       testthat::expect_match(pilot_text, "Piloto \\| por hub")
+      testthat::expect_match(pilot_text, "Projetos elegíveis GitHub: 123")
+      testthat::expect_match(pilot_text, "Projetos elegíveis HF: 456")
       testthat::expect_match(pilot_text, "Tempo Total da Coleta: 00:10:00")
       testthat::expect_false(grepl("Progresso \\|", pilot_text))
     }),
@@ -1893,12 +1899,20 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       mock <- MockHubTransport$new(private$factory)
       github <- private$factory$http(fixture, "github", mock$perform); github$progress <- progress
       testthat::expect_identical(GitHubCollector$new(fixture$config, fixture$store, github)$run(), "completed")
+      github_counts <- fixture$store$counts()$eligible
+      testthat::expect_equal(progress$dashboard_metric_total("github"),
+        sum(github_counts$n[github_counts$platform == "github"]))
       hf <- private$factory$http(fixture, "huggingface", mock$perform); hf$progress <- progress
       testthat::expect_identical(HuggingFaceCollector$new(fixture$config, fixture$store, hf)$run("dataset"), "completed")
+      hf_counts <- fixture$store$counts()$eligible
+      testthat::expect_equal(progress$dashboard_metric_total("hf_total"),
+        sum(hf_counts$n[hf_counts$platform == "huggingface"]))
       text <- paste(output, collapse = "")
       testthat::expect_match(text, "GitHub \\| por lei")
+      testthat::expect_match(text, "Projetos elegíveis GitHub: [0-9.]+")
       testthat::expect_match(text, "GDPR.*Concluída.*resultados:")
       testthat::expect_match(text, "Hugging Face \\| por tipo")
+      testthat::expect_match(text, "Projetos elegíveis HF: [0-9.]+")
       testthat::expect_match(text, "Datasets.*Concluída.*descobertos")
       pilot_rows <- data.frame(id = c("github", "huggingface"),
         label = c("GitHub", "Hugging Face"), status = "Aguardando", detail = "", metrics = "")

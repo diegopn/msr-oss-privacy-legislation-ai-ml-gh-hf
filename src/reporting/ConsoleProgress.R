@@ -54,6 +54,8 @@ ConsoleProgress <- R6::R6Class("ConsoleProgress",
         status = private$row_values(rows, "status", "Aguardando"),
         detail = private$row_values(rows, "detail", ""),
         metrics = private$row_values(rows, "metrics", ""), stringsAsFactors = FALSE)
+      private$dashboard_metrics <- data.frame(id = character(), label = character(), value = numeric(),
+        stringsAsFactors = FALSE)
       private$render_dashboard()
       invisible(TRUE)
     },
@@ -65,6 +67,28 @@ ConsoleProgress <- R6::R6Class("ConsoleProgress",
       if (!is.null(metrics)) private$dashboard_rows$metrics[[index]] <- as.character(metrics[[1L]])
       if (isTRUE(render)) private$render_dashboard()
       invisible(TRUE)
+    },
+    update_dashboard_metric = function(id, label, value, render = TRUE) {
+      metric_id <- as.character(id[[1L]])
+      metric_value <- suppressWarnings(as.numeric(value[[1L]]))
+      if (!nzchar(metric_id) || length(metric_value) != 1L || is.na(metric_value) || !is.finite(metric_value)) {
+        stop("A métrica do painel exige um identificador e um valor numérico finito.", call. = FALSE)
+      }
+      index <- match(metric_id, private$dashboard_metrics$id)
+      if (is.na(index)) {
+        private$dashboard_metrics <- rbind(private$dashboard_metrics, data.frame(
+          id = metric_id, label = as.character(label[[1L]]), value = metric_value,
+          stringsAsFactors = FALSE))
+      } else {
+        private$dashboard_metrics$label[[index]] <- as.character(label[[1L]])
+        private$dashboard_metrics$value[[index]] <- metric_value
+      }
+      if (isTRUE(render)) private$render_dashboard()
+      invisible(TRUE)
+    },
+    dashboard_metric_total = function(ids) {
+      indexes <- match(as.character(ids), private$dashboard_metrics$id)
+      sum(private$dashboard_metrics$value[indexes[!is.na(indexes)]], na.rm = TRUE)
     },
     has_dashboard_row = function(id) as.character(id[[1L]]) %in% private$dashboard_rows$id,
     tick = function() {
@@ -125,6 +149,7 @@ ConsoleProgress <- R6::R6Class("ConsoleProgress",
     last_report = 0, last_frame = -Inf, frame_index = 0L,
     dashboard_title = NULL, dashboard_rows = data.frame(id = character(), label = character(),
       status = character(), detail = character(), metrics = character()),
+    dashboard_metrics = data.frame(id = character(), label = character(), value = numeric()),
     dashboard_visible = FALSE, dashboard_height = 0L,
     row_values = function(rows, field, default) {
       if (field %in% names(rows)) as.character(rows[[field]]) else rep(default, nrow(rows))
@@ -154,7 +179,8 @@ ConsoleProgress <- R6::R6Class("ConsoleProgress",
       rows <- vapply(seq_len(nrow(private$dashboard_rows)), function(index) {
         private$dashboard_line(index, label_width, status_width, detail_width)
       }, "")
-      lines <- c(private$dashboard_title, rows)
+      metrics <- vapply(seq_len(nrow(private$dashboard_metrics)), private$dashboard_metric_line, "", width = width)
+      lines <- c(private$dashboard_title, metrics, rows)
       if (private$active) lines <- c(lines, private$dashboard_activity(now, width))
       lines
     },
@@ -165,6 +191,12 @@ ConsoleProgress <- R6::R6Class("ConsoleProgress",
       detail <- private$truncate(detail, detail_width)
       paste0("  ", private$pad(row$label[[1L]], label_width), " | ",
         private$pad(row$status[[1L]], status_width), " | ", detail)
+    },
+    dashboard_metric_line = function(index, width) {
+      metric <- private$dashboard_metrics[index, , drop = FALSE]
+      value <- private$format_count(metric$value[[1L]])
+      label_width <- max(1L, width - nchar(value, type = "width") - 4L)
+      paste0("  ", private$truncate(metric$label[[1L]], label_width), ": ", value)
     },
     dashboard_activity = function(now, width) {
       frames <- c("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
@@ -203,6 +235,8 @@ ConsoleProgress <- R6::R6Class("ConsoleProgress",
         (seconds %% 3600) %/% 60, seconds %% 60)
       if (days > 0) paste0(days, "d ", text) else text
     },
+    format_count = function(value) format(value, big.mark = ".", decimal.mark = ",",
+      scientific = FALSE, trim = TRUE),
     description = function() {
       fields <- c(private$stage_label, private$context, private$activity_label)
       paste(fields[nzchar(fields)], collapse = " | ")

@@ -17,10 +17,12 @@ GitHubCollector <- R6::R6Class("GitHubCollector",
     },
     run = function() {
       private$store$start("github", private$pilot)
+      private$eligible_repositories <- 0L
       laws <- private$config$settings$protocol$laws
       total <- sum(lengths(lapply(laws, `[[`, "search_terms")))
       index <- 0L
       if (!private$pilot) private$progress$set_dashboard("GitHub | por lei", private$law_rows(laws))
+      private$update_eligible_metric()
       for (law in laws) {
         index <- private$collect_law(law, index, total)
       }
@@ -36,7 +38,8 @@ GitHubCollector <- R6::R6Class("GitHubCollector",
   ),
   private = list(
     config = NULL, store = NULL, http = NULL, pilot = FALSE, client = NULL, search = NULL, policy = NULL,
-    matcher = NULL, tools = NULL, time = NULL, repos = NULL, seen = NULL, processed = 0L, progress = NULL,
+    matcher = NULL, tools = NULL, time = NULL, repos = NULL, seen = NULL, processed = 0L,
+    eligible_repositories = 0L, progress = NULL,
     law_rows = function(laws) {
       data.frame(id = vapply(laws, `[[`, "", "id"),
         label = vapply(laws, `[[`, "", "id"), status = "Aguardando",
@@ -82,6 +85,10 @@ GitHubCollector <- R6::R6Class("GitHubCollector",
       paste("repositórios:", total("catalogued"), "· elegíveis:", total("eligible"),
         "· com menções:", total("repositories_with_evidence"), "· req:", private$request_count())
     },
+    update_eligible_metric = function() {
+      private$progress$update_dashboard_metric("github", "Projetos elegíveis GitHub",
+        private$eligible_repositories, render = FALSE)
+    },
     repository = function(item) {
       id <- sub("^https://api.github.com/repos/", "", item$repository_url)
       if (exists(id, private$repos, inherits = FALSE)) return(private$repos[[id]])
@@ -92,6 +99,10 @@ GitHubCollector <- R6::R6Class("GitHubCollector",
       repo$reason <- decision$reason
       private$store$repository(repo)
       private$repos[[id]] <- repo
+      if (repo$status == "eligible") {
+        private$eligible_repositories <- private$eligible_repositories + 1L
+        private$update_eligible_metric()
+      }
       repo
     },
     issue = function(item) {
