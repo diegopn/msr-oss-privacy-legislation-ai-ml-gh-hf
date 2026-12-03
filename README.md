@@ -7,6 +7,14 @@ evidências, seleciona repositórios e prepara arquivos para análise.
 Menções textuais não indicam conformidade ou violação legal. A seleção de
 projetos de IA/ML e a cobertura da descoberta ainda exigem validação empírica.
 
+## O que o projeto oferece
+
+- Coleta menções a GDPR, CCPA, CPRA e Data Protection Act em issues do GitHub e Discussions do Hugging Face.
+- Registra evidências e sua origem para apoiar a análise.
+- Organiza direitos, princípios e preocupações em categorias do estudo.
+- Relaciona preocupações a nove etapas do desenvolvimento de IA/ML/LLM.
+- Prepara datasets, análises e um site para consulta dos resultados.
+
 ## Questões de pesquisa
 
 | Questão | Foco |
