@@ -21,6 +21,14 @@ Este projeto investiga como desenvolvedores discutem leis e preocupações de pr
 
 > **Como interpretar os dados:** uma menção a uma lei é evidência de uma discussão textual. Ela não demonstra, por si só, conformidade ou violação legal. Os critérios de descoberta e a cobertura da coleta ainda precisam de validação empírica.
 
+## O que o projeto oferece
+
+- Busca menções a GDPR, CCPA, CPRA e Data Protection Act em issues do GitHub e Discussions do Hugging Face.
+- Seleciona uma amostra de projetos públicos e registra evidências com contexto e origem.
+- Organiza os achados por direitos, princípios, preocupações e etapas do desenvolvimento.
+- Prepara dados e análises para uma pesquisa reprodutível.
+- Gera resultados e conteúdo para o site Quarto.
+
 ## Visão geral
 
 | Etapa | O que acontece | Resultado |
