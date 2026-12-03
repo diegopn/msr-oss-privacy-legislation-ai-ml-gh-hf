@@ -526,7 +526,7 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       testthat::expect_error(AnalysisExporter$new(fixture$config, fixture$store)$run(), "última tentativa")
       testthat::expect_gt(fixture$store$query("SELECT COUNT(*) n FROM problems WHERE code='http_failure' AND resolved=1")$n, 0L)
     }),
-    github_recovery = function() testthat::test_that("GitHub não conclui enquanto buscas permanecem pendentes", {
+    github_recovery = function() testthat::test_that("GitHub registra buscas pendentes sem invalidar a coleta", {
       run_case <- function(persistent, pilot = FALSE) {
         fixture <- private$factory$create()
         fixture$config$settings$protocol$laws <- list(list(id = "Teste", start = "2020-01-01",
@@ -560,8 +560,8 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
         list(status = status, run_status = run_status, summary = summary, diagnostics = diagnostics, output = output)
       }
       quarter <- run_case("GDPR")
-      testthat::expect_identical(quarter$status, "partial")
-      testthat::expect_identical(quarter$run_status, "partial")
+      testthat::expect_identical(quarter$status, "completed")
+      testthat::expect_identical(quarter$run_status, "completed")
       testthat::expect_equal(quarter$summary$initial_pending[[1L]], 4L)
       testthat::expect_equal(quarter$summary$pass1_attempted[[1L]], 4L)
       testthat::expect_equal(quarter$summary$pass1_resolved[[1L]], 3L)
@@ -574,8 +574,8 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
       testthat::expect_false(any(c("final_share", "threshold", "accepted") %in% names(quarter$summary)))
       testthat::expect_match(quarter$output, "Pendências finais")
       half <- run_case(c("GDPR", "CCPA"))
-      testthat::expect_identical(half$status, "partial")
-      testthat::expect_identical(half$run_status, "partial")
+      testthat::expect_identical(half$status, "completed")
+      testthat::expect_identical(half$run_status, "completed")
       testthat::expect_equal(half$summary$final_pending[[1L]], 2L)
       testthat::expect_equal(half$summary$final_diagnostics[[1L]], 4L)
       testthat::expect_identical(half$diagnostics$code, c("http_failure", "search_request_failed"))
@@ -894,7 +894,7 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
           status = "completed", population = 0L, code = "unconfirmed_search_hit", pending = 0L),
         list(comments = list(unknown), expected = 1L, status = "completed", population = 0L, code = "unconfirmed_search_hit", pending = 0L),
         list(comments = list(late, unknown), expected = 2L, status = "completed", population = 0L, code = "unconfirmed_search_hit", pending = 0L),
-        list(comments = list(late), expected = 2L, status = "partial", population = 0L, code = "comments_incomplete", pending = 1L),
+        list(comments = list(late), expected = 2L, status = "completed", population = 0L, code = "comments_incomplete", pending = 1L),
         list(comments = list(), expected = 0L, status = "completed", population = 0L, code = "unconfirmed_search_hit", pending = 0L))
       for (case in cases) {
         fixture$store$clear_platform("github")

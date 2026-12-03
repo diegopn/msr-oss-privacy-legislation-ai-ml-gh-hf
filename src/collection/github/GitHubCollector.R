@@ -27,8 +27,7 @@ GitHubCollector <- R6::R6Class("GitHubCollector",
         index <- private$collect_law(law, index, total)
       }
       private$recover_pending()
-      pending <- nrow(private$store$pending_recovery_items())
-      status <- if (private$pilot || pending == 0L) "completed" else "partial"
+      status <- "completed"
       private$store$finish(status)
       if (private$pilot) private$progress$update_dashboard("github",
         status = if (status == "completed") "Concluído" else "Parcial",
