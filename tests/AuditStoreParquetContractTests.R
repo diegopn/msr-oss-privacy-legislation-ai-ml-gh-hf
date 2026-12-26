@@ -4,7 +4,10 @@ AuditStoreParquetContractTests <- R6::R6Class("AuditStoreParquetContractTests",
       private$config <- config
       private$environment <- environment
     },
-    run = function() private$roundtrip_and_partitions()
+    run = function() {
+      private$roundtrip_and_partitions()
+      private$dictionary_schema_stability()
+    }
   ),
   private = list(
     config = NULL, environment = NULL,
@@ -82,5 +85,28 @@ AuditStoreParquetContractTests <- R6::R6Class("AuditStoreParquetContractTests",
         testthat::expect_setequal(pilot_runs$type[pilot_runs$platform == "huggingface"],
           c("model", "dataset", "space", "kernel"))
         pilot$close()
+      }),
+    dictionary_schema_stability = function() testthat::test_that(
+      "consulta combina lotes com dicionários de tamanhos diferentes", {
+        root <- tempfile("audit-dictionary-schema-"); dir.create(root)
+        on.exit(unlink(root, recursive = TRUE), add = TRUE)
+        path <- file.path(root, "collection")
+        store <- AuditStore$new(path, private$config)
+        on.exit(store$close(), add = TRUE)
+        batch <- function(prefix, keys, repetitions) {
+          repository_keys <- rep(paste0("hf:model:", prefix, seq_len(keys)), each = repetitions)
+          data.frame(repo_key = repository_keys, platform = "huggingface", repo_type = "model",
+            identifier = repository_keys, status = "eligible", reason = "", payload = "{}",
+            run_id = "run-1", license = "MIT", stringsAsFactors = FALSE)
+        }
+        store$import_batch("repositories", batch("small-", 100L, 6L))
+        store$import_batch("repositories", batch("wide-", 200L, 6L))
+        result <- store$select("repositories", columns = "repo_key")
+        testthat::expect_equal(nrow(result), 300L)
+        files <- list.files(path, pattern = "^part-[0-9]+\\.parquet$", recursive = TRUE, full.names = TRUE)
+        field_types <- vapply(files, function(file) {
+          arrow::read_parquet(file, as_data_frame = FALSE)$schema$GetFieldByName("repo_key")$type$ToString()
+        }, "")
+        testthat::expect_gt(length(unique(field_types)), 1L)
       })
   ), lock_objects = TRUE, lock_class = TRUE, cloneable = FALSE)

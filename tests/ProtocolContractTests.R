@@ -1696,6 +1696,17 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
         testthat::expect_identical(digest::digest(file = manifest_path, algo = "sha256", serialize = FALSE), original_hash)
         testthat::expect_identical(HuggingFaceCollectionManifest$new(fixture$config)$read()$generation,
           jsonlite::fromJSON(manifest_path, simplifyVector = FALSE)$generation)
+        failed_id <- CollectionCatalog$new(fixture$config)$read()$platforms$huggingface$attempt$id
+        fixture$clear_requests()
+        fixture$set_failure(NULL)
+        capture.output(fixture$app$run("--huggingface"))
+        latest <- CollectionCatalog$new(fixture$config)$latest("huggingface")
+        testthat::expect_identical(latest$id, failed_id)
+        testthat::expect_true(CollectionCatalog$new(fixture$config)$latest_attempt_complete("huggingface"))
+        listings <- fixture$requests()[grepl("https://huggingface.co/api/(models|datasets|spaces|kernels)\\?",
+          fixture$requests())]
+        observed <- unique(sub(".*https://huggingface.co/api/([^?/]+).*", "\\1", listings))
+        testthat::expect_identical(observed, "kernels")
       })
       testthat::test_that("comando específico só substitui seu tipo", {
         fixture <- private$application_fixture(); on.exit(unlink(fixture$root, recursive = TRUE), add = TRUE)
@@ -1775,8 +1786,8 @@ ProtocolContractTests <- R6::R6Class("ProtocolContractTests",
         app = ProjectApplication$new(root, private$environment, factory),
         requests = function() requests,
         clear_requests = function() requests <<- character(),
-        set_failure = function(type) failure <<- c(model = "models", dataset = "datasets",
-          space = "spaces", kernel = "kernels")[[type]])
+        set_failure = function(type) failure <<- if (is.null(type)) NULL else c(model = "models",
+          dataset = "datasets", space = "spaces", kernel = "kernels")[[type]])
     },
     progress = function() {
       private$progress_times()

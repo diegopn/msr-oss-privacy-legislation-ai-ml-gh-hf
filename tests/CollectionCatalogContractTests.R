@@ -10,6 +10,7 @@ CollectionCatalogContractTests <- R6::R6Class("CollectionCatalogContractTests",
       private$latest_complete_archive()
       private$incomplete_latest_blocks()
       private$visible_staging_paths()
+      private$failed_huggingface_full_resumes()
       private$parallel_catalog_updates()
     }
   ),
@@ -166,6 +167,28 @@ CollectionCatalogContractTests <- R6::R6Class("CollectionCatalogContractTests",
         replacement <- catalog$begin("github", "full")
         testthat::expect_false(dir.exists(failed))
         testthat::expect_true(dir.exists(replacement$staging_path))
+      }),
+    failed_huggingface_full_resumes = function() testthat::test_that(
+      "tentativa HF completa com falha reutiliza o staging e bloqueia modo incompatível", {
+        root <- tempfile("catalog-hf-resume-"); dir.create(root)
+        on.exit(unlink(root, recursive = TRUE), add = TRUE)
+        config <- ProjectConfig$new(private$config$root)
+        config$root <- root
+        catalog <- CollectionCatalog$new(config)
+        attempt <- catalog$begin("huggingface", "full")
+        failed_model <- file.path(attempt$staging_path, "models-failed")
+        dir.create(failed_model, recursive = TRUE)
+        marker <- file.path(failed_model, "resume.marker")
+        writeLines("preservar", marker)
+        catalog$mark_attempt("huggingface", attempt$id, "failed")
+        resumed <- catalog$begin("huggingface", "full")
+        testthat::expect_identical(resumed$id, attempt$id)
+        testthat::expect_identical(resumed$staging_path, attempt$staging_path)
+        testthat::expect_true(file.exists(marker))
+        testthat::expect_identical(catalog$read()$platforms$huggingface$attempt$status, "running")
+        catalog$mark_attempt("huggingface", resumed$id, "failed")
+        testthat::expect_error(catalog$begin("huggingface", "type", "model"), "--huggingface")
+        testthat::expect_true(file.exists(marker))
       }),
     parallel_catalog_updates = function() testthat::test_that(
       "gravação de um hub preserva a tentativa concorrente do outro", {

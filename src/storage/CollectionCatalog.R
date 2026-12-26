@@ -15,39 +15,7 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
     begin = function(platform, mode = c("full", "type", "pilot"), type = NULL) {
       mode <- match.arg(mode)
       private$validate_scope(platform, mode, type)
-      catalog <- self$read()
-      record <- catalog$platforms[[platform]]
-      private$remove_attempt_directory(record$attempt, record)
-      if (platform == "pilot") {
-        record$latest <- NULL
-        record$previous <- NULL
-        private$clear_pilot_data(private$config$path(private$config$settings$paths$pilot_database))
-      }
-      id <- private$new_id(platform, type)
-      paths <- private$attempt_paths(platform, mode, id, type)
-      dir.create(paths$staging, recursive = TRUE, showWarnings = FALSE)
-      if (mode == "type" && dir.exists(paths$target)) {
-        private$clone_tree(paths$target, paths$staging)
-        if (dir.exists(paths$type_path) && unlink(paths$type_path, recursive = TRUE) != 0L) {
-          stop("Não foi possível preparar o tipo para uma nova coleta.", call. = FALSE)
-        }
-      }
-      scopes <- if (mode == "type" && !is.null(record$types[[type]])) record$types[[type]]$scopes else list()
-      type_paths <- if (mode == "type") lapply(record$types, `[[`, "path") else list()
-      record$attempt <- list(id = id, mode = mode, type = type, status = "running",
-        started = private$tools$now(), staging_path = private$relative(paths$staging),
-        target_path = private$relative(paths$target),
-        type_path = if (is.null(paths$type_path)) NULL else private$relative(paths$type_path),
-        target_type_path = if (is.null(paths$target_type_path)) NULL else private$relative(paths$target_type_path),
-        scopes = scopes, type_paths = type_paths)
-      catalog$platforms[[platform]] <- record
-      private$write_atomic(catalog, platform)
-      if (platform == "pilot") {
-        private$remove_pilot_raw()
-        private$remove_pilot_summaries()
-      }
-      list(id = id, staging_path = paths$staging, target_path = paths$target,
-        type_path = paths$type_path, target_type_path = paths$target_type_path, mode = mode, type = type)
+      private$begin_attempt(self$read(), platform, mode, type)
     },
     record_scope = function(platform, attempt_id, type = NULL, license, status) {
       catalog <- self$read()
@@ -132,6 +100,54 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
       }
       invisible(TRUE)
     },
+    begin_attempt = function(catalog, platform, mode, type) {
+      record <- catalog$platforms[[platform]]
+      if (private$resume_hf_attempt_required(platform, record$attempt)) {
+        return(private$resume_hf_attempt(catalog, record, mode, type))
+      }
+      private$remove_attempt_directory(record$attempt, record)
+      if (platform == "pilot") record <- private$prepare_pilot_attempt(record)
+      private$create_attempt(catalog, record, platform, mode, type)
+    },
+    prepare_pilot_attempt = function(record) {
+      record$latest <- NULL
+      record$previous <- NULL
+      private$clear_pilot_data(private$config$path(private$config$settings$paths$pilot_database))
+      record
+    },
+    create_attempt = function(catalog, record, platform, mode, type) {
+      id <- private$new_id(platform, type)
+      paths <- private$attempt_paths(platform, mode, id, type)
+      dir.create(paths$staging, recursive = TRUE, showWarnings = FALSE)
+      if (mode == "type" && dir.exists(paths$target)) private$prepare_type_attempt(paths)
+      scopes <- if (mode == "type" && !is.null(record$types[[type]])) record$types[[type]]$scopes else list()
+      type_paths <- if (mode == "type") lapply(record$types, `[[`, "path") else list()
+      record$attempt <- private$attempt_record(id, paths, mode, type, scopes, type_paths)
+      catalog$platforms[[platform]] <- record
+      private$write_atomic(catalog, platform)
+      if (platform == "pilot") private$clear_pilot_artifacts()
+      list(id = id, staging_path = paths$staging, target_path = paths$target,
+        type_path = paths$type_path, target_type_path = paths$target_type_path, mode = mode, type = type)
+    },
+    prepare_type_attempt = function(paths) {
+      private$clone_tree(paths$target, paths$staging)
+      if (dir.exists(paths$type_path) && unlink(paths$type_path, recursive = TRUE) != 0L) {
+        stop("Não foi possível preparar o tipo para uma nova coleta.", call. = FALSE)
+      }
+      invisible(TRUE)
+    },
+    attempt_record = function(id, paths, mode, type, scopes, type_paths) {
+      list(id = id, mode = mode, type = type, status = "running", started = private$tools$now(),
+        staging_path = private$relative(paths$staging), target_path = private$relative(paths$target),
+        type_path = if (is.null(paths$type_path)) NULL else private$relative(paths$type_path),
+        target_type_path = if (is.null(paths$target_type_path)) NULL else private$relative(paths$target_type_path),
+        scopes = scopes, type_paths = type_paths)
+    },
+    clear_pilot_artifacts = function() {
+      private$remove_pilot_raw()
+      private$remove_pilot_summaries()
+      invisible(TRUE)
+    },
     valid_scope = function(platform, mode, type) {
       if (length(platform) != 1L || !platform %in% private$platforms) return(FALSE)
       switch(platform, pilot = mode == "pilot" && is.null(type),
@@ -140,6 +156,34 @@ CollectionCatalog <- R6::R6Class("CollectionCatalog",
     },
     valid_huggingface_type = function(mode, type) mode == "type" && length(type) == 1L &&
       type %in% private$types,
+    incomplete_hf_attempt = function(attempt) !is.null(attempt) &&
+      attempt$status %in% c("failed", "running"),
+    resume_hf_attempt_required = function(platform, attempt) identical(platform, "huggingface") &&
+      private$incomplete_hf_attempt(attempt),
+    resume_hf_attempt = function(catalog, record, mode, type) {
+      attempt <- record$attempt
+      if (!identical(attempt$mode, mode) || !identical(attempt$type, type)) {
+        command <- if (identical(attempt$mode, "type")) paste0("--huggingface-", attempt$type) else "--huggingface"
+        stop("Há uma coleta Hugging Face incompleta. Retome com ", command,
+          " para preservar os dados existentes.", call. = FALSE)
+      }
+      staging <- private$absolute(attempt$staging_path)
+      if (!dir.exists(staging) && dir.exists(paste0(staging, "-failed"))) {
+        staging <- paste0(staging, "-failed")
+        attempt$staging_path <- private$relative(staging)
+      }
+      if (!dir.exists(staging)) stop("Staging da coleta incompleta não foi encontrado; o catálogo foi preservado.",
+        call. = FALSE)
+      attempt$status <- "running"
+      record$attempt <- attempt
+      catalog$platforms$huggingface <- record
+      private$write_atomic(catalog, "huggingface")
+      type_path <- if (identical(mode, "type")) private$absolute(attempt$type_path) else NULL
+      target_type_path <- if (identical(mode, "type")) private$absolute(attempt$target_type_path) else NULL
+      list(id = attempt$id, staging_path = staging, target_path = private$absolute(attempt$target_path),
+        type_path = type_path, target_type_path = target_type_path, type_paths = attempt$type_paths,
+        mode = mode, type = type)
+    },
     new_id = function(platform, type) {
       label <- if (is.null(type)) platform else paste(platform, type, sep = "-")
       paste0(format(Sys.time(), "%Y%m%dT%H%M%OS6", tz = "UTC"), "-", label, "-", Sys.getpid(), "-",

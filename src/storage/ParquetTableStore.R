@@ -165,6 +165,17 @@ ParquetTableStore <- R6::R6Class("ParquetTableStore",
           finished = text))
       )
     },
+    arrow_schema = function(table) {
+      prototype <- private$schema()[[table]]
+      fields <- lapply(prototype, function(value) {
+        if (is.character(value)) return(arrow::utf8())
+        if (is.integer(value)) return(arrow::int32())
+        if (is.logical(value)) return(arrow::boolean())
+        if (is.double(value)) return(arrow::float64())
+        stop("Tipo de coluna sem schema Arrow: ", typeof(value), call. = FALSE)
+      })
+      do.call(arrow::schema, fields)
+    },
     primary_keys = function(table) switch(table, runs = "run_id", repositories = "repo_key",
       artifacts = "artifact_key", evidences = "evidence_id", problems = "problem_id",
       unavailable = "id", responses = "id", attempts = "id",
@@ -374,7 +385,7 @@ ParquetTableStore <- R6::R6Class("ParquetTableStore",
     dataset_rows = function(table, columns, filters) {
       files <- private$manifest_files(table)
       if (!length(files)) return(private$empty_frame(table)[, columns, drop = FALSE])
-      dataset <- arrow::open_dataset(files, format = "parquet")
+      dataset <- arrow::open_dataset(files, format = "parquet", schema = private$arrow_schema(table))
       if (private$can_filter_before_collect(table, filters)) dataset <- private$filter_dataset(dataset, filters)
       dataset <- dplyr::select(dataset, dplyr::all_of(columns))
       as.data.frame(dplyr::collect(dataset), stringsAsFactors = FALSE)

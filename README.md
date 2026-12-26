@@ -118,11 +118,11 @@ Sem argumentos, `main.R` também exibe a ajuda. A tabela mostra o efeito de cada
 |---|---|
 | `Rscript main.R --pilot` | Faz uma coleta limitada em bancos de piloto separados; não gera o site nem altera os bancos oficiais ou as planilhas de análise. Substitui os artefatos do piloto anterior. |
 | `Rscript main.R --github` | Inicia uma nova coleta oficial do GitHub e atualiza o banco dessa plataforma. |
-| `Rscript main.R --huggingface` | Inicia uma geração Hugging Face nova e coleta `model`, `dataset`, `space` e `kernel` em sequência. Só ativa a geração quando os quatro bancos passam pela validação. |
-| `Rscript main.R --huggingface-model` | Inicia uma nova coleta de `model`, mantendo os outros tipos completos. |
-| `Rscript main.R --huggingface-dataset` | Inicia uma nova coleta de `dataset`, mantendo os outros tipos completos. |
-| `Rscript main.R --huggingface-space` | Inicia uma nova coleta de `space`, mantendo os outros tipos completos. |
-| `Rscript main.R --huggingface-kernel` | Inicia uma nova coleta de `kernel`, mantendo os outros tipos completos. |
+| `Rscript main.R --huggingface` | Inicia uma geração Hugging Face nova e coleta `model`, `dataset`, `space` e `kernel` em sequência. Se a execução falhar, repetir o comando retoma a tentativa salva e ignora os tipos já concluídos. Só ativa a geração quando os quatro bancos passam pela validação. |
+| `Rscript main.R --huggingface-model` | Coleta `model`, mantendo os outros tipos completos. Repetir após uma falha retoma o staging preservado. |
+| `Rscript main.R --huggingface-dataset` | Coleta `dataset`, mantendo os outros tipos completos. Repetir após uma falha retoma o staging preservado. |
+| `Rscript main.R --huggingface-space` | Coleta `space`, mantendo os outros tipos completos. Repetir após uma falha retoma o staging preservado. |
+| `Rscript main.R --huggingface-kernel` | Coleta `kernel`, mantendo os outros tipos completos. Repetir após uma falha retoma o staging preservado. |
 | `Rscript main.R --analyze` | Analisa somente com uma coleta GitHub completa e os quatro tipos HF completos, compatíveis e com corpos brutos íntegros. Depois, renderiza o site. Não inicia uma coleta. |
 | `Rscript main.R --run` | Inicia novas coletas oficiais do GitHub e do Hugging Face em sequência; analisa e gera o site depois da validação. |
 | `Rscript main.R --internal tests` | Executa os contratos e testes com APIs simuladas, sem chamadas às APIs externas. |

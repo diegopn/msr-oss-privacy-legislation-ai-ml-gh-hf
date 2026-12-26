@@ -85,8 +85,8 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
         "Ajuda: --help ou -h",
         "Sem argumentos: ajuda. Nunca inicia uma coleta por acidente.",
         "--github e --huggingface podem rodar ao mesmo tempo; cada coleta usa seus próprios bancos.",
-        "--huggingface inicia uma geração nova e coleta model, dataset, space e kernel em sequência.",
-        "Os quatro comandos HF específicos iniciam uma coleta nova somente para o tipo indicado.",
+        "--huggingface inicia uma geração nova; após uma interrupção, repetir o comando retoma a tentativa salva.",
+        "Os comandos HF específicos coletam um tipo; repetir após falha retoma o staging preservado.",
         "--analyze exige GitHub concluído e os quatro bancos HF completos e compatíveis.",
         "--run coleta as duas plataformas, analisa e gera o site em uma única execução.",
         "O piloto usa um banco separado e não gera o site.",
@@ -107,8 +107,11 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
       attempt <- catalog$begin("huggingface", "type", type)
       succeeded <- FALSE
       on.exit(if (!succeeded) try(catalog$mark_attempt("huggingface", attempt$id, "failed"), silent = TRUE), add = TRUE)
+      failed_path <- paste0(attempt$type_path, "-failed")
+      resume <- dir.exists(failed_path)
       manager <- DatabaseManager$new(private$config, platform = "huggingface", type = type,
-        target_path = attempt$type_path, staging_path = attempt$type_path)
+        target_path = attempt$type_path, staging_path = if (resume) failed_path else attempt$type_path,
+        resume = resume)
       result <- private$collect_huggingface_bank(type, manager, catalog = catalog,
         attempt_id = attempt$id)
       catalog$mark_attempt("huggingface", attempt$id, "completed")
@@ -160,10 +163,13 @@ ProjectApplication <- R6::R6Class("ProjectApplication",
         try(catalog$mark_attempt("huggingface", attempt$id, "failed"), silent = TRUE)
       }, add = TRUE)
       for (type in types) {
+        if (!is.null(attempt$type_paths[[type]])) next
         folder <- switch(type, model = "models", dataset = "datasets", space = "spaces", kernel = "kernels")
         stage <- file.path(attempt$staging_path, folder)
+        failed_stage <- paste0(stage, "-failed")
+        resume <- dir.exists(failed_stage)
         manager <- DatabaseManager$new(private$config, platform = "huggingface", type = type,
-          target_path = stage, staging_path = stage)
+          target_path = stage, staging_path = if (resume) failed_stage else stage, resume = resume)
         private$collect_huggingface_bank(type, manager, recover = FALSE, catalog = catalog,
           attempt_id = attempt$id)
       }
