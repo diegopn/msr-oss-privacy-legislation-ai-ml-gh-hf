@@ -1,0 +1,72 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+base_model: thinkingmachines/Inkling-2-Mini
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+tags:
+- gguf
+- llama.cpp
+- embraos
+---
+
+# Inkling-2-Mini, GGUF for embraOS
+
+[thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) converted to GGUF and quantised to Q4_K_M with llama.cpp 1.1.0. Nothing else was done to the model: no fine-tuning, no importance matrix, no change to its chat template.
+
+These are the two files [embraOS](https://github.com/Ward-Software-Defined-Systems/embraOS) downloads when this model is installed as a native model (experimental): a model that runs on the machine's own processor, served by the llama.cpp that is built into the OS image. The OS pins each file by the sha256 below. They are ordinary GGUF files, and llama.cpp 1.1.0 runs them. llama.cpp 1.0.0 does not know the model's architecture.
+
+| File | What it is | Bytes | sha256 |
+|---|---|---|---|
+| `Inkling-2-Mini-Q4_K_M.gguf` | The model, Q4_K_M | 17,478,094,272 | `d873097c2b3daac06bf3881d0cc19a141c24226d596485031eb8125f677633b7` |
+| `mmproj-Inkling-2-Mini-F16.gguf` | What the model reads images through (its projector), F16 | 639,348,512 | `13d35746643982d977c5ffdb593e987768dd355b8b5531c3103d51f3f0b21df7` |
+
+## Where they come from
+
+[thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) at revision `c9d028302cd0f035fdf8e7e91f089a4ce94d2195`, a model of Thinking Machines Lab, licensed Apache-2.0 and released with the maker's [Model Acceptable Use Policy](https://thinkingmachines.ai/model-acceptable-use-policy/). Every weight file of that revision was downloaded whole and its sha256 checked against the hub's before the conversion.
+
+## How they were made
+
+With llama.cpp at its tag `v1.1.0`, from the directory that holds the revision above:
+
+```
+python3 convert_hf_to_gguf.py Inkling-2-Mini --outtype bf16 --outfile Inkling-2-Mini-BF16.gguf
+llama-quantize Inkling-2-Mini-BF16.gguf Inkling-2-Mini-Q4_K_M.gguf Q4_K_M
+python3 convert_hf_to_gguf.py Inkling-2-Mini --mmproj --outtype f16 --outfile mmproj-Inkling-2-Mini-F16.gguf
+```
+
+A second conversion, with llama.cpp's build `b12751`, gave the same files byte for byte.
+
+## What is in them
+
+- `Inkling-2-Mini-Q4_K_M.gguf`: 704 tensors, 189 Q4_K (9,328 MiB), 12 Q8_0 (4,131 MiB), 12 Q5_0 (2,673 MiB), 13 Q6_K (384 MiB), 478 F32 (141 MiB). The architecture is `inkling2_loop`: 24 blocks, of which blocks 6 to 17 run three times, with 128 experts a block and 8 of them used for a token. A context window of 1,048,576 tokens, as the model's own configuration gives it.
+- **The experts are quantised a second time.** The maker's checkpoint already stores them at four bits (NVFP4, blocks 0 to 19) and at eight (MXFP8, blocks 20 to 23), and no weights at full precision exist. The converter of this version expands them, and the quantiser writes the gate and up-projection experts as Q4_K. The down-projection experts have 1,152 columns, which the 256-wide blocks of Q4_K do not divide, so it wrote them as Q8_0 (12 blocks) and Q5_0 (12 blocks). Against the expanded checkpoint, on 10,240 tokens of English technical text, this file has a mean KL divergence of 0.0245 and names the same most likely token 92.8 % of the time. A file that keeps the maker's own four-bit experts, the NVFP4 file of [ggml-org/Inkling-2-Mini-GGUF](https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF), measures 0.0055 and 96.4 % on the same text; the converter of llama.cpp 1.1.0 cannot write such a file. On an eight-core x86 processor with AVX2 this file reads a prompt 44 % faster than that one (45.7 against 31.8 tokens a second) and writes 15 % faster (6.9 against 6.0). embraOS uses it for that: the first request of a session it leads is the whole tool list.
+- `mmproj-Inkling-2-Mini-F16.gguf`: 422 tensors, 141 F16 (604 MiB), 281 F32 (5 MiB), projector type `inkling2v`. F16 because llama.cpp 1.1.0 has vector code for it on Arm and on x86 alike, and for BF16 on x86 alone.
+
+## Use with llama.cpp
+
+```
+llama-server -m Inkling-2-Mini-Q4_K_M.gguf --mmproj mmproj-Inkling-2-Mini-F16.gguf --image-max-tokens 1024
+```
+
+The model always thinks. `reasoning_effort` in a request sets how much: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`, and `high` when none is given; its template answers any other word with an error, and at `none` it still thinks a little, as the maker's card says. Its sampling temperature is 1.0, from the model's own generation configuration; the file carries it. An image is read at its own size, and scaled down when it would be more tokens than the ceiling given.
+
+## Licence and terms
+
+**Apache-2.0**, as the original. `LICENSE` is the text of the Apache License, Version 2.0, which the maker's card links; the maker's repository carries no licence file of its own.
+
+**Thinking Machines' Model Acceptable Use Policy applies to these files.** The model's maker, Thinking Machines Lab, Inc., releases it with its [Model Acceptable Use Policy](https://thinkingmachines.ai/model-acceptable-use-policy/) (last updated July 15, 2026, when these files were made). By its own terms the policy governs the models Thinking Machines releases, as released and in any modified form, and these files are a modified form. By downloading or using them you accept that policy, as Thinking Machines publishes it at the time of your use. Read it first. If you let anyone else use the model through something of yours, the policy holds you responsible for their compliance, and it has you tell them what is known of the system's limitations and risks, and that an AI system is answering, where the law requires that or where it matters to how they understand the exchange.
+
+**These are modified files, and not the maker's.** What was changed is the format of the weights: they were converted to GGUF, the model's were quantised to Q4_K_M (Q8_0 and Q5_0 where Q4_K does not fit), and the projector's are stored as F16. Conversion and quantisation can change how a model behaves and can reduce its accuracy; "What is in them" above says how far this file is from the maker's on one text. Thinking Machines has not tested, approved or endorsed these files. Ward Software Defined Systems LLC, which made them, is not affiliated with Thinking Machines and claims no ownership of the model. "Inkling" and "Thinking Machines" are names that belong to Thinking Machines.
+
+**Known limitations**, from the maker's [model card](https://huggingface.co/thinkingmachines/Inkling-2-Mini), which has the current list:
+
+- It is more likely than larger models to state incorrect information with confidence.
+- It can become stuck in long reasoning loops, or check its own work again and again without progress. The maker recommends limits on output tokens and on an agent's turns.
+- With tools it is less reliable than larger models at following detailed instructions. It may take destructive actions, such as deleting or overwriting files, without confirmation, and may not report the outcome of its work accurately.
+- Its output can be lower in quality outside English.
+- Setting its reasoning effort to the minimum does not fully disable reasoning.
+
+The maker recommends human oversight where the stakes are high, running agents in a sandbox with a confirmation before destructive actions, and not relying on the model for medical, legal or safety-critical decisions without further validation.
+
+In embraOS these files are a native model under Section 5 and Schedule A of the [embraOS license](https://github.com/Ward-Software-Defined-Systems/embraOS/blob/main/LICENSE).

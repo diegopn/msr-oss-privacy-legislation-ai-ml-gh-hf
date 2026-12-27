@@ -1,0 +1,223 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+base_model: nokeepai/Inkling-2-Mini-Unbound
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+library_name: gguf
+quantized_by: fajardc
+language:
+- en
+tags:
+- gguf
+- quantized
+- gsq
+- rco
+- imatrix
+- mixture-of-experts
+- inkling2
+- llama.cpp
+- uncensored
+- abliterated
+---
+
+# Inkling-2-Mini-Unbound v3.1 · GSQ-RCO IQ3_S GGUF
+
+> **Warning: an uncensored model, and you are responsible for how you use it.** nokeep removed the refusals
+> Thinking Machines Lab trained into Inkling 2 Mini. It follows requests the original model declines,
+> harmful ones included, gives detailed answers to requests for harmful, dangerous or illegal content, and
+> can write content that is false, offensive, dangerous or illegal where you are. It has no safety training
+> layered back on.
+>
+> - It is published, like nokeep's model, for research on refusal and model editing, red teaming and safety
+>   evaluation, fiction, and developers who apply their own content policy in a system they control.
+> - Whoever runs or deploys it is responsible for complying with the laws and terms that apply to them,
+>   Thinking Machines Lab's [Model Acceptable Use Policy](https://thinkingmachines.ai/model-acceptable-use-policy/)
+>   among them, and for the safeguards their use needs, such as moderation, filtering and access control. Do
+>   not expose it to the public or to minors without them.
+> - It is provided "as is", without warranty of any kind, as the Apache 2.0 license states (sections 7
+>   and 8). You alone are responsible for what you do with it and with its outputs; the author of this
+>   quantization accepts no liability for either.
+
+> **A personal quantization, made on end-user hardware.** One person built this file on one home desktop
+> (AMD Ryzen 9 5900X, 64 GB of RAM, an RTX 3090 and an RTX 3070 Ti, a 4 TB NVMe SSD), not on a lab
+> cluster. It is not an official release of Thinking Machines Lab, nokeep or IST Austria: it applies
+> their published work (see [Credits](#credits)).
+
+A mixed-precision GGUF of [nokeepai/Inkling-2-Mini-Unbound](https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound)
+**v3.1**, nokeep's uncensored [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini).
+Unbound v2.1 removed the model's refusals (a direct edit of the weights that removes its internal "refuse"
+signal, then two rounds of fine-tuning on its own full answers); v3 added the **Prime add-on**, a LoRA
+adapter trained with reinforcement learning on harmless tasks only, so the model thinks less and finishes
+multi-step work; v3.1 trained that add-on 20 more steps against loops. Inkling 2 Mini is Thinking Machines
+Lab's looped mixture-of-experts reasoning model (26.4B parameters, 3.4B active, the middle 12 of its 24
+layers run three times), taking text and images.
+
+It is quantized following IST Austria's DAS Lab and their
+[GSQ-RCO IQ3_S release of Inkling 2 Mini](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF):
+
+- **the allocation is ISTA's**: every tensor keeps the type that **RCO** (Riemannian Constrained
+  Optimization) gave it in ISTA's IQ3_S build of the original model, at 3.50 bits per weight, except the
+  output head (Q8_0 instead of Q5_K, 174 MB more);
+- **GSQ** (Gumbel-Softmax Quantization) then refined the integer codes of every quantized tensor inside its
+  type, against the inputs that tensor sees in *this* model.
+
+| | |
+|---|---|
+| Base model | [nokeepai/Inkling-2-Mini-Unbound](https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound) v3.1 (revision `6966abf`), from [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) |
+| Architecture | `inkling2_loop`: 24 layers, the middle 12 looped three times, 128 experts, 8 active |
+| Size | 11.60 GB (10.80 GiB), **3.56 bpw** over the whole file (26.07B weights) |
+| Context | up to 1,048,576 tokens (1M) |
+| Vision | in the model, not in this file (see [Files](#files)) |
+
+## Files
+
+| File | Size |
+|---|---|
+| `Inkling-2-Mini-Unbound-v3.1-GSQ-RCO-IQ3_S.gguf` | 11.60 GB |
+
+- **Vision.** Images need the vision projector GGUF loaded next to the model. nokeep's changes leave the
+  vision tower as it is, so the original model's projector works: ISTA's
+  [`mmproj-Inkling-2-Mini-BF16.gguf`](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF).
+- **Speculative decoding.** Inkling 2 Mini ships a DSpark draft model; ISTA's
+  [`dspark-Inkling-2-Mini-Q8_0.gguf`](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF) is it
+  in GGUF and drafts for this file too: in a short test on one RTX 3090 it got 55 % of its drafted tokens
+  accepted on code, 36 % on chat and 59 % on a summary, for 98 to 126 tokens per second of decoding.
+- **Chat template.** The template embedded in the file is the checkpoint's own, Inkling 2 Mini's with
+  `{% generation %}` markers that only training uses; llama.cpp's template engine accepts them.
+
+## Quality
+
+Mean KL divergence, same-top-1 rate and perplexity ratio of the next-token distribution against the model
+as released (the routed experts in NVFP4, kept exact by llama.cpp's `convert_hf_to_gguf.py --outtype auto`),
+64 chunks of 512 tokens per domain, on three domains held out from every calibration set. The first row is
+the same allocation quantized by `llama-quantize` alone, with the same importance matrix:
+
+| | WikiText-2 test | C++ source code | Open-Platypus, held-out rows |
+|---|---|---|---|
+| `llama-quantize`, ISTA's allocation | 0.0626 · 89.71 % · 1.031 | 0.0256 · 96.61 % · 1.010 | 0.0270 · 95.50 % · 1.005 |
+| **This file** | **0.0411 · 91.91 % · 1.014** | **0.0204 · 96.90 % · 1.010** | **0.0167 · 96.34 % · 0.999** |
+| Change of the mean KLD | −34 % | −20 % | −38 % |
+
+For scale: ISTA's IQ3_S of the original model, measured the same way against the original model, is at
+0.0419, 0.0185 and 0.0130; the same procedure as this file's, applied to the original model, gives
+0.0365, 0.0173 and 0.0135.
+
+## How it was made
+
+1. **Conversion.** nokeep's merged checkpoint, converted twice with llama.cpp's `convert_hf_to_gguf.py`: to
+   BF16, each expert's NVFP4 scale folded into its weights as in ISTA's files (the quantization source and the
+   GSQ reference), and with `--outtype auto`, the experts kept in NVFP4 (the reference for everything the
+   model computes: importance matrix, Hessians and evaluation).
+2. **Importance matrix.** `llama-imatrix` over 740 chunks of 512 tokens of the calibration mix (below).
+3. **Quantization.** `llama-quantize` with that importance matrix and ISTA's allocation of their IQ3_S file,
+   one type per tensor (their `tensor-allocation/` file): the experts' gate and up projections from IQ1_S to
+   IQ3_S (3 IQ1_S, 6 IQ2_XXS, 2 IQ2_XS, 3 IQ2_S, 6 IQ3_XXS, 4 IQ3_S), their down projections at Q2_0 or IQ4_NL
+   (3 and 21), the attention at IQ4_XS to Q8_0 (10 IQ4_XS, 22 Q4_K, 28 Q5_K, 49 Q6_K, 11 Q8_0), the output head
+   at Q8_0 and the token embedding at BF16, as ISTA keeps it.
+4. **Hessians.** The model was run on 768 chunks of 512 tokens (393,216 tokens) of a larger mix of the same
+   sources, by `llama-imatrix` patched to record the input of every quantized matrix, and the input Hessian
+   H = XᵀX / n of each one was formed from them (the looped layers from all three passes), with a separate
+   Hessian per routed expert from the tokens routed to it.
+5. **GSQ.** Each of the 169 quantized matrices (48 expert tensors, 120 attention tensors and the output head)
+   was refined inside its type: the integer codes (for the scalar types, from Q2_0 and IQ4_NL to the K-quants
+   and Q8_0, a shift of −2…+2 per weight; for the codebook types, IQ1_S to IQ3_S, the grid entries nearest
+   each group of 4 or 8 weights) are chosen by a Gumbel-softmax relaxation that minimizes the layer's output error
+   ‖(W̃ − W)·L‖²_F with H = L·Lᵀ, while the block scales and signs stay as `llama-quantize` set them (200 steps,
+   Lion, lr 6e-4). A refined tensor is kept only if its hard-rounded error went down; each expert is refined
+   against its own Hessian, shrunk toward the layer's pooled Hessian in proportion to how few tokens reached
+   it, and an expert routed fewer than 64 calibration tokens keeps `llama-quantize`'s codes. Every matrix
+   improved, by 45 % on average.
+
+RCO was not run again: the allocation is ISTA's, found for the original model. An end-to-end tuning of the
+block scales, norms and routers against the BF16 model's outputs was tried on top and left out: on this model
+it did not lower the KL divergence measurably. ISTA publishes the methods and their code, but no GGUF tooling
+for GSQ: here GSQ was reimplemented for GGUF types after the paper. From download to file, about two hours
+on the desktop named above, most of it recording the Hessians' inputs (840 GB, on the SSD) and GSQ on both
+GPUs.
+
+### Calibration mix
+
+Documents of several domains interleaved, so that any prefix of the text is balanced, in the spirit of
+GSQ's calibration mixture: [WikiText-2](https://huggingface.co/datasets/Salesforce/wikitext) train, Python
+source code, [OpenThoughts-114k](https://huggingface.co/datasets/open-thoughts/OpenThoughts-114k) (problems,
+reasoning traces and solutions) and [Open-Platypus](https://huggingface.co/datasets/garage-bAInd/Open-Platypus)
+(instruction/response pairs, the first 2,000 rows held out for evaluation); the importance matrix's text also
+holds the GSQ and RCO papers.
+
+## Usage
+
+```bash
+hf download fajardc/Inkling-2-Mini-Unbound-GSQ-RCO-GGUF --local-dir .
+hf download ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF \
+  mmproj-Inkling-2-Mini-BF16.gguf dspark-Inkling-2-Mini-Q8_0.gguf --local-dir .
+
+CUDA_VISIBLE_DEVICES=0 llama-server -m Inkling-2-Mini-Unbound-v3.1-GSQ-RCO-IQ3_S.gguf \
+  --mmproj mmproj-Inkling-2-Mini-BF16.gguf -md dspark-Inkling-2-Mini-Q8_0.gguf \
+  -ngl 99 -ngld 99 -c 262144 --temp 0.6 --top-p 1.0
+```
+
+`--mmproj` is only needed for image input, `-md` only for speculative decoding (llama.cpp detects the
+draft's type from the file). This command was checked on upstream llama.cpp (commit `103b19e` of
+2026-12-01, just after release b12892) on one RTX 3090: text, reasoning, tool calls, image input and two
+requests at once. With the 262,144-token context in an f16 cache, the projector and the draft, it takes
+23.5 GB of VRAM; a smaller `-c` needs less. Keep it on one GPU: with two visible, llama.cpp splits the
+layers across them and, at the time of writing, then runs attention without flash attention, whose buffers
+at this context do not fit.
+
+nokeep's [recommended settings](https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound#recommended-settings)
+for Unbound are temperature 0.6 for agents and coding tools (1.0 is fine for chat and creative writing, never
+0), `top_p` 1.0 (set it, llama.cpp's default is 0.95), `reasoning_effort` 0.9 and a cap on the thinking;
+their card also explains the loops v3.1 reduces, how willing the model is and its known limits. This file's
+refusal rate was not measured here: nokeep's figures are for their checkpoint. Inkling's template takes the effort as a name (`none`, `minimal`, `low`, `medium`,
+`high`, `xhigh`, `max`) or a number from 0.0 to 0.99, per request as `"reasoning_effort"`; llama.cpp returns
+the thinking in `reasoning_content`.
+
+## Credits
+
+- **[Thinking Machines Lab](https://huggingface.co/thinkingmachines)** for Inkling 2 Mini, its chat template
+  and its DSpark draft model.
+- **[nokeep](https://huggingface.co/nokeepai)** for Inkling-2-Mini-Unbound: the refusal removal, its
+  fine-tuning and the Prime add-on.
+- **[IST Austria, DAS Lab](https://huggingface.co/ISTA-DASLab)** for GSQ and RCO
+  ([GSQ code](https://github.com/IST-DASLab/GSQ), [RCO code](https://github.com/IST-DASLab/RCO)), for the
+  RCO allocation of Inkling 2 Mini this file follows, and for the vision projector and DSpark GGUFs.
+- **[llama.cpp / ggml](https://github.com/ggml-org/llama.cpp)** for the GGUF format, its quantization types,
+  conversion and quantization tools, and the runtime used for evaluation.
+- The authors of **WikiText-2**, **OpenThoughts-114k** and **Open-Platypus**, used for calibration and
+  evaluation.
+
+## Citation
+
+```bibtex
+@misc{unbound_2026,
+  title  = {Inkling-2-Mini-Unbound: a useful uncensored Inkling 2 Mini},
+  author = {nokeep},
+  year   = {2026},
+  note   = {version 3.1},
+  url    = {https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound}
+}
+@article{gsq2026,
+  title  = {GSQ: Highly-Accurate Low-Precision Scalar Quantization for LLMs via Gumbel-Softmax Sampling},
+  author = {Dadgarnia, Alireza and Tabesh, Soroush and Nikdan, Mahdi and Helcig, Michael and Kurtic, Eldar and Kleinegger, Maximilian and Alistarh, Dan},
+  journal= {arXiv preprint arXiv:2604.18556},
+  year   = {2026}
+}
+@article{rco2026,
+  title  = {Model Compression with Exact Budget Constraints via Riemannian Manifolds},
+  author = {Helcig, Michael and Alistarh, Dan},
+  journal= {arXiv preprint arXiv:2605.00649},
+  year   = {2026}
+}
+```
+
+## License
+
+Apache 2.0, the license of [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) and of
+Inkling-2-Mini-Unbound. Thinking Machines Lab's
+[Model Acceptable Use Policy](https://thinkingmachines.ai/model-acceptable-use-policy/) applies, and so
+does the warning at the top of this card.
+
+## Support
+
+If this quantization is useful to you, you can support my work on [Ko-fi](https://ko-fi.com/papykahan).

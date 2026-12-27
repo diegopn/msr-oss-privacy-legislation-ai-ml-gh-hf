@@ -1,0 +1,69 @@
+---
+license: apache-2.0
+tags:
+- video-generation
+- video-diffusion
+- video-compositing
+- chroma-keying
+- video-harmonization
+- lora
+pipeline_tag: video-to-video
+base_model:
+- alibaba-pai/Wan2.2-Fun-A14B-Control
+base_model_relation: adapter
+---
+
+# FreeCHROMA: Generative Chroma Keying from Unaligned Background References
+
+[![Project Page](https://img.shields.io/badge/Project-Page-yellow?logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ5ZWxsb3ciIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48Y2lyY2xlIGN4PSIxMiIgY3k9IjEyIiByPSIxMCIvPjxsaW5lIHgxPSIyIiB5MT0iMTIiIHgyPSIyMiIgeTI9IjEyIi8+PHBhdGggZD0iTTEyIDJhMTUuMyAxNS4zIDAgMCAxIDQgMTAgMTUuMyAxNS4zIDAgMCAxLTQgMTAgMTUuMyAxNS4zIDAgMCAxLTQtMTAgMTUuMyAxNS4zIDAgMCAxIDQtMTB6Ii8+PC9zdmc+)](https://jiayi-wu-leo.github.io/freechroma/)
+[![Paper](https://img.shields.io/badge/Paper-arXiv-b31b1b?logo=arxiv&logoColor=red)](https://arxiv.org/abs/2610.14445)
+[![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-FreeCHROMA-blue)](https://huggingface.co/JiayiWuLeo/FreeCHROMA)
+[![Code](https://img.shields.io/badge/Code-GitHub-black?logo=github)](https://github.com/jiayi-wu-umd/FreeCHROMA)
+
+**[Jiayi Wu](https://jiayi-wu-leo.github.io/)<sup>1</sup>, [Tianfu Wang](https://tianfwang.github.io/)<sup>1</sup>, [Rui Zhao](https://sites.ecse.rpi.edu/~cvrl/zhaor/)<sup>2</sup>, [Florian Schiffers](https://florianschiffers.com/)<sup>2</sup>, [Zhimin Chen](https://www.zhiminc.website/)<sup>2</sup>, [Cornelia Fermuller](https://robotics.umd.edu/clark/faculty/1168/Cornelia-Ferm%C3%BCller)<sup>1</sup>, [Yezhou Yang](https://yezhouyang.engineering.asu.edu/)<sup>3</sup>, [Christopher Metzler](https://www.cs.umd.edu/people/metzler)<sup>1</sup>, [Yiannis Aloimonos](https://robotics.umd.edu/clark/faculty/350/Yiannis-Aloimonos)<sup>1</sup>**
+
+<sup>1</sup>University of Maryland, College Park &nbsp;·&nbsp; <sup>2</sup>Amazon<sup>†</sup> &nbsp;·&nbsp; <sup>3</sup>Arizona State University
+
+<sup>†</sup>This work is unrelated to the authors' positions at Amazon.
+
+## TL;DR
+
+**FreeCHROMA** is a generative chroma keying model. Given a masked foreground video and one to three *unaligned* background reference images, it composites the foreground performance into the referenced environment: it preserves foreground identity, motion and fine visual details while generating a spatiotemporally coherent background. Foreground–background harmonization happens within the same generation process, without a separate relighting stage, and optional text helps disambiguate complex spatial relationships and camera behavior.
+
+## Overview
+
+![Teaser figure](assets/teaser_figure.jpg)
+
+In film production, chroma keying composites an approved foreground performance into a new environment, but conventional workflows require coordinated background plates and dedicated harmonization. Recent generative methods often require pre-aligned backgrounds, focus on background-conditioned foreground relighting, or represent the environment only through an edited first frame. These restrictions limit background selection, scene composition and camera motion while adding preparation or editing effort.
+
+FreeCHROMA adapts a pretrained video diffusion model in a parameter-efficient manner for generative video compositing from one to three unaligned background references. The reference images need not match any output frame in camera pose, crop or layout; the model learns where the foreground belongs in the referenced environment, how the background evolves with foreground motion and implied camera behavior, and how foreground appearance adapts for natural integration. To train the model, we construct pseudo-paired data from readily available real monocular videos through foreground–background separation and augmentation with existing foundation models, with the original videos serving as training targets. Across reference fidelity, foreground preservation, scene integration, harmonization and overall video quality, FreeCHROMA consistently outperforms recent compositing and conditional video-generation baselines, with particularly clear gains under camera motion.
+
+## Model Files
+
+This repository contains the weights that FreeCHROMA trains on top of [Wan2.2-Fun-A14B-Control](https://huggingface.co/alibaba-pai/Wan2.2-Fun-A14B-Control): **LoRA adapters and input-projection weights for each of its two experts**, the high-noise expert and the low-noise expert, which are fine-tuned separately. The base model is required.
+
+```
+├── freechroma_high_noise.safetensors   # high-noise expert: LoRA adapters + input-projection weights
+├── freechroma_low_noise.safetensors    # low-noise expert:  LoRA adapters + input-projection weights
+└── config.json                         # adapter layout and default sampling settings
+```
+
+Each `.safetensors` file holds, for one expert:
+
+- **LoRA adapters** (rank 64) on the attention query, key and value projections and on the feed-forward layers of all transformer blocks;
+- **input-projection weights**: the patchify input projection (`patch_embedding`), whose added foreground and mask input weights are trained, and the background-reference convolution (`ref_conv`).
+
+The VAE, the text encoder and all remaining transformer weights are those of the base model and are not included.
+
+Refer to the [code repository](https://github.com/jiayi-wu-umd/FreeCHROMA) for loading and inference instructions.
+
+## Citation
+
+```bibtex
+@article{wu2026freechroma,
+title={FreeCHROMA: Generative Chroma Keying from Unaligned Background References},
+author={Wu, Jiayi and Wang, Tianfu and Zhao, Rui and Schiffers, Florian and Chen, Zhimin and Fermuller, Cornelia and Yang, Yezhou and Metzler, Christopher and Aloimonos, Yiannis},
+journal={arXiv preprint arXiv:2610.14445},
+year={2026}
+}
+```

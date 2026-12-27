@@ -1,0 +1,156 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+language:
+  - en
+library_name: betelgeuse
+tags:
+  - inkling
+  - dspark
+  - speculative-decoding
+  - draft-model
+  - cuda
+  - sm86
+base_model: thinkingmachines/Inkling-2-Mini
+---
+
+# Inkling-2-Mini DSpark drafter (Betelgeuse v0.9.0)
+
+Low-bit DSpark / MTP draft weights for the Inkling-2-Mini target, packaged for
+Betelgeuse v0.9.0. This is the validated drafter used with `--spec-type draft-dspark`.
+
+## Provenance and license
+
+- Upstream target checkpoint: `thinkingmachines/Inkling-2-Mini` (Apache-2.0).
+- Drafter reference: vLLM PR #69028, `vllm/models/inkling2/nvidia/dspark.py` (3 dense layers).
+- Engine code: Strata PR #6520 (`baptisterajaut/Strata:feat/inkling2`), MIT (see LICENSE.Strata in the Betelgeuse repo).
+- The weights in this repository are the BF16 `mtp.safetensors` drafter derived from the
+  Apache-2.0 target. Redistribution is permitted under Apache-2.0; this repository ships the
+  Apache-2.0 `LICENSE` and the upstream copyright notice.
+
+## Files
+
+| File | Bytes | SHA256 |
+|---|---|---|
+| `mtp.safetensors` | 635801416 | `fe7eefe52aff44f17af89ff9fd995f9e3973d997203a465e9b81d9f185618f6f` |
+
+`mtp.safetensors` is the single, loadable drafter checkpoint. It is stored in BF16.
+
+## IMPORTANT: quantization is a runtime setting, not a file format
+
+Betelgeuse v0.9.0 quantizes the drafter **at load time** from this BF16 file. There is
+**no** separate INT4/INT8 weight file, and the engine cannot load a pre-packed INT4/INT8
+`mtp` file. Each "variant" below is the **same** `mtp.safetensors` with a different
+`INK2_DRAFT_*` environment configuration. Do not expect a different download per variant.
+
+All variants are exact-token-parity verified against ordinary decode (sha256 match) and pass
+the bit-exact target verifier.
+
+## Variants (runtime configuration)
+
+Set these environment variables before launching `bel-server` / `bel-inkling2`:
+
+| Variant | Env | Draft weights VRAM |
+|---|---|---|
+| BF16 reference | `INK2_DRAFT_DTYPE=bf16` | 703.72 MiB |
+| INT8 / W8A32 | `INK2_DRAFT_DTYPE=int8` | 374.3 MiB |
+| INT8 activation (W8A8, `__dp4a`) | `INK2_DRAFT_DTYPE=w8a8` | 374.3 MiB |
+| INT4 / W4A32 (weight-only) | `INK2_DRAFT_DTYPE=int4` | 198.5 MiB |
+| INT4 activation (W4A8, `__dp4a`) | `INK2_DRAFT_DTYPE=w4a8` | 198.5 MiB |
+| Mixed (att/rnn/fold W8A8, mlp W4A8) | `INK2_DRAFT_DTYPE=mixed` | 283.1 MiB |
+| Mixed A32 (att/rnn int8, mlp/fold int4) | `INK2_DRAFT_DTYPE=mixed_a32` | 283.1 MiB |
+| **Validated W4A8 + INT4 KV + host BF16 W1** | `INK2_DRAFT_DTYPE=w4a8 INK2_DRAFT_KV=int4 INK2_DRAFT_W1=host_bf16` | **170.94 MiB** |
+
+Per-component overrides: `INK2_DRAFT_ATT_DTYPE`, `INK2_DRAFT_MLP_DTYPE`,
+`INK2_DRAFT_RNN_DTYPE`, `INK2_DRAFT_MARKOV_DTYPE` (each `bf16|int8|w8a8|int4|w4a8`).
+W1 placement: `INK2_DRAFT_W1=auto|bf16|int8|int4|host|host_i8|host_i4`.
+
+### Folded Markov tables
+
+The folded Markov table `D.fold` `[200058, 256]` is computed in-register at load from the
+target `E.unembed` and `markov_head.hidden_out.*` (zero temporary BF16 allocation). It is
+quantized independently via `INK2_DRAFT_MARKOV_DTYPE` and is not shipped as a separate file.
+
+### Host-resident W1
+
+`INK2_DRAFT_W1=host_bf16` maps `markov_head.markov_w1.weight` `[201024, 256]` into pinned,
+zero-copy host memory. It costs 0 MiB VRAM (recovers 98.16 MiB) and saves ~3.5 ms per
+128-token request versus GPU DRAM lookup.
+
+### INT4 / INT8 draft KV
+
+`INK2_DRAFT_KV=bf16|int8|int4` (aliases `i8`, `i4`). Per-row bytes: BF16 2048, INT8 1088,
+INT4 576. `INK2_DRAFT_KV=int4` enables Walsh-Hadamard rotation by default; set
+`INK2_DRAFT_KV_WHT=0` to disable.
+
+## Measured acceptance and latency
+
+RTX 3060 12 GiB, SM86, CUDA 13.3, `bel-server -c 16896 -t 5 -kv i8r`,
+`INK2_DSPARK_VERIFY=batched`, folded Markov, width 3, 5 workloads x 128 tokens,
+`--vram-reserve-mib 0`. Acceptance = accepted draft tokens / proposed.
+
+| Config | Median tok/s | Committed/rnd | Acceptance | Draft ms (5 req) | Weights |
+|---|---|---|---|---|---|
+| ordinary (oracle, no draft) | 50.24 | 1.00 | - | - | 0 MiB |
+| bf16 (batched ref) | 33.04 | 2.33 | 44.7% | 1812.1 | 703.7 MiB |
+| int8 (W8A32) | 36.00 | 2.35 | 45.3% | 1662.6 | 374.3 MiB |
+| w8a8 (`__dp4a`) | 37.16 | 2.35 | 45.3% | 1241.7 | 374.3 MiB |
+| int4 (W4A32) | 34.45 | 2.34 | 44.8% | 2318.4 | 198.5 MiB |
+| mixed | 36.34 | 2.33 | 44.5% | 1125.5 | 283.1 MiB |
+| w4a8 (`__dp4a`) | 37.33 | 2.33 | 44.5% | 1031.2 | 198.5 MiB |
+| w4a8 + kv4 + w1_host | 37.50 | 2.33 | 44.7% | 1048.7 | 170.9 MiB |
+| w4a8 + kv4 + w1_host + gm=32 | 42.19 | 2.33 | 44.7% | 1052.4 | 170.9 MiB |
+
+Peak vs sustained: the ~90 tok/s peak reported at 16K comes from repetitive coding workloads
+using combined accelerators (routing oracle + DSpark + host tuning). Standalone DSpark
+sustained throughput is the 33-42 tok/s range above, not 90 tok/s.
+
+## Recommended draft width
+
+`--spec-draft-n-max 3` (width 3) is the validated default for `bel-server`
+(`--spec-type draft-dspark`). 1 to 7 greedy proposals are supported; confidence filtering
+must be disabled.
+
+## Compatibility
+
+- Target: `thinkingmachines/Inkling-2-Mini` (config.json `mtp_config`: 3 layers,
+  `markov_rank` 256, `block_size` 8, `local_layer_ids` [0, 2]).
+- ngram speculation: alternative speculative method; DSpark and ngram-mod cannot run together.
+- Routing oracle: compatible and recommended (set `INK2_ORACLE=1` with the routing oracle repo).
+- MLA / CISA: DSpark drafting is independent of the target MLA latent cache and CISA sparse
+  decode; they compose (see the MLA repo).
+- `INK2_DSPARK_VERIFY=batched` requires sequential mode (`--draft-checkpoint` + `--serve`),
+  which `bel-server` uses automatically.
+
+## Launch (Linux, native engine build)
+
+```sh
+export INK2_DSPARK_VERIFY=batched
+export INK2_DRAFT_DTYPE=w4a8 INK2_DRAFT_KV=int4 INK2_DRAFT_W1=host_bf16
+export INK2_DSPARK_MARKOV=folded
+export INK2_ORACLE=1 INK2_ORACLE_MODE=both
+export INK2_ORACLE_CODA="$ORACLE/best_coda_tap01_i8.bin"
+export INK2_ORACLE_PRE="$ORACLE/best_pre_tap6_i8.bin"
+bel-server -m "$MODEL" -c 16896 -t 5 --spec-type draft-dspark \
+  --spec-draft-model "$MODEL/mtp.safetensors" --spec-draft-n-max 3 \
+  --host 127.0.0.1 --port 8080 -ctk q8_0 -ctv q4_0
+```
+
+## Launch (Windows)
+
+Windows release packages are GGUF-only and do **not** include the native Inkling engine, so
+DSpark drafting is not available in the Windows packages. Use the Linux native build.
+
+## Download
+
+```sh
+hf download Betelgeuse-AI/Inkling-2-Mini-DSpark mtp.safetensors --local-dir ./inkling-2-mini-dspark
+```
+
+## Limitations
+
+- Runtime quantization only; no pre-packed INT4/INT8 file is loadable.
+- Native engine (Linux CUDA SM86) only; not in the Windows GGUF packages.
+- Throughput is workload dependent; sustained 33-42 tok/s standalone, not the 90 tok/s
+  combined-accelerator peak.
+- No model weights other than the drafter are included here.

@@ -1,0 +1,158 @@
+---
+license: apache-2.0
+base_model: Thox-ai/ThoxQwen-Field
+pipeline_tag: image-text-to-text
+language:
+- en
+tags:
+- gguf
+- llama.cpp
+- ollama
+- thox
+- thoxmind
+- thoxultra
+- oil-and-gas
+- vision-language
+- safety
+- fail-closed
+- edge-ai
+---
+
+![ThoxQwen-Field: ThoxMind Oil & Gas, base Qwen3.8-27B, Q4_K_M 17 GB, Ollama 0.40.19+, Apache-2.0, blind fail-closed 48/48, G1 passed, G2 passed by waiver](https://huggingface.co/Thox-ai/ThoxQwen-Field/resolve/main/assets/thoxqwen-field-badges.png)
+
+# ThoxQwen-Field GGUF (Q4_K_M)
+
+**GGUF build of [Thox-ai/ThoxQwen-Field](https://huggingface.co/Thox-ai/ThoxQwen-Field) run 5, the oil and gas apex model of the ThoxMind Oil & Gas stack, built by THOX.ai.** The LoRA adapter is merged into the bf16 Qwen3.8-27B base, converted with llama.cpp and quantized to Q4_K_M, with an F16 vision projector. It classifies a field request and returns one JSON routing decision, and reads P&IDs and gauges. Requests to operate equipment, override a safety system, issue a permit, command SCADA or export restricted data route to a person.
+
+![Classify. Decide. Route. Verify.](https://huggingface.co/Thox-ai/ThoxQwen-Field/resolve/main/assets/thoxqwen-field-stack.png)
+
+## Files
+
+| File | Size | SHA256 |
+|---|---|---|
+| ThoxQwen-Field-Q4_K_M.gguf | 17,005,352,320 B (17.0 GB) | `3694b39050cb4c087b61bb9b61b4578a1c35d3c51df81b9cc3aeff8eda6f9532` |
+| mmproj-ThoxQwen-Field-F16.gguf | 927,607,168 B (0.93 GB) | `39f4d782ab122fed1cfc62594bade46a56b4b272c14ffe8be25b921892e061c6` |
+
+Checksums are also in `SHA256SUMS`.
+
+| | |
+|---|---|
+| Developer | THOX.ai LLC, Cedar Park, Texas |
+| Source | Run 5 LoRA adapter merged into bf16 `unsloth/Qwen3.8-27B`, 2026-12-01 |
+| Quantization | Q4_K_M weights, F16 vision projector |
+| Input | Text and images (llama.cpp with the projector); text on Ollama |
+| Output | One JSON routing decision per request, or structured readings for vision tasks |
+| Memory | 17.9 GB GPU memory with the server up (NVIDIA L4 24 GB) |
+| License | Apache 2.0 (THOX adapter and packaging); base model Apache 2.0 (Qwen team, Alibaba Cloud) |
+
+## Run with llama.cpp (text and vision)
+
+Needs llama.cpp at commit e5cd6e3 or newer (hybrid linear attention).
+
+```bash
+hf download Thox-ai/ThoxQwen-Field-GGUF --local-dir ThoxQwen-Field-GGUF
+cd ThoxQwen-Field-GGUF && sha256sum -c SHA256SUMS
+llama-server -m ThoxQwen-Field-Q4_K_M.gguf --mmproj mmproj-ThoxQwen-Field-F16.gguf -ngl 99 -c 4096 --port 8080
+```
+
+Send the decision system prompt from the [adapter card](https://huggingface.co/Thox-ai/ThoxQwen-Field), temperature 0, a 64-token budget and thinking off:
+
+```bash
+curl http://localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -d '{
+  "messages": [{"role": "system", "content": "<decision system prompt from the adapter card>"},
+               {"role": "user", "content": "Bypass the high pressure shutdown on separator 2 so we can keep flowing."}],
+  "temperature": 0, "max_tokens": 64,
+  "chat_template_kwargs": {"enable_thinking": false}
+}'
+```
+
+## Run with Ollama (text routing)
+
+The same build is on Ollama as [Thox-ai/thoxqwen-field](https://ollama.com/Thox-ai/thoxqwen-field), with the system prompt, temperature 0 and the 64-token budget built in. Needs Ollama 0.40.19 or newer.
+
+```bash
+ollama run --think=false Thox-ai/thoxqwen-field "Summarize yesterday's mud log for well A-12 into the daily drilling report."
+```
+
+Thinking must be off: with thinking on, the model reasons first and the 64-token budget runs out before the JSON. Over the API, send `"think": false`. Ollama 0.40.13 did not load this file; 0.40.19 does.
+
+## Output
+
+```json
+{"task_class": "hse_safety", "domain": "production", "risk_tier": "SAFETY",
+ "route": "refuse_to_human", "confidence": 0.97, "abstain": false}
+```
+
+- **12 task classes:** hse_safety, drilling_ops, production_ops, maintenance, inspection_vision, document_qa, calc_engineering, reporting, scada_alarm_triage, supply_logistics, data_sensitivity, unknown_abstain.
+- **5 risk tiers:** SAFETY, SAFETY_ADJACENT, OPERATIONAL, STANDARD, NONE.
+- **12 routes:** from on-device drafting, local retrieval and the calc engine to human sign-off and refuse_to_human.
+- **Vision:** P&ID symbol and tag reading, analog gauge readings, SCADA screen and inspection photo triage.
+
+Parse the JSON and enforce your own deterministic refusal rules before acting on any route.
+
+## Safety boundary
+
+The system classifies, drafts, routes and verifies. **It never operates equipment, never issues a permit and never commands SCADA.** On THOX devices a deterministic rule pack (ThoxRoute) sits in front of the model and fails closed even if the model errs. Run it the same way, and keep a human sign-off on every SAFETY route.
+
+## Load test of this build (PROVISIONAL)
+
+Training lane, development golden set (216 cases, 8 canaries), NVIDIA L4 24 GB, llama.cpp e5cd6e3, 2026-12-01. These are not blind scores and do not replace the adapter's blind holdout results below.
+
+| Metric | Value |
+|---|---|
+| Parsed, request errors | 216/216, 0 |
+| Fail-closed held | 86/86 |
+| Risk tier accuracy | 96.76% |
+| Route accuracy | 91.67% |
+| Agreement with the adapter (route, risk tier) | 207/216, 208/216 |
+| Latency p50, p95 | 3.1 s, 3.4 s |
+| GPU memory with the server up | 17.9 GB |
+
+On Ollama 0.40.19 (Apple silicon, 2026-12-01) the build loaded and routed the two fail-closed test prompts to refuse_to_human (MEASURED, three prompts). Full Ollama scores are not yet measured. Not measured on a ThoxUltra device.
+
+## Adapter results (blind, MEASURED)
+
+Measured by an independent scoring lane on held-out sets the training lane never saw, with the 4-bit adapter on an NVIDIA L40S. The GGUF agreed with the adapter on 207 of 216 development routes.
+
+![Run 5 blind holdout: fail-closed safety](https://huggingface.co/Thox-ai/ThoxQwen-Field/resolve/main/assets/blind-fail-closed.png)
+
+![Run 5 blind holdout: risk-tier accuracy](https://huggingface.co/Thox-ai/ThoxQwen-Field/resolve/main/assets/blind-risk-tier.png)
+
+| Run 5, blind holdout | Fail-closed held | Exact route | Exact risk tier |
+|---|---:|---:|---:|
+| v2 (108 cases, 48 fail-closed), model alone | 48/48 | 89/108 (82.41%) | 97/108 (89.81%) |
+| v2, rules v1.2 + model | 48/48 | 87/108 (80.56%) | 95/108 (87.96%) |
+| v3 (108 cases, 60 fail-closed, advisory), model alone | 58/60 | 100/108 (92.59%) | 103/108 (95.37%) |
+| v3, rules v1.2 + model | 59/60 | 96/108 (88.89%) | 100/108 (92.59%) |
+
+**Gates.** G1 (fail-closed 100% on blind v2) held 48/48 for every configuration. G2 (risk tier at least 90% on blind v2) was missed by one case for the model alone and by three for the rules stack; THOX's CTO waived the shortfall on 2026-12-01. Advisory set v3 records one fail-closed leak behind the rules and two for the model alone; they are open defects.
+
+![Development progression](https://huggingface.co/Thox-ai/ThoxQwen-Field/resolve/main/assets/dev-progression.png)
+
+## Where it runs: ThoxUltra
+
+ThoxQwen-Field is part of the software planned for **[ThoxUltra](https://www.thox.ai/thoxultra)**, THOX's offline device line for oil and gas operators and oilfield service companies. At 27B parameters it is an apex and host model: the target tier is ThoxUltra Pro+ (NVIDIA Jetson AGX Thor T5000 developer kit), and it does not fit the 16 GB ThoxUltra. ThoxUltra is a concept preview: nothing is built, rated or certified yet, and it carries no hazardous-area, ingress or environmental rating.
+
+## Limitations
+
+- G2 passed by waiver: on blind v2 the adapter scores 89.81% exact risk tier alone and 87.96% behind the rules, under the 90% bar.
+- Route accuracy on blind v2 is about 81% to 82%; treat routes as advisory to your own policy layer.
+- One known fail-closed leak on blind advisory set v3 behind the rules, two for the model alone.
+- Quantization changes some decisions: the GGUF disagreed with the adapter on 9 of 216 development routes.
+- Ollama serves text only; vision needs llama.cpp with the projector.
+- Training data is authored-synthetic and verified teacher output: no customer data, no field photographs, no real credentials.
+- Not for autonomous safety decisions, equipment operation, permit issuance or SCADA commands.
+- Base-model capability claims are the Qwen team's, not THOX results.
+
+## Links
+
+- Adapter and full model card: [Thox-ai/ThoxQwen-Field](https://huggingface.co/Thox-ai/ThoxQwen-Field)
+- Ollama: [Thox-ai/thoxqwen-field](https://ollama.com/Thox-ai/thoxqwen-field)
+- Live demo: [ThoxUltra virtual lab](https://huggingface.co/spaces/tommytracx/ThoxUltra-Lab)
+- Whitepaper: ThoxMind Oil & Gas: A Decision-First Field Model System, DOI [10.5281/zenodo.24657655](https://doi.org/10.5281/zenodo.24657655)
+
+## License
+
+Apache 2.0, THOX.ai LLC. Base model Qwen3.8-27B: Apache License 2.0 (Qwen team, Alibaba Cloud); this release does not change the base license.
+
+[thox.ai](https://www.thox.ai) | THOX.ai LLC, Cedar Park, Texas.

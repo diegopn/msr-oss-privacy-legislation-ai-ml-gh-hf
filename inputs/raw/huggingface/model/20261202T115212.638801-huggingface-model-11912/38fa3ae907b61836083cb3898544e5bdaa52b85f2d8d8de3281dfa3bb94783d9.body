@@ -1,0 +1,126 @@
+---
+license: apache-2.0
+base_model: thinkingmachines/Inkling-2-Mini
+tags:
+  - gguf
+  - quantized
+  - apex
+  - moe
+  - mixture-of-experts
+---
+
+<!-- apex-banner-v2 -->
+<div style="background-color: #f59e0b; color: white; padding: 20px; border-radius: 10px; text-align: center; margin: 20px 0;">
+<h2 style="color: white; margin: 0 0 10px 0;">⚡ Each donation = another big MoE quantized</h2>
+<p style="font-size: 18px; margin: 0 0 15px 0;">I host <b>30+ free APEX MoE quantizations</b> as independent research. My only local hardware is an <b>NVIDIA DGX Spark</b> (122 GB unified memory), enough for ~30-50B-class MoEs, but <b>bigger ones (200B+) require rented compute</b> on H100/H200/Blackwell, typically $20-100 per quant.<br>If APEX quants are useful to you, your support directly funds those bigger runs.</p>
+<p style="font-size: 20px; margin: 0;">
+<a href="https://www.patreon.com/cw/mudler" style="color: white; text-decoration: underline;">🎉 Patreon (Monthly)</a> &nbsp;|&nbsp;
+<a href="https://www.buymeacoffee.com/mudler" style="color: white; text-decoration: underline;">☕ Buy Me a Coffee</a> &nbsp;|&nbsp;
+<a href="https://github.com/sponsors/mudler" style="color: white; text-decoration: underline;">⭐ GitHub Sponsors</a>
+</p>
+</div>
+
+# Inkling-2-Mini APEX GGUF
+
+APEX quantizations of [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini).
+
+**Brought to you by the [LocalAI](https://github.com/mudler/LocalAI) team** | [APEX Project](https://github.com/localai-org/apex-quant)
+
+The tier files are text only; the vision projector is a separate file (see Sidecar files). Perplexity and KL divergence are measured for three tiers (see Evaluation below). The other tiers have not been evaluated, and no benchmark suite has run.
+
+## Files
+
+| File | Size | For |
+|---|---|---|
+| Inkling-2-Mini-APEX-Quality.gguf | 20.07 GB | highest quality |
+| Inkling-2-Mini-APEX-I-Quality.gguf | 20.07 GB | highest quality, imatrix |
+| Inkling-2-Mini-APEX-Balanced.gguf | 20.68 GB | general purpose |
+| Inkling-2-Mini-APEX-I-Balanced.gguf | 20.68 GB | general purpose, imatrix |
+| Inkling-2-Mini-APEX-Compact.gguf | 14.10 GB | consumer GPUs |
+| Inkling-2-Mini-APEX-I-Compact.gguf | 14.10 GB | consumer GPUs, imatrix |
+| Inkling-2-Mini-APEX-I-Mini.gguf | 12.36 GB | small, imatrix only |
+| Inkling-2-Mini-APEX-I-Nano.gguf | 11.34 GB | smallest, imatrix only |
+
+### Sidecar files
+
+| File | Size | What it is |
+|---|---|---|
+| mmproj-Inkling-2-Mini-F16.gguf | 0.64 GB (639,348,512 bytes) | Vision projector, F16. Converted from the official checkpoint with llama.cpp `convert_hf_to_gguf.py --mmproj`. |
+| dspark-Inkling-2-Mini-Q8_0.gguf | 0.50 GB (503,890,240 bytes) | DSpark speculative-decoding drafter, Q8_0, for `--spec-type draft-dspark`. For llama.cpp b12720 or newer. |
+| dspark-Inkling-2-Mini-Q8_0_Old.gguf | 0.40 GB (402,278,560 bytes) | The previous drafter, in an older layout. Only for older builds of Unsloth's llama.cpp fork. Mainline llama.cpp does not load it. |
+
+These files are meant for every tier above. None is loaded unless you ask for it. Use one drafter, not both.
+
+We converted the drafter with llama.cpp `9c003a97` (`convert_hf_to_gguf.py --dspark`) from the `mtp.safetensors` block drafter of the official checkpoint. Then we quantized it with `llama-quantize`: Q8_0 attention and feed-forward weights, BF16 Markov head, F32 norms. All 58 tensors are byte-identical to the mainline drafter in [unsloth/Inkling-2-Mini-GGUF](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF). Only the file metadata (name, license and tags) differs. SHA-256: `db1e9d9bf3a06464e16ae5977a67cdfe0f49f58366d2a1d9b7b38fabbb5256a4`.
+
+The `_Old` file is a mirror of the earlier drafter from [unsloth/Inkling-2-Mini-GGUF](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF) (Apache 2.0). SHA-256: `2ec78510da837e8fc3be54a14757a0c5fbd2d8d9e85a0d92853fafdf674f3773`.
+
+`I-` files use an importance matrix built from diverse calibration data (chat, code, reasoning, tool-calling, agentic traces, Wikipedia).
+
+The official checkpoint is about 19 GB (4-bit and 8-bit float weights). The Quality and Balanced tiers are not smaller than it. They keep more bits per weight than the source stored, so they are for people who want a standard GGUF with the k-quant formats, not for saving space.
+
+## Evaluation
+
+Perplexity and KL divergence against the BF16 model, for the three tiers below. The other tiers have not been evaluated, and no benchmark suite has run.
+
+| Tier | Size | PPL | Mean KLD | Median KLD | 99.9% KLD | Same top token |
+|---|---|---|---|---|---|---|
+| BF16 (reference) | 52.23 GB | 6.862 | | | | |
+| APEX-Quality | 20.07 GB | 6.873 | 0.0063 | 0.0029 | 0.174 | 96.5 % |
+| APEX-Compact | 14.10 GB | 6.965 | 0.0245 | 0.0127 | 0.632 | 93.2 % |
+| APEX-I-Nano | 11.34 GB | 7.227 | 0.0701 | 0.0386 | 1.480 | 88.6 % |
+
+Method: llama.cpp `29b52d398` with CUDA, `llama-perplexity` on the wikitext-2 test split, context 512, all chunks (same corpus, context size and chunk count for the BF16 reference and every tier). KL divergence uses logits saved once from the BF16 GGUF. The BF16 PPL is 6.862 on its own pass and 6.853 on the pass used for the KL ratios. A short chat prompt gave a coherent answer on every tier.
+
+## What is APEX?
+
+APEX (Adaptive Precision for EXpert Models) quantizes a Mixture-of-Experts model by tensor role and layer position. Routed experts hold most of the weights but only a few fire for each token, so they tolerate lower precision. The first and last layers keep higher precision, middle layers compress harder, and attention follows the same gradient.
+
+## The model
+
+Inkling-2-Mini is a looped Mixture-of-Experts model from Thinking Machines Lab: 24 layers, hidden size 2304, 128 routed experts with 8 active per token and no shared expert. Layers 6 to 17 form a core that runs three times per token. It is multimodal upstream; the tier files carry the language model only, and the vision projector is the separate mmproj file.
+
+Expert FFN width is 1152, which is not a multiple of 256. llama.cpp therefore stores the `ffn_down` experts in a legacy 32-wide type when a tier asks for a k-quant or iq type. This is why the small tiers shrink less than the type names suggest.
+
+## Usage
+
+```bash
+llama-cli -m Inkling-2-Mini-APEX-Balanced.gguf -p "Your prompt" -ngl 99
+```
+
+Needs llama.cpp b12611 or newer (it includes pull request 32704). The tier files were made with commit `29b52d398` (pull request 32694, "Inkling 2 Mini"). The model is a thinking model: give it enough tokens (at least 120) before judging an answer.
+
+Image input, with the vision projector:
+
+```bash
+llama-mtmd-cli -m Inkling-2-Mini-APEX-Balanced.gguf --mmproj mmproj-Inkling-2-Mini-F16.gguf --jinja \
+  --image picture.png -p "Describe this image."
+```
+
+`llama-server` takes the same `-m`, `--mmproj` and `--jinja` flags.
+
+Speculative decoding, with the drafter:
+
+```bash
+llama-server -m Inkling-2-Mini-APEX-Balanced.gguf \
+  -md dspark-Inkling-2-Mini-Q8_0.gguf --spec-type draft-dspark --spec-draft-n-max 3 --jinja
+```
+
+`-md` is `--spec-draft-model`. Pick the drafter file that matches your llama.cpp build:
+
+- Mainline llama.cpp b12720 or newer (it includes pull request 32218, the Inkling 2 DSpark support): `dspark-Inkling-2-Mini-Q8_0.gguf`.
+- Older builds of Unsloth's llama.cpp fork that use the earlier drafter layout: `dspark-Inkling-2-Mini-Q8_0_Old.gguf`. Mainline llama.cpp rejects this file with a `markov_w1.weight` wrong-shape error.
+
+With the current drafter, on CPU with llama.cpp `9c003a97` (mainline, newer than b12720) and the Quality tier: one chat prompt of 206 generated tokens at temperature 0 with `--spec-draft-n-max 3`, where 98 of 321 drafted tokens were accepted (31 %). The answer was coherent and on topic. That is one prompt, so it is a sanity number and not a measure of the drafter.
+
+Earlier tests, on CPU with the Quality tier and llama.cpp master (`1fb8a2696`) plus pull request 32218, with the drafter that is now `_Old`: one image prompt with the vision projector (a red square and a blue circle on white, described correctly), and one text generation of 256 tokens at temperature 0 with the drafter and `--spec-draft-n-max 3`, where 156 of 294 drafted tokens were accepted (53 %). We did not test other tiers, GPU offload, larger images, several images in one prompt, or the speed-up of the drafter against a run without it.
+
+LocalAI users pick up both files when they load the model.
+
+## License
+
+Apache 2.0, the same as the base model. See the [base model card](https://huggingface.co/thinkingmachines/Inkling-2-Mini) for its acceptable use policy.
+
+## Credits
+
+Base model by Thinking Machines Lab. llama.cpp support by the ggml-org contributors. Quantized by the LocalAI team.

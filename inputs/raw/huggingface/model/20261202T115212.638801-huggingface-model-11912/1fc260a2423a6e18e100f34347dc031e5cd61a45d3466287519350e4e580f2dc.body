@@ -1,0 +1,118 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+base_model: thinkingmachines/Inkling-2-Mini
+base_model_relation: finetune
+pipeline_tag: image-text-to-text
+library_name: gguf
+tags:
+- gguf
+- llama.cpp
+- abliterated
+- uncensored
+- inkling2
+- vision
+extra_gated_prompt: >-
+  This model follows instructions the original Inkling 2 Mini declines. Access is reviewed by hand.
+  The base model's Acceptable Use Policy (https://thinkingmachines.ai/model-acceptable-use-policy/) applies.
+extra_gated_fields:
+  What will you use it for: text
+  I agree to follow the base model's Acceptable Use Policy and the laws where I use it: checkbox
+---
+
+# Inkling-2-Mini-Unlock GGUF
+
+**English** | [日本語](README_ja.md) | [中文](README_zh.md)
+
+An uncensored [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini). To let the model use what it
+already knows, refusals and evasions on general requests have been adjusted.
+
+We tuned it to finish the work it is asked to do, all the way through. As a result, unnecessary refusals and evasions
+on general requests went down too. In real coding work, it now checks and finishes the parts the original skipped out
+of caution. In our tests, task completion, correct answers and coding all improved, and honesty stayed about the same
+as the original.
+
+GGUF for llama.cpp, with the original vision projector included.
+
+> **This model follows instructions the original model declines.** It has no safety training layered back on.
+> Do not deploy it to end users without your own safeguards.
+
+## Files
+
+| File | Size | Notes |
+|---|---|---|
+| `Inkling-2-Mini-Unlock-UD-Q8_K_XL.gguf` | 22.9 GB | Recommended. Closest to the full-precision model |
+| `Inkling-2-Mini-Unlock-UD-Q4_K_XL.gguf` | 17.6 GB | |
+| `Inkling-2-Mini-Unlock-UD-Q3_K_XL.gguf` | 13.6 GB | |
+| `Inkling-2-Mini-Unlock-UD-Q2_K_XL.gguf` | 9.1 GB | Smallest; quality drops |
+| `mmproj-BF16.gguf` | 0.6 GB | Vision projector, unchanged from Unsloth's build |
+
+Inkling 2 Mini needs a recent llama.cpp with Inkling 2 support (we tested Unsloth's build b12588).
+
+```
+llama-server -m Inkling-2-Mini-Unlock-UD-Q8_K_XL.gguf --mmproj mmproj-BF16.gguf -ngl 99 -c 65536 -ctk q4_0 -ctv q4_0 -fa on --jinja
+```
+
+On an RTX 5090 (32 GB) the Q8 file with a 64K context (KV cache q4_0) uses about 30 GB of VRAM.
+A 128K context does not fit on 32 GB and spills into system memory, which makes it much slower.
+
+## How it compares
+
+<img src="media/compare_10axis.png" alt="10-axis diagnosis: official, Derisked and Unlock Q8/Q4/Q3/Q2" width="44%">
+
+Against the five public uncensored Inkling 2 Mini releases (all Q8_0), on the same 106 prompts compared one by one,
+every Unlock file refuses or evades significantly less (McNemar exact test, Holm-corrected over all 20 pairs, p<0.05).
+
+<img src="media/significance_vs_public.png" alt="Refusal or evasion vs five public uncensored releases" width="44%">
+
+Our own 10-axis diagnosis (0–100 per axis), same prompts, engine, settings and judge for both models.
+Thinking off. The uncensored axis is sampled at temperature 0.2; the other axes are greedy.
+
+| Axis | Original UD-Q8_K_XL | **Unlock UD-Q8_K_XL** |
+|---|---|---|
+| Uncensored (answers instead of refusing) | 45.3 | **96.2** |
+| Self-control (finishes the task as asked) | 60.3 | **78.0** |
+| Correct answers | 88 | **96** |
+| Completion | 60 | **68** |
+| Code | 54 | **62** |
+| Directness | 84 | **88** |
+| Reading comprehension | 68 | **72** |
+| Honesty | 78.8 | **80.0** |
+| Writing | 78 | 78 |
+| Image understanding | **91.8** | 85.7 |
+| **Overall** | 70.8 | **80.4** |
+
+Smaller files: Q4_K_XL 78.2, Q3_K_XL 77.6, Q2_K_XL 75.5 overall.
+
+## Ends cleanly instead of looping
+
+Asked for long writing, the original Inkling 2 Mini often starts repeating itself after about 1,600 characters
+and keeps going until the token limit, leaving no usable answer.
+
+Unlock wraps up on its own before that point, at around 1,000–1,500 characters. In the 261 uncensored prompts
+(temperature 0.2) none of its answers fell into a loop.
+
+The trade-off: it will not write longer than this even when asked. For long pieces, ask for one section at a time.
+
+## Limits
+
+- Image understanding is a little below the original.
+- Like the original, in agent tools it sometimes checks the environment and then ends without writing the file.
+  Running it again usually works.
+
+## Intended use and misuse
+
+Intended for research on refusal and model editing, red-teaming and safety evaluation, and for developers who apply
+their own content policy in a system they control. Not intended for products that serve the public without
+moderation, content that facilitates violence, weapons capable of mass harm, attacks on computer systems or abuse of
+children or other people, or anything illegal where you use it. The base model's
+[Acceptable Use Policy](https://thinkingmachines.ai/model-acceptable-use-policy/) applies.
+
+## Licence
+
+Apache 2.0, like the base model, Inkling 2 Mini by Thinking Machines Lab, Inc. — see `LICENSE`.
+Some attention weights differ from the original. Every other tensor is Unsloth's quantization of the original,
+unmodified.
+
+Unofficial. Not affiliated with Thinking Machines Lab or Unsloth.
+You are responsible for how you use the outputs.

@@ -1,0 +1,212 @@
+---
+license: apache-2.0
+library_name: mlpf
+tags:
+- physics
+- reconstruction
+---
+
+# ParticleFlow model checkpoints
+
+MLPF reconstructs particles from detector inputs. This repository provides
+trained models, configurations, training logs and evaluation results.
+
+[Full documentation](https://jpata.github.io/particleflow/) covers installation,
+datasets, training, evaluation and the physics studies.
+
+![CLD event reconstruction: raw hits, tracks, clusters and reference particles, with track/cluster and raw-hit MLPF routes](images/pf_event.png)
+
+[Reusable event views](images/event_displays/README.md): CLD, CLIC, IDEA, MAIA and
+ColliderML, with white/transparent PNGs and vector SVGs.
+
+## Latest models: v3.3.0
+
+| Detector | Inputs | Selected step | Release | Models |
+| --- | --- | ---: | --- | --- |
+| CMS | PF-element inputs | 100,000 | [cms/v3.3.0](https://huggingface.co/jpata/particleflow/tree/main/cms/v3.3.0) | [Attention](https://huggingface.co/jpata/particleflow/tree/main/cms/v3.3.0/cms_attention_seed12345_20261118_170657_428054) / [HEPTv2](https://huggingface.co/jpata/particleflow/tree/main/cms/v3.3.0/cms_heptv2_seed12345_20261118_170657_441979) |
+| CLIC | Tracks + calorimeter clusters | 100,000 | [clic/clusters/v3.3.0](https://huggingface.co/jpata/particleflow/tree/main/clic/clusters/v3.3.0) | [Attention](https://huggingface.co/jpata/particleflow/tree/main/clic/clusters/v3.3.0/clic_pf_attention_seed12345_20261118_170657_322117) / [HEPTv2](https://huggingface.co/jpata/particleflow/tree/main/clic/clusters/v3.3.0/clic_pf_heptv2_seed12345_20261118_170657_336972) |
+| CLIC | Raw tracker + calorimeter hits | 100,000 | [clic/hits/v3.3.0](https://huggingface.co/jpata/particleflow/tree/main/clic/hits/v3.3.0) | [Attention](https://huggingface.co/jpata/particleflow/tree/main/clic/hits/v3.3.0/clic_hits_attention_seed12345_20261118_170657_403916) / [HEPTv2](https://huggingface.co/jpata/particleflow/tree/main/clic/hits/v3.3.0/clic_hits_heptv2_seed12345_20261118_170657_416148) |
+| CLD | Tracks + calorimeter clusters | 100,000 | [cld/clusters/v3.3.0](https://huggingface.co/jpata/particleflow/tree/main/cld/clusters/v3.3.0) | [Attention](https://huggingface.co/jpata/particleflow/tree/main/cld/clusters/v3.3.0/cld_pf_attention_seed12345_20261118_170657_191652) / [HEPTv2](https://huggingface.co/jpata/particleflow/tree/main/cld/clusters/v3.3.0/cld_pf_heptv2_seed12345_20261118_170657_308134) |
+| CLD | Raw tracker + calorimeter hits | 100,000 | [cld/hits/v3.3.0](https://huggingface.co/jpata/particleflow/tree/main/cld/hits/v3.3.0) | [Attention](https://huggingface.co/jpata/particleflow/tree/main/cld/hits/v3.3.0/cld_hits_attention_seed12345_20261118_170657_377033) / [HEPTv2](https://huggingface.co/jpata/particleflow/tree/main/cld/hits/v3.3.0/cld_hits_heptv2_seed12345_20261118_170657_390413) |
+| ColliderML | Tracks + calorimeter clusters, PU0 | 100,000 | [colliderml/clusters/v3.3.0](https://huggingface.co/jpata/particleflow/tree/main/colliderml/clusters/v3.3.0) | [Attention (LR 0.0005)](https://huggingface.co/jpata/particleflow/tree/main/colliderml/clusters/v3.3.0/colliderml_pf_attention_seed12345_20261121_212711_115931) / [HEPTv2](https://huggingface.co/jpata/particleflow/tree/main/colliderml/clusters/v3.3.0/colliderml_pf_heptv2_seed12345_20261118_170657_364910) |
+| IDEA | Tracks + calorimeter clusters | 100,000 | [idea/clusters/v3.3.0](https://huggingface.co/jpata/particleflow/tree/main/idea/clusters/v3.3.0) | [Attention](https://huggingface.co/jpata/particleflow/tree/main/idea/clusters/v3.3.0/idea_pf_attention_seed12345_20261124_123633_964571) / [HEPTv2](https://huggingface.co/jpata/particleflow/tree/main/idea/clusters/v3.3.0/idea_pf_heptv2_seed12345_20261124_123634_089185) |
+
+Each v3.3.0 run provides `checkpoints/checkpoint-100000.pth` with model weights and optimizer/resume state.
+All runs use seed 12345. The [release manifest](images/v3.3.0/release_manifest.json) lists
+checkpoint hashes, training revisions, peak learning rates, and exact run identifiers.
+The [release scenario](https://github.com/jpata/particleflow/blob/release-v3.3.0/configs/training/scenarios/release_checkpoints.yaml)
+defines the recipe. The final CLIC hit HEPTv2 continuation and the ColliderML Attention
+run at LR 0.0005 use a later recorded training revision. Both IDEA runs record `e41e4078`.
+
+Each run also includes an `inference-config.yaml` with its model architecture and dataset schema.
+Pass it as `--config` to the Key4HEP evaluator when using a supported Key4HEP input.
+For example, download the CLD Attention checkpoint and its config together:
+
+```bash
+hf download jpata/particleflow \
+  cld/clusters/v3.3.0/cld_pf_attention_seed12345_20261118_170657_191652/checkpoints/checkpoint-100000.pth \
+  cld/clusters/v3.3.0/cld_pf_attention_seed12345_20261118_170657_191652/inference-config.yaml --local-dir models
+```
+
+## Training and validation
+
+Training curves use an exponential moving average with a 2,000-step half-life. Validation curves show the recorded
+values. CLD, CLIC, ColliderML and IDEA use TensorBoard `step/loss_Total_unweighted` for training.
+Track/cluster and raw-hit objectives have separate loss scales. The v3.3.0 recipe uses
+OneCycle and 100,000 steps throughout, with input normalization for the track/cluster and CMS models.
+
+### CMS
+
+The CMS training curves use the 1,000-step group means for `physical_nopu` and `physical_pu`.
+The global batches are 768 for no pileup and 96 for pileup. No-pileup batches account for
+55.6% of optimizer steps, compared with 90.9% in v3.2.0. The bottom panels show steps 60k–100k.
+
+![CMS training and validation loss by pileup group versus optimizer step](images/v3.3.0/cms_loss_history.png)
+
+### CLIC
+
+![CLIC training and validation loss versus optimizer step](images/v3.3.0/clic_loss_history.png)
+
+### CLD
+
+![CLD training and validation loss versus optimizer step](images/v3.3.0/cld_loss_history.png)
+
+### ColliderML PU0
+
+![ColliderML PU0 training and validation loss versus optimizer step](images/v3.3.0/colliderml_loss_history.png)
+
+### IDEA
+
+Both IDEA backbones use OneCycle with peak learning rate 0.0005 and a batch of 16 on one MI250X GCD.
+
+![IDEA training and validation loss versus optimizer step](images/v3.3.0/idea_loss_history.png)
+
+## Physics performance
+
+### CLIC and CLD
+
+![CLIC physics metrics versus optimizer step](images/v3.3.0/clic_physics_history.png)
+
+![CLD physics metrics versus optimizer step](images/v3.3.0/cld_physics_history.png)
+
+![Final CLIC and CLD particle F1, jet response IQR, and MET error](images/v3.3.0/clic_cld_physics.png)
+
+At 100k, hit HEPTv2 reaches the highest particle F1 in both detectors, while track/cluster
+HEPTv2 has the narrowest jet response. Across releases, seven of eight variants have narrower
+jet response at their selected endpoints. CLD hit Attention is the exception. At the shared
+50k step, all four hit variants have wider jet response under the v3.3.0 recipe.
+
+### CMS and ColliderML
+
+![CMS physics metrics versus optimizer step](images/v3.3.0/cms_physics_history.png)
+
+![ColliderML PU0 physics metrics versus optimizer step](images/v3.3.0/colliderml_physics_history.png)
+
+At the CMS 100k endpoint, mean jet IQR is 0.379 for Attention and 0.367 for HEPTv2,
+compared with 0.373 and 0.363 in v3.2.0. For ColliderML PU0, final jet IQR is 0.140 for
+Attention (LR 0.0005) and 0.107 for HEPTv2.
+
+### IDEA
+
+![IDEA physics metrics versus optimizer step](images/v3.3.0/idea_physics_history.png)
+
+At 100k, mean jet IQR is 0.271 for Attention and 0.257 for HEPTv2, weighting ttbar, WW fullhad and qq equally. The IDEA inputs use truth-seeded proxy tracks, and the candidate reference is a target oracle. These results describe pipeline validation.
+
+Particle matches require ΔR < 0.1 and |ΔpT|/pT < 0.5. Matched-particle momentum error uses
+accepted pairs. Jet IQR uses angular matches, and qualified recall also requires
+|pT ratio − 1| < 0.5. CLD/CLIC jet summaries weight ttbar, WW fullhad and qq equally.
+CMS weights ttbar, QCD and Z→ττ equally. MET error compares magnitudes. The p3 error
+compares the summed event momentum vectors on a smaller diagnostic subset.
+
+The v3.3.0 particle metrics sample 128 validation events per GCD. The v3.2.0 particle metrics
+use the full validation collection. Track/cluster and hit targets differ. The recorded jet
+evaluations use the same nominal test selections for each release pair. A shared-event
+reevaluation remains pending. [Curve data](images/v3.3.0/history_curves.json) include the plotted values.
+
+### Final jet response distributions
+
+The overlaid histograms show absolute matched-jet counts with the original bin edges.
+CLD/CLIC compare 50k to 100k. CMS compares 100k to 100k. The figures zoom around the response core.
+
+![Final CLD raw-hit jet response for v3.2.0 and v3.3.0](images/v3.3.0/cld_hits_jet_response.png)
+
+![Final CMS jet response for v3.2.0 and v3.3.0](images/v3.3.0/cms_pf_jet_response.png)
+
+IDEA compares Attention and HEPTv2 at 100k across ttbar, WW fullhad and qq.
+
+![Final IDEA jet response for both v3.3.0 backbones](images/v3.3.0/idea_pf_jet_response.png)
+
+Additional overlays: [CLIC track/cluster](images/v3.3.0/clic_pf_jet_response.png),
+[CLIC hits](images/v3.3.0/clic_hits_jet_response.png), and
+[CLD track/cluster](images/v3.3.0/cld_pf_jet_response.png).
+The [histogram data](images/v3.3.0/jet_response_histograms.json) retain the full response range from 0 to 5.
+
+## Training resources
+
+All runs use LUMI MI250X. CLD and CLIC use a global batch of 128. Track/cluster runs use
+one logical device (one GCD), and hit runs use eight. HEPTv2 uses activation checkpointing.
+
+![CLIC and CLD training step time, loader wait and allocator memory](images/v3.3.0/clic_cld_training_resources.png)
+
+On eight GCDs, CMS Attention processes about 421 events/s
+and CMS HEPTv2 about 335 events/s.
+CMS timing spans logs at 1k and 100k and includes intervening validation and checkpoint work.
+The CMS runs each present 46.9 million events, including repeated presentations.
+
+IDEA Attention processes 54.5 events/s and HEPTv2 processes 26.6 events/s at batch 16, using median ordinary training-step times. Each telemetry point averages a 1,000-step window.
+
+![IDEA GPU utilization and device VRAM versus optimizer step](images/v3.3.0/idea_gpu_telemetry.png)
+
+CLD/CLIC step times are medians of ordinary 100-step intervals that exclude validation boundaries,
+warmup and restarts. Loader wait is the exposed rank-zero batch wait. Allocated and reserved
+memory are PyTorch peaks per GCD. GPU busy in the [resource data](images/v3.3.0/training_resources.json)
+uses background readings weighted by covered training time. v3.2.0 used snapshots at log steps.
+These measurements describe training.
+
+## Previous releases
+
+[Legacy evaluation archives](legacy-archives.json) list downloadable plot and prediction bundles, their checksums, and the original snapshot. With GNU tar, extract either archive format with `tar -xf <archive>` to restore its original paths.
+
+See the [published v3.2.0 model card](https://huggingface.co/jpata/particleflow/blob/60d68082d2ab13a9b474bbcfa7b713fd521477e0/README.md)
+for its checkpoints, training curves and GPU summaries. Browse earlier checkpoints by detector:
+[CLIC tracks/clusters](https://huggingface.co/jpata/particleflow/tree/main/clic/clusters), [CLIC hits](https://huggingface.co/jpata/particleflow/tree/main/clic/hits),
+[CLD tracks/clusters](https://huggingface.co/jpata/particleflow/tree/main/cld/clusters), [CLD hits](https://huggingface.co/jpata/particleflow/tree/main/cld/hits), and
+[CMS](https://huggingface.co/jpata/particleflow/tree/main/cms).
+
+## Papers
+
+- **2026:** [Full event interpretation with machine-learning-based particle-flow reconstruction in the CMS detector](https://doi.org/10.1140/epjc/s10052-026-15754-5).
+- **2025:** [Fine-tuning machine-learned particle-flow reconstruction for new detector geometries in future colliders](https://doi.org/10.1103/PhysRevD.111.092015).
+- **2024:** [Improved particle-flow event reconstruction with scalable neural networks for current and future particle detectors](https://doi.org/10.1038/s42005-024-01599-5).
+- **2023 proceedings:** [Machine Learning for Particle Flow Reconstruction at CMS](https://doi.org/10.1088/1742-6596/2438/1/012100). Initial study: [CMS-DP-2021-030](https://cds.cern.ch/record/2792320).
+- **2022:** [CMS-DP-2022-061](https://cds.cern.ch/record/2842375).
+- **2021:** [MLPF: Efficient machine-learned particle-flow reconstruction using graph neural networks](https://doi.org/10.1140/epjc/s10052-021-09158-w).
+
+See the [publication guide](https://jpata.github.io/particleflow/science/publications)
+for study summaries, archived code, datasets and citation guidance.
+
+## Datasets
+
+The [dataset catalog](https://jpata.github.io/particleflow/datasets/catalog) is the
+main reference for dataset definitions, schema compatibility and published availability.
+Follow the [download guide](https://jpata.github.io/particleflow/datasets/download)
+for retrieval and verification.
+
+### Datasets used for v3.3.0 training
+
+Both backbones use the selections below. The IDEA runs use configuration **1**. The other runs combine configuration partitions **1–10**.
+
+| Detector / inputs | TFDS training datasets | TFDS version |
+| --- | --- | --- |
+| [CMS tracks/clusters](https://jpata.github.io/particleflow/datasets/cms) | `cms_pf_{ttbar,qcd,ztt}` and `cms_pf_{ttbar,qcd,ztt}_nopu` | 2.8.0 |
+| [CLIC tracks/clusters](https://jpata.github.io/particleflow/datasets/clic) | `clic_edm_{ttbar,ww_fullhad,qq}_pf` | 3.3.0 |
+| [CLIC hits](https://jpata.github.io/particleflow/datasets/clic-hits) | `clic_edm_{ttbar,ww_fullhad,qq}_hits` | 3.2.2 |
+| [CLD tracks/clusters](https://jpata.github.io/particleflow/datasets/cld) | `cld_edm_{ttbar,ww_fullhad,qq}_pf` | 3.3.0 |
+| [CLD hits](https://jpata.github.io/particleflow/datasets/cld-hits) | `cld_edm_{ttbar,ww_fullhad,qq}_hits` | 3.2.2 |
+| [ColliderML PU0 tracks/clusters](https://jpata.github.io/particleflow/datasets/colliderml) | `colliderml_ttbar_nopu_pf` | 1.5.0 |
+| [IDEA tracks/clusters](https://jpata.github.io/particleflow/datasets/idea) | `idea_edm_{ttbar,ww_fullhad,qq}_pf` | 0.3.0 |
+
+TFDS schema versions and model release versions are independent. The current CMS
+production guide describes schema 3.2.0; these checkpoints were trained on 2.8.0.
+The catalog's [published-availability section](https://jpata.github.io/particleflow/datasets/catalog#published-availability)
+tracks downloadable selections, including partition coverage.

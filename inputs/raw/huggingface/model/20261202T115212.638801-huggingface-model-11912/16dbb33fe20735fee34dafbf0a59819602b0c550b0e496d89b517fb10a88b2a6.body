@@ -1,0 +1,115 @@
+---
+license: apache-2.0
+language:
+- en
+base_model:
+- peculiar-ragdoll/Qwen-Sharp-Chat-Templates
+base_model_relation: finetune
+tags:
+- chat_template
+- jinja
+- qwen
+- qwen3.5
+- qwen3.6
+- qwen3.8
+- mlx
+- llama.cpp
+- lm-studio
+- vllm
+- tool-calling
+- pi
+---
+# Pi-Integrated Qwen Chat Template
+
+> A modified version of the [Qwen-Sharp](https://huggingface.co/peculiar-ragdoll/Qwen-Sharp-Chat-Templates) chat template by [Peculiar-Ragdoll](https://huggingface.co/peculiar-ragdoll) and [Froggeric](https://huggingface.co/froggeric/Qwen-Fixed-Chat-Templates). Version `qwen3.8-froggeric-v22.5.0-PiEnhanced` builds on the prior `v22.5.0` release with stronger MCP/Codemode error recovery.
+
+## Overview
+
+This chat template extends the original `qwen3.8-froggeric-v22.5.0` template with **Pi harness awareness**. The primary addition is a drag-and-drop template system that guides the model through tool calling, MCP server usage, and Codemode scripting — all without requiring the model to guess at harness-specific conventions.
+
+## What Changed
+
+The original Peculiar-Ragdoll/Froggeric template handles tool calling and reasoning (thinking) well, but it has no knowledge of the Pi harness's tool routing, MCP server conventions, or error patterns. This fork closes that gap.
+
+### 1. MCP Server Routing Guidance
+
+When the Pi harness injects MCP servers into the system prompt (under `<mcp_servers>`), this template detects servers marked `(codemode)` and automatically inserts a **`# Calling MCP servers`** section into the system prompt. It gives the model explicit, step-by-step instructions:
+
+- MCP tools are **not** declared as functions in the `<tools>` list — they must be reached via `codemode`.
+- Never call `mcp__<server>` or `mcp__<server>__<tool>` as a function directly.
+- Use `describeNamespace("mcp__<server>")`, `searchTools(query)`, `describeTool(name)`, and `ALL_TOOLS` as **globals** (not `tools.<name>` members).
+- Call tools as `await tools.mcp__<server>__<tool>({ ... })` — note the double underscore.
+- Batch independent calls with `Promise.all`.
+
+This prevents the most common mistake small models make: trying to call MCP tools as if they were regular functions.
+
+### 2. Codemode-Aware Error Detection
+
+When a tool call fails, the Pi harness appends error output to the `<tool>` message. This template recognizes **Pi-specific error patterns** that the original template would miss or misclassify:
+
+| Error Pattern | What It Detects |
+|---|---|
+| `tool ... not found` (with `mcp__`) | MCP tool routing mistakes |
+| `does not exist` + `all_tools lists every tool` | Codemode member-access mistakes |
+| `command exited with code N` (N≠0) | Bash execution failures |
+| `could not edit file` | File edit failures |
+| `operation aborted` | User/agent aborts |
+
+These markers **bypass** the original template's code/grep heuristic, making error detection authoritative for Pi harness errors.
+
+### 3. Contextual Hints on Failure
+
+When a tool call fails, the template injects a contextual **HINT** into the tool response:
+
+- **MCP tool not found** → tells the model to run `describeNamespace("mcp__<server>")` first to discover exact tool names, then call via `tools.mcp__server__tool`.
+- **Codemode member error** (e.g. `tools.searchTools`) → reminds the model that `searchTools`, `describeTool`, `describeNamespace`, and `ALL_TOOLS` are globals, not `tools.` members.
+- **Wrong MCP name** (e.g. `mcp__tavily__tavily_search` vs `mcp__tavily_tavily_search`) → explains the double-underscore naming convention.
+
+Combined with the original template's consecutive failure warnings, this creates a **self-correcting loop**: the model sees the specific hint, retries with the correct pattern, and moves on — reducing the average number of failed attempts per task.
+
+### 4. Catch-All Hints at Template End
+
+The updated template appends fallback HINT and SYSTEM WARNING lines at the very end of the rendered output. These act as a safety net for error scenarios that fall outside the main message loop, ensuring the model always has access to MCP/Codemode guidance regardless of how the conversation flow diverges.
+
+### 5. Drag-and-Drop Template Behavior
+
+The template is designed to be dropped into any Qwen3.5 - 3.8 model that utilizes a chat_template.jinja file. It requires **no configuration**:
+
+- Detects whether tools are available (`_has_tools`) and whether MCP servers with codemode are present (`_pi_mcp_codemode`).
+- Only injects MCP/Codemode guidance when all signals are present — no noise when tools aren't used.
+- Respects existing template kwargs: `terse`, `tool_call_format` (xml/json), `enable_thinking`, `auto_disable_thinking_with_tools`, `max_tool_arg_chars`, `max_tool_response_chars`.
+
+## Non-Pi Compatibility
+
+Using this chat template **will not break non-Pi endpoints**. The template is a superset of the original — it extends behavior only when Pi harness signals are present (tools, MCP servers, Codemode). When those signals are absent, the template falls back to the original Ragdoll/Frogeric behavior with no changes.
+
+This template only makes Qwen **more aware** of the Pi harness. It does not gate Pi usage behind this template — end users can still use Qwen with Pi without applying it. The template is an **enhancement**, not a requirement. Non-Pi runtimes (LM Studio, vLLM, llama.cpp, etc.) will continue to work exactly as before.
+
+## Usage
+
+Place `chat_template.jinja` in your model's chat template directory and reference it in your chat configuration. The template will automatically adapt to the Pi harness's tool and MCP server setup.
+
+```
+chat_template_path = "chat_template.jinja"
+```
+
+Alternatively, you can simply replace the existing "chat_template.jinja" file with this one. Simply restart your inference engine after doing so and re-load the model. 
+
+No additional kwargs are required. Everything is detected at runtime.
+
+## Differences from `peculiar-ragdoll/Qwen-Sharp-Chat-Templates'
+
+| Feature | Ragdoll Original | Prior Pi (`v22.5.0`) | Current Pi (`v22.5.0-PiEnhanced`) |
+|---|---|---|---|
+| MCP server routing | ❌ Not supported | ✅ Auto-injected guidance | ✅ Auto-injected guidance |
+| Codemode error hints | ❌ Generic only | ❌ Generic only | ✅ Contextual hints per error type |
+| Pi-specific error detection | ❌ Code/grep heuristic | ✅ Authoritative Pi markers | ✅ Authoritative Pi markers |
+| Consecutive failure warnings | ✅ Standard | ✅ Standard + Pi-aware | ✅ Standard + contextual HINTs |
+| Catch-all fallback hints | ❌ | ❌ | ✅ Template-end safety net |
+| Drag-and-drop Pi compatibility | ❌ External config needed | ✅ Zero config | ✅ Zero config |
+
+## Credits
+
+- Original template: [Peculiar-Ragdoll](https://huggingface.co/peculiar-ragdoll) and [Froggeric](https://huggingface.co/froggeric) — Qwen-Sharp variant (`qwen3.8-froggeric-v22.5.0`)
+- Pi harness integration: added drag-and-drop MCP/Codemode awareness, error detection, and inline hints
+- PiEnhanced updates (`v22.5.0` → `v22.5.0-PiEnhanced`): contextual per-error HINTs, Pi-specific error pattern matching, catch-all template-end hints, improved error detection granularity

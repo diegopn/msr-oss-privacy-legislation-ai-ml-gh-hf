@@ -1,0 +1,127 @@
+---
+license: apache-2.0
+---
+---
+language: en
+license: other
+license_name: see-base-models
+tags:
+  - comfyui
+  - text-encoder
+  - quantized
+  - w3a8
+  - w5a8
+  - convrot
+  - qwen3
+  - gemma
+  - safetensors
+base_model:
+  - huihui-ai/Huihui-Qwen3.8-27B-abliterated
+---
+# Special thanks to @Aksu and @Starnodes for their outstanding work on the Starnodes Ultimate Converter
+You can also use this node in ComfyUI to convert any BF16 diffuser or text encoder!
+
+@Aksu on Civitai: https://civitai.red/user/Addictedd/models
+
+@Starnodes on Github: https://github.com/Starnodes2024
+
+# La Famiglia: w3a8 / w5a8 ConvRot text encoders for ComfyUI
+
+Single-file ComfyUI text encoders quantized to **3-bit (w3a8)** and **5-bit (w5a8)** weights using the ConvRot layout from [comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen).
+
+These are experimental. They are smaller than the published w4a8 and w6a8 files, and the 3-bit ones have not been put through a formal perplexity evaluation yet.
+
+## Files
+
+| Folder | File | Format |
+|---|---|---|
+| `qwen3.8-27b-abliterated/` | `huihui-qwen38-27b-abl-raw-w3a8_convrot.safetensors` | w3a8 ConvRot |
+| `gemma4/` | `gemma4_12b-w3a8_convrot.safetensors` | w3a8 ConvRot |
+
+Check the file sizes on the Files tab. The Qwen3.8-27B file stages at roughly 16 GB in ComfyUI.
+
+## Format details
+
+Both formats use comfy-kitchen's `AsymW4A8Int8Layout` at a different bit width. The width is implied by the packed row size, so the checkpoint needs no extra metadata.
+
+| Format | Weights | Packed row width | Codebook |
+|---|---|---|---|
+| w3a8 | 3-bit | 3K/8 bytes | 8-entry Lloyd-Max codebook |
+| w5a8 | 5-bit | 5K/8 bytes | none (uniform levels) |
+
+- Group size 16, ConvRot group size 256
+- Per-group scale in FP8 plus a per-channel FP32 scale
+- 8-bit activations
+
+## Important: ComfyUI needs a small patch
+
+Comfy-kitchen can quantize at 3 and 5 bits, but ComfyUI core did not register these formats on my install. Loading fails with:
+
+```
+KeyError: 'w3a8_int8'
+```
+
+The loader already infers bit width from the packed weight shape, so the fix is registering the format names. **Back up both files first.**
+
+**`comfy/ops.py`**
+
+1. Add the new formats to the tuple near the grouped-weights check (around line 1136):
+
+```python
+if s.quant_format not in ("int8_tensorwise", "asym_w4a8_int8", "w3a8_int8", "w5a8_int8", "w6a8_int8"):
+```
+
+2. Update the bit-width table (around line 1219):
+
+```python
+_GROUPED_INT8_FORMATS = {"asym_w4a8_int8": 4, "w3a8_int8": 3, "w5a8_int8": 5, "w6a8_int8": 6}
+```
+
+**`comfy/quant_ops.py`**
+
+Register the formats next to `w6a8_int8`:
+
+```python
+QUANT_ALGOS["w3a8_int8"] = QUANT_ALGOS["w5a8_int8"] = QUANT_ALGOS["w6a8_int8"] = {
+    "storage_t": torch.int8,
+    "parameters": {"weight_scale"},
+    "comfy_tensor_layout": "AsymW4A8Int8Layout",
+    "quantize_input": False,
+}
+```
+
+Restart ComfyUI afterwards. Line numbers will differ between ComfyUI versions, so search for `w6a8_int8` and add the new names alongside it. If upstream adds these formats, restore your backups and update instead. A `git pull` may conflict with local edits.
+
+## Usage
+
+1. Apply the patch above.
+2. Put the file in `ComfyUI/models/text_encoders/`.
+3. Load it with the **Load CLIP** (`CLIPLoader`) node and pick the type your workflow uses.
+
+Requires a comfy-kitchen build whose `AsymW4A8Int8Layout.quantize` accepts a `bits` argument.
+
+## Testing so far
+
+Informal only. I ran a captioning task on a night photo and compared outputs by eye.
+
+- **Qwen3.5 9B w3a8 (prompt-upsampler fine-tune):** output matched the image closely. It stopped on its own and read the billboard date correctly.
+- **Qwen3.8 27B w3a8:** coherent and image-aware, and it stopped on its own. It made some fine-detail mistakes (misread billboard logos, called a peace sign a pointing gesture, wrong car color). I can't tell whether that is 3-bit loss or ordinary model hallucination, because I haven't compared against a higher-bit file on the same image.
+- **Gemma 4 12B w3a8:** loads and runs in ComfyUI.
+
+No perplexity numbers yet. If you run one, I would like to hear the result.
+
+## Notes and caveats
+
+- **Speed and memory.** On pre-Blackwell GPUs, ComfyUI may dequantize to BF16 at runtime, so these save disk space and system RAM but not necessarily speed or VRAM. Native fused paths depend on your GPU and comfy-kitchen build.
+- **System RAM.** The 27B file uses a lot of RAM while streaming weights. 32 GB or more is recommended.
+- **Quality.** If you have the room, w4a8 or int8_convrot is the safer choice. Use w3a8 when file size is your constraint and test it on your own prompts.
+
+## Provenance
+
+- Qwen3.8-27B base: [huihui-ai/Huihui-Qwen3.8-27B-abliterated](https://huggingface.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated)
+- Gemma 4 12B base: *add link to the exact source checkpoint*
+- Quantization: comfy-kitchen `AsymW4A8Int8Layout` at bits=3 and bits=5
+
+## License
+
+These files are derivative works. Each follows the license of its base model (the Qwen3.8 abliterated base is listed as Apache-2.0; check the Gemma terms for the Gemma file). Review the base model pages before reusing or redistributing.

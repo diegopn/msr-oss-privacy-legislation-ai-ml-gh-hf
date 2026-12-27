@@ -1,0 +1,104 @@
+---
+pretty_name: "Tess 4.5 26B A3B · CIRU Halo Agent (gfx1151)"
+base_model: migtissera/Tess-4.5-26B-A3B
+license: apache-2.0
+pipeline_tag: image-text-to-text
+tags:
+  - tess
+  - inkling2_loop
+  - vllm
+  - rocm
+  - amd
+  - strix-halo
+  - gfx1151
+  - long-context
+  - speculative-decoding
+  - multimodal
+  - nvfp4
+---
+
+# Tess 4.5 26B A3B · CIRU Halo Agent (gfx1151)
+
+![Tess 4.5 26B A3B CIRU Halo Agent on AMD Ryzen AI Strix Halo](assets/tessmini.png)
+
+Run [`migtissera/Tess-4.5-26B-A3B`](https://huggingface.co/migtissera/Tess-4.5-26B-A3B) (a fine-tune of Thinking Machines Lab's [`Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini)) locally on **AMD Ryzen AI Max+ 395 with Radeon 8060S (`gfx1151`)** using the **CIRU Halo Agent v1.6.0** native RDNA 3.5 all-HIP prefill and decode runtime.
+
+This release packages the unmodified upstream `Tess-4.5-26B-A3B` checkpoint (`aa4682763e42c4efd0bf8209d8aa5986f731c691`), freshly fitted **Flash C1 G16** final-layer MoE packets (`optimized-weights/final-layers/layer20-c1.safetensors` through `layer23-c1.safetensors`) for Strix Halo memory-bandwidth acceleration, and the portable **v1.6.0** RDNA 3.5 (`gfx1151`) vLLM overlay + precompiled ABI v3 native HIP library (`scripts/rocm/hip_inkling_gfx1151_07458d24acf9.so`, no `hipcc` or `rocm-sdk-devel` required).
+
+- **Full 1M context (`1,048,576` tokens)** on 128 GB Strix Halo with 48 GiB BF16 KV cache and up to **8 concurrent sequences**
+- **Multimodal vision + native reasoning + native tool calling** (`--reasoning-parser inkling`, `--tool-call-parser inkling`, `--enable-auto-tool-choice`)
+- **Two verified speculative decoding paths:**
+  - **Default (`./scripts/serve.sh`):** bundled adaptive **DSpark** (`K=7` @ `B=1`, `K=4` @ `B=2..8`) with FULL Target + Draft HIP graphs
+  - **Optional (`--dflash2`):** native RDNA 3.5 **W6 WMMA DFlash 2** (`TRITON_ATTN` 3D split-KV sliding-window attention, probabilistic drafting) compatible with [`incoai/Inkling-2-Mini-DFlash2`](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2)
+
+---
+
+## Verified Strix Halo (`gfx1151`) Measurements
+
+Measured live on **AMD Ryzen AI Max+ 395 / Radeon 8060S (`gfx1151`, 128 GB unified memory)** with vLLM `0.34.0+rocm100`, `--mode vision --context 1048576 --seqs 8 --kv-mib 49152 --tools`, FULL Target + Draft HIP graphs (`1s` capture):
+
+| Metric | Default (Adaptive DSpark) | With `--dflash2` (`Inkling-2-Mini-DFlash2`) |
+| --- | ---: | ---: |
+| Warm startup time | `45 s` | `29 s` |
+| GPU KV cache pool (48 GiB BF16) | `1,131,335` tokens (`1.08×` 1M) | `1,269,761` tokens (`1.21×` 1M) |
+| Math + reasoning (`37 × 43`) | Exact (`1591`) | Exact (`1591`, **`123.3 tok/s`**) |
+| `B=1` `T=0.0` streaming decode (`512t`) | **`60.8 tok/s`** (`193 ms` TTFT) | **`62.6 tok/s`** (`191 ms` TTFT) |
+| `B=1` `T=1.0` streaming decode (`512t`) | **`51.4 tok/s`** (`193 ms` TTFT) | **`52.9 tok/s`** (`157 ms` TTFT) |
+| Native tool calling (`get_weather`) | Exact (`0.76 s`) | Exact (`0.76 s`) |
+| Vision (`64×64` PNG color ID) | Exact (`Red`, `0.70 s`) | Supported (same vision encoder) |
+| Concurrent `B=8` (`8 × 256t`) | **`213.9 tok/s`** aggregate | **`227.2 tok/s`** aggregate |
+| Speculative acceptance (mixed `B=1`+`B=8`) | `2.71` tokens/step (`33.6%` draft acc.) | `3.37` tokens/step (`33.8%` draft acc.) |
+
+---
+
+## Weight Provenance & Optimization Details
+
+- **Base checkpoint:** `migtissera/Tess-4.5-26B-A3B` at revision `aa4682763e42c4efd0bf8209d8aa5986f731c691`
+  - `model-00001-of-00001.safetensors` (`19,526,019,168` bytes, unmodified)
+  - `mtp.safetensors` (`635,801,416` bytes, unmodified)
+- **Layers 0–19 (NVFP4 experts):** Kept in their **unmodified lossless NVFP4** weights (`expert_policy=source`) and pre-tiled at startup into native `gfx1151` `source_wmma_banks`.
+- **Layers 20–23 (MXFP8 coda experts → Flash C1 G16):** Re-packed from `Tess-4.5-26B-A3B`'s MXFP8 coda weights using `fit_flash_g16` (indexed-affine G16 U4 with 256-entry FP16 `(scale, offset)` codebook, ~2× memory-bandwidth reduction on Strix Halo):
+  - `optimized-weights/final-layers/layer20-c1.safetensors` (`574,751,560` B, mean rel. err `w13=0.0686`, `w2=0.0693`)
+  - `optimized-weights/final-layers/layer21-c1.safetensors` (`574,751,560` B, mean rel. err `w13=0.0687`, `w2=0.0695`)
+  - `optimized-weights/final-layers/layer22-c1.safetensors` (`574,751,560` B, mean rel. err `w13=0.0688`, `w2=0.0698`)
+  - `optimized-weights/final-layers/layer23-c1.safetensors` (`574,751,560` B, mean rel. err `w13=0.0690`, `w2=0.0704`)
+- Pass `--original-weights` to `scripts/serve.sh` to run directly from the unmodified MXFP8 final layers without `optimized-weights/`.
+
+All file hashes are recorded in `WEIGHTS.sha256` and `MANIFEST.sha256`.
+
+---
+
+## Quick Start (AMD Strix Halo / `gfx1151`)
+
+See [`INSTALL.md`](INSTALL.md) for the full ROCm 10 + vLLM `0.34.0+rocm100` setup.
+
+```bash
+# 1. Download this release
+hf download jcbtc/Tess-4.5-26B-A3B-CIRU-Halo-Agent-gfx1151 \
+  --local-dir "$HOME/models/Tess-4.5-26B-A3B-CIRU-Halo-Agent-gfx1151"
+
+# 2. Install the v1.6.0 overlay & runtime into a standalone prefix
+cd "$HOME/models/Tess-4.5-26B-A3B-CIRU-Halo-Agent-gfx1151"
+bash scripts/install.sh \
+  --venv "$HOME/.venvs/inkling-halo" \
+  --transformers-deps "$HOME/.local/share/inkling-halo/transformers-deps" \
+  --prefix "$HOME/.local/opt/tess-4.5-halo-v1.6.0"
+
+# 3. Serve with default adaptive DSpark (1M context, vision, C8, tools)
+"$HOME/.local/opt/tess-4.5-halo-v1.6.0/serve.sh" \
+  --model "$HOME/models/Tess-4.5-26B-A3B-CIRU-Halo-Agent-gfx1151" \
+  --mode vision --context 1048576 --seqs 8 --kv-mib 49152 --tools
+
+# Optional: serve with W6 WMMA DFlash 2 (using incoai/Inkling-2-Mini-DFlash2)
+"$HOME/.local/opt/tess-4.5-halo-v1.6.0/serve.sh" \
+  --model "$HOME/models/Tess-4.5-26B-A3B-CIRU-Halo-Agent-gfx1151" \
+  --dflash2 "$HOME/models/Inkling-2-Mini-DFlash2" \
+  --mode vision --context 1048576 --seqs 8 --kv-mib 49152 --tools
+```
+
+---
+
+## License & Attribution
+
+- Model weights: Apache 2.0, derived from [`migtissera/Tess-4.5-26B-A3B`](https://huggingface.co/migtissera/Tess-4.5-26B-A3B) (fine-tune of [`thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini)).
+- Runtime overlay & native RDNA 3.5 (`gfx1151`) HIP kernels: Apache 2.0, based on CIRU Halo Agent v1.6.0 ([`jcbtc/Inkling-2-Mini-CIRU-Halo-Agent-gfx1151`](https://huggingface.co/jcbtc/Inkling-2-Mini-CIRU-Halo-Agent-gfx1151)). See `LICENSE` and `NOTICE`.

@@ -1,0 +1,57 @@
+---
+license: apache-2.0
+base_model: migtissera/Tess-4.5-26B-A3B
+base_model_relation: finetune
+pipeline_tag: image-text-to-text
+language:
+- en
+tags:
+- tess
+- inkling2
+- inkling2-loop
+- moe
+- nvfp4
+- safetensors
+- prime
+- anti-overthinking
+---
+
+# Tess-4.5-26B-A3B-Prime
+
+**The full merged safetensors checkpoint: Tess-4.5-26B-A3B with nokeep's "Prime" anti-doom-loop LoRA merged into the weights.**
+
+This repo preserves the merge itself (vendor layout, exactly as the merge script wrote it), so anyone can convert it to MLX/GGUF or inspect the delta. The ready-to-run MLX/Splash build is at [Duckets/Tess-4.5-26B-A3B-Prime-Splash](https://huggingface.co/Duckets/Tess-4.5-26B-A3B-Prime-Splash). The full write-up of the doom-loop problem and what the Prime add-on does is in **`DOOM-LOOP.md`** in this repo.
+
+## Exactly what is uploaded
+
+- The merge output directory, unmodified except for the conversion prep noted below: `model-00001-of-00001.safetensors` (the full merged weights, NVFP4 experts layers 0–19 / MXFP8 layers 20–23 / BF16 attention, same layout as the source), `model.safetensors.index.json`, `hf_quant_config.json`, tokenizer files, `processor_config.json`, `special_tokens_map.json`, `generation_config.json`, `chat_template.jinja`.
+- **`config.json` has `mtp_config` removed** (the one edit made after merging): MTP weights are never carried into MLX/Splash builds — Splash pairs its own DFlash2 draft. `mtp.safetensors` is **not** included.
+- `merged.merge_report.json` — the merge script's own report (fidelity, delta survival, verification counts).
+
+## The merge
+
+- **Base:** `migtissera/Tess-4.5-26B-A3B` @ `aa4682763e42c4efd0bf8209d8aa5986f731c691`; weights 19,526,019,168 B, sha256 `5482e07a071f31c4b004e22ca8e35adab1f0d9d85341c7c1f1b542aa6803fbbc` (verified vs HF listing before merging).
+- **Adapter:** nokeepai `lora-v3-fix` (the Prime LoRA, rank 32 / alpha 32, all-linear) from [nokeepai/Inkling-2-Mini-Unbound](https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound); adapter sha256 `a13961f470a8b804b28f1c065c6b770ba6a0c8f449d554292d3f6ea9f8b6fdb9` (verified).
+- **Command (author's own script + settings):**
+  `merge_adapter.py --base <tess> --adapter lora-v3-fix --out <merged> --parts attn_experts --rounding stochastic --seed 0 --device cpu`
+- **Verification:** the script re-encodes every rewritten tensor and byte-verifies the output before renaming it into place — result `MERGE_OK`, 240 rewritten tensors verified, 1,004 untouched tensors byte-identical.
+- **Delta survival** (projected survival = how much of the intended LoRA delta direction survived requantization, from the merge report): attention (BF16) **1.000**, MXFP8 experts (layers 20–23) **0.998**, NVFP4 experts (layers 0–19) **0.944**. The delta landed; it is not rounding noise.
+
+## A/B test vs original Tess (MLX 4-bit builds of both, same machine/prompts, mlx_vlm generate)
+
+top_p 1.0 throughout; tokens include private thinking; every run ended `stop`, every answer correct.
+
+| Prompt | Temp | Original Tess | Tess-Prime |
+|---|---|---|---|
+| Math (17×23, √169) | 0.6 | 123 tok | 154 tok |
+| Multi-step debugging fix | 0.6 | 880 tok | **321 tok (−64%)** |
+| Chat / identity | 0.6 | 146 tok | 152 tok |
+| Math | 1.0 | 141 tok | 185 tok |
+| Multi-step debugging fix | 1.0 | 696 tok | **536 tok (−23%)** |
+| Chat / identity | 1.0 | 171 tok | 150 tok |
+
+Decode ~44–46 tok/s for both. Character/voice unchanged; no dulling observed. Trade: slightly more thinking on trivial math (short in absolute terms). Full methodology and the doom-loop background: `DOOM-LOOP.md`.
+
+Recommended settings: temperature 0.6, top_p 1.0, thinking limit 4096. Avoid temperature 0 (greedy looping on earlier Inkling versions).
+
+License: Apache-2.0. Credit: Tess by Migel Tissera / Continuity Research; Prime LoRA by nokeep; base model (Inkling-2-Mini) by Thinking Machines Lab.

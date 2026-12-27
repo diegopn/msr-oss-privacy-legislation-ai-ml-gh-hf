@@ -1,0 +1,113 @@
+---
+license: agpl-3.0
+language:
+- en
+tags:
+- english
+- nlp
+- g2p
+- p2g
+- grapheme-to-phoneme
+- phonetics
+- ipa
+- pos-tagging
+- lemmatization
+- universal-dependencies
+- spelling-correction
+- grammatical-error-correction
+---
+
+# Lectura NLP-EN v1 : lire, écrire, analyser et corriger l'anglais
+
+Fiche du module NLP-EN de la génération v1 (2026) de [Lectura](https://www.lectura.world/developpement/modules/),
+paquet Python [lectura-nlp-en](https://pypi.org/project/lectura-nlp-en/) (code AGPL-3.0-or-later). C'est le pendant
+anglais (américain) de [Lectura NLP-FR](https://pypi.org/project/lectura-nlp-fr/) : mêmes fonctions, mêmes noms,
+mêmes modes.
+
+Ce dépôt ne contient **aucun modèle** : le module calcule ses réponses par l'API publique de Lectura, ou avec des
+modèles installés sur votre machine (licence commerciale, sur demande).
+
+## Ce que fait le module
+
+Trois fonctions :
+
+- **Analyseur** (le module de base) :
+  - lire : texte → phonétique (API), avec jonctions de phrase, formes faibles et fortes, nombres, dates, sigles et
+    formules ;
+  - écrire : phonétique → texte ;
+  - analyser : catégorie, traits, lemme et dépendance de chaque mot (Universal Dependencies) ;
+  - découper, contractions comprises (*ca + n't*, *I + 'm*).
+- **Correcteur** (option) : correcteur orthographique et grammatical pédagogique de l'anglais ; chaque correction est
+  expliquée en français ou en anglais.
+- **Traducteur** (option) : traduction anglais ⇄ français, paquet à part
+  ([lectura-traducteur](https://pypi.org/project/lectura-traducteur/)) qui demande aussi l'Analyseur français.
+
+Le lexique anglais est inclus ([Lexicon](https://pypi.org/project/lectura-lexicon/) : validité, fréquence,
+homophones, rimes, graphies britanniques et américaines…).
+
+## Utilisation
+
+```bash
+pip install lectura-nlp-en                  # par l'API publique
+pip install "lectura-nlp-en[correcteur]"    # en local, avec le Correcteur (modèles sous licence)
+```
+
+```python
+from lectura_nlp_en import creer_moteur
+
+nlp = creer_moteur()                                   # local si les modèles sont installés, sinon l'API
+nlp.lire("The children arrived at school on March 5, 2020.")[0]["phone"]
+# 'ðə ˈtʃɪl.dɹə.n‿əˈɹaɪv.d‿ət ˈsku.l‿ɑn ˈmɑɹtʃ ˈfɪfθ ˈtwɛn.ti ˈtwɛn.ti.'
+nlp.ecrire("ðə ˈkɝ.nəl")[0]["ortho"]                   # 'The colonel'
+r = nlp.corriger("i dont think he go to school.", explications="en")
+r.texte                                                # "I don't think he goes to school."
+```
+
+Trois modes :
+
+- **API** : **vos textes partent chez Lectura.** Sans modèles locaux, les textes, prononciations et mots passés aux
+  fonctions sont envoyés au serveur de Lectura (`https://api.lectura.world`), gratuitement, sans clé, avec un usage
+  limité. Politique de confidentialité : https://www.lectura.world/confidentialite/#api
+- **Local** : avec les modèles et une base Lexicon, rien ne sort de la machine (`creer_moteur("local")`).
+- **Dégradé** : les modèles sans base Lexicon ; les fonctions lexicales répondent « lexique indisponible », sans
+  erreur.
+
+## Démo
+
+Démos de Lectura NLP-EN sur LecturaLingua : https://lingua.lectura.world
+
+## Résultats
+
+Banc du 25/11/2026, sur le paquet construit, en local sur processeur, référence humaine.
+
+**Correcteur : WikEd Error Corpus** (vraies corrections de Wikipédia en anglais ; 3 200 phrases du jeu de test
+gelé, 400 par famille d'erreurs).
+
+| Mode | Précision | Rappel | F0,5 |
+|---|---|---|---|
+| suggestions | 88,7 % | 39,9 % | **71** |
+| automatique | 90,3 % | 35,4 % | **69** |
+
+La F0,5 compte la précision deux fois plus que le rappel : le Correcteur propose peu de corrections, mais elles sont
+presque toujours justes.
+
+Il n'existe pas encore de banc de phrases anglaises dont la phonétique a été vérifiée à la main : la lecture et
+l'écriture anglaises ne sont pas chiffrées ici.
+
+Corpus : WikEd Error Corpus, Grundkiewicz et Junczys-Dowmunt, PolTAL 2014 ; révisions de la Wikipédia anglaise (texte sous licences de Wikipédia : CC BY-SA 3.0 et GFDL).
+
+## Données d'entraînement des modèles
+
+Les modèles ne sont pas publiés. L'Analyseur est pré-entraîné sur des phrases de Wikipédia en anglais, étiquetées
+automatiquement, puis affiné sur des corpus annotés à la main de Universal Dependencies en anglais (English-EWT,
+Atis, ESLSpok, CHILDES, CTeTex ; CC BY-SA 4.0) ; il n'embarque aucune phrase de ces corpus. Le modèle de mot et le
+lexique embarqué dérivent du lexique anglais de Lectura (Wiktionnaire via kaikki.org, CMUdict, wordfreq,
+UD English-EWT ; CC BY-SA 4.0).
+
+## Licence et offre
+
+- Code : AGPL-3.0-or-later. Les tables de règles livrées dans le paquet sont sous CC BY-SA 4.0 (notice CMUdict
+  complète dans `ATTRIBUTION.md`).
+- Licence commerciale (usage du code hors AGPL, modèles pour le mode local, bases Lexicon prêtes à l'emploi) :
+  sur demande, https://lingua.lectura.world/modules/obtenir Prix indicatif, sur demande : 999 € HT ; l'Analyseur anglais est compris dans la licence NLP-FR avec le Traducteur (1 499 € HT), sans le Correcteur anglais ; NLP-EN complet est compris dans la licence complète (1 999 € HT) ; TVA non applicable, art. 293 B du CGI.
+- Documentation et code : https://github.com/maxcarriere/lectura-modules-v1

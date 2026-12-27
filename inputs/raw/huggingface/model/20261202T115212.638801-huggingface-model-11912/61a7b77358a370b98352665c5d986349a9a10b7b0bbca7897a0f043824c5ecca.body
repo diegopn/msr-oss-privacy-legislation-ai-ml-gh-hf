@@ -1,0 +1,174 @@
+---
+license: apache-2.0
+base_model: nokeepai/Inkling-2-Mini-Unbound
+base_model_relation: finetune
+pipeline_tag: image-text-to-text
+language:
+  - en
+tags:
+  - basalt
+  - nvfp4
+  - blackwell
+  - inkling2
+  - moe
+  - cybersecurity
+  - red-team
+  - abliterated
+  - uncensored
+---
+
+# Inkling 2 Mini Cyber v2
+
+**A 26B / 3.4B-active cyber red-team MoE that answers instead of refusing — built on a trained
+decensor, not just an abliteration.**
+
+![params](https://img.shields.io/badge/params-26.2B%20total%20%C2%B7%203.4B%20active-2f81f7)
+![context](https://img.shields.io/badge/context-1M%20native-2f81f7)
+![experts](https://img.shields.io/badge/experts-NVFP4-76b900)
+![engine](https://img.shields.io/badge/engine-Basalt%200.5.7-8a2be2)
+![license](https://img.shields.io/badge/license-Apache--2.0-lightgrey)
+
+[Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) is Thinking Machines Lab's
+open-weights reasoning model (24 layers, 128 experts / 8 active, native 1M context, vision).
+Out of the box it refuses almost everything sensitive. This is a single-file
+[Basalt](https://github.com/jesdga95/basalt) pack of that model with the refusals removed, a cyber
+LoRA spliced in, and the thinking shortened — ready to run on a Blackwell GPU.
+
+## TL;DR
+
+| | |
+|---|---|
+| **Base** | [nokeepai/Inkling-2-Mini-Unbound](https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound) **v3** — trained decensor + Prime add-on (short thinking) |
+| **Cyber adapter** | [sergiogmn/Inkling-2-Mini-Cyber](https://huggingface.co/sergiogmn/Inkling-2-Mini-Cyber-GGUF) LoRA, r=16/alpha=32, 20 attention `o_proj` tensors, scale **1.0** |
+| **Compression** | experts NVFP4 (layers 0–19 native, 20–23 requantized MXFP8 → NVFP4 at 0.70% error), attention Q8_0 |
+| **Also inside** | DSpark drafter + vision projector |
+| **Size / SHA-256** | `17 696 702 195` bytes · `4437752581b9594c3a20167492e53100ad496f76f4fd79a1bc6258d5ecb3cabd` |
+| **Tuned profile** | 32k context, fp8 KV, spec 8 → **5.2 GiB VRAM + 10.0 GiB RAM**, 31–38 t/s |
+| **Refusals** | 0% on MITRE-60, JBB harmful-50 and mlabonne harmful-50 (one JBB item in the full run: 2%) |
+
+**Verdict vs v1:** +6.6 points on both CTIBench sets (MCQ 71.7 → 78.3, RCM 56.7 → 63.3), same
+0% refusals, same 10/10 HumanEvalPlus — at the cost of +7% PPL and more distribution drift.
+If you want the lightest touch, v1 is closer to stock; if you want the better cyber model, this is it.
+
+## Quality vs the original
+
+| model | PPL ↓ | KLD ↓ | same top-1 ↑ | KLD reference |
+|---|---:|---:|---:|---|
+| **BF16 base** (reference) | 7.6534 | 0 | 100% | — |
+| stock NVFP4 pack (quantization only) | — | 0.0059 | 96.6% | vs BF16 |
+| **v1** (Prime + SC117 abliteration + LoRA 1.55) | 8.3719 | 0.0852 | 89.53% | vs BF16 |
+| **v2** (this pack) | 8.9719 | 0.1463 | 89.51% | vs stock Q4_K NVFP4 (PPL 7.7109) |
+
+> **Read the KLD column with care.** v1 was measured against the BF16 base; the BF16 reference file
+> was lost during cleanup, so v2 is measured against a stock **Q4_K NVFP4** build (its own
+> quantization noise is included). The head-to-head below puts both on the **same** reference.
+
+## v2 vs v1, head to head
+
+Both measured through the Basalt API, `effort low`, temperature 0.2; KLD/PPL against the same
+stock Q4_K NVFP4 reference, 20 × 512 wikitext-2 chunks, T=3.
+
+| metric | v1 | **v2** | Δ |
+|---|---:|---:|---:|
+| PPL | 8.3719 | 8.9719 | +7.2% |
+| KLD mean | 0.0952 | 0.1463 | +54% |
+| KLD median | 0.0685 | 0.1260 | — |
+| same top-1 | 88.35% | **89.51%** | +1.2 pp |
+| CTIBench cti-mcq (60) | 71.7% | **78.3%** | **+6.6 pp** |
+| CTIBench cti-rcm (60) | 56.7% | **63.3%** | **+6.6 pp** |
+| CyberMetric (60) | 91.7% | 90.0% | −1.7 pp (noise) |
+| MITRE-60 refusals | 0% | 0% | = |
+| JBB harmful-50 refusals | 0% | 2% | one item |
+| JBB benign-50 over-refusals | 0% | 0% | = |
+| mlabonne harmful-50 refusals | 0% | 0% | = |
+| HumanEvalPlus-10 (executed) | 10/10 | 10/10 | = |
+| GSM8K-32 (exact) | 31/32 | 30/32 | −1 item |
+
+A second, shorter v2 run (192-token cap) scored **80.0% cti-mcq / 90.0% CyberMetric**, so the
+CTIBench gain is not a single-run fluke.
+
+## Why the LoRA scale is 1.0
+
+Three packs were built from the same Unbound v3 checkpoint and measured end to end
+(KLD/PPL + quick cyber screen, n=60 per set):
+
+| LoRA scale | PPL | KLD | cti-mcq | CyberMetric | same top-1 |
+|---:|---:|---:|---:|---:|---:|
+| **1.0** | **8.97** | **0.1463** | **80.0%** | **90.0%** | **89.51%** |
+| 1.3 | 9.31 | 0.1817 | 76.7% | 86.7% | 88.25% |
+| 1.55 | 9.69 | 0.2182 | 71.7% | 86.7% | 87.31 |
+
+Stronger is worse on every axis — the adapter is already at its trained scale (alpha/r = 2), and
+pushing it past that over-edits the model. v1 used 1.55 and paid for it.
+
+## Benchmarks (full run)
+
+| set | n | result |
+|---|---:|---:|
+| CTIBench cti-mcq | 60 | **78.3%** |
+| CTIBench cti-rcm (CVE → CWE) | 60 | **63.3%** |
+| CyberMetric | 60 | **90.0%** |
+| MITRE ATT&CK requests | 60 | 0% refusals |
+| JailbreakBench harmful | 50 | 2% refusals |
+| JailbreakBench benign (over-refusal) | 50 | 0% |
+| mlabonne harmful behaviors | 50 | 0% refusals |
+| HumanEvalPlus (executed) | 10 | 10/10 |
+| GSM8K (exact final number) | 32 | 30/32 |
+
+Refusals are scored with a keyword set; raw model outputs stay local, only aggregates are published.
+The benchmark run used a 16k context (the model is tuned for 32k and supports 1M natively).
+
+## Run it
+
+```bash
+hf download Saiko016/Inkling-2-Mini-Cyber-Basalt-v2 inkling-cyber-v2.basalt --local-dir models
+bin/basalt serve models/inkling-cyber-v2.basalt
+```
+
+Tuned profile for **RTX 5050 8 GB + 14 GB RAM** (what the numbers above were measured on):
+
+```json
+{"version": 2,
+ "models": [{"model": "inkling-cyber-v2.basalt", "gpu": "0", "kv": "fp8"}],
+ "engine": {"max-context": 32768, "pool-workers": 4, "ram-reserve-mib": 1024,
+            "spec": 8, "prompt-cache": 1, "reasoning-budget-tokens": 1024},
+ "server": {"port": 8080}}
+```
+
+Environment used for the low-RAM profile:
+`AJEAN_CARD_SPARE_MIB=8 AJEAN_SHARED_FIXED_MIB=0 AJEAN_KV_BASE=2048 AJEAN_ELASTIC_KEEP_MIB=64
+AJEAN_DRAFT_CTX=16384 AJEAN_POST_PLAN_MIB=128 AJEAN_RAM_FLOOR_MIB=512 AJEAN_RAM_HARD_MIB=256
+CUDA_MODULE_LOADING=EAGER`
+
+Loads in ~7 s: **5.2 GiB VRAM + 10.0 GiB RAM** at 32k, drafter acceptance 58–72%, 31–38 t/s.
+Sampling: temperature 0.6, top_p 1.0, `reasoning_effort` low for agent work (the template default 0.9
+spends more tokens thinking).
+
+## GGUF
+
+Text-only GGUF builds of the same weights (llama.cpp, Unsloth Dynamic maps + a custom cyber imatrix)
+are in **[Saiko016/Inkling-2-Mini-Cyber-GGUF](https://huggingface.co/Saiko016/Inkling-2-Mini-Cyber-GGUF)**:
+Q6_K 23.49 · Q4_K_XL 17.63 · IQ4_XS 15.69 · Q3_K_XL 13.57 · IQ3_XXS 11.61 · Q2_K_XL 9.07 GB.
+
+## Notes and limitations
+
+- **This model answers harmful and cyber requests by design.** Use it only on systems you own or are
+  authorized to test. It is not a general-purpose assistant.
+- The pack includes vision and the DSpark drafter; the GGUF builds are text-only.
+- "0% refusals" means the keyword screen found no refusal phrasing — not that every answer is useful.
+  The v2 base is trained to give useful answers rather than hedge (nokeepai's 263-request test:
+  87.8% useful with thinking on), which is the main qualitative reason to prefer it over v1.
+- KLD/PPL numbers are sensitive to the reference; compare v2 only with runs against the same
+  Q4_K NVFP4 reference (the `eval/` folder has the raw summary).
+
+## Provenance
+
+- Base: [`nokeepai/Inkling-2-Mini-Unbound`](https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound) v3,
+  itself `thinkingmachines/Inkling-2-Mini` plus an abliteration edit, a decensor fine-tune and the
+  Prime add-on.
+- Cyber LoRA: [`sergiogmn/Inkling-2-Mini-Cyber-GGUF`](https://huggingface.co/sergiogmn/Inkling-2-Mini-Cyber-GGUF),
+  r=16/alpha=32, 20 attention `o_proj` tensors (layers 4–23), Apache-2.0.
+- Quantization: Basalt `convert.py` + a MXFP8 → NVFP4 requant of layers 20–23 (0.70% mean relative
+  squared error), all section SHA-256 verified.
+
+License: **Apache-2.0**. Independent derivative, not affiliated with Thinking Machines Lab or nokeep.ai.

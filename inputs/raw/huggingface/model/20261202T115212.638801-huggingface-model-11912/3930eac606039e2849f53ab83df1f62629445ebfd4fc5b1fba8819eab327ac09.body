@@ -1,0 +1,62 @@
+---
+license: apache-2.0
+base_model: Wan-AI/Wan2.2-TI2V-5B
+tags:
+  - jax
+  - orbax
+  - robotwin
+---
+
+# Wan2.2-TI2V-5B Orbax weights
+
+These FP32 Orbax checkpoints were converted from the
+[official Wan2.2-TI2V-5B PyTorch release](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B/tree/921dbaf3f1674a56f47e83fb80a34bac8a8f203e) for use with
+[FastWAM-JAX](https://github.com/iPPLab/FastWAM-JAX). The conversion maps parameter names and tensor layouts to the JAX
+model and stores both trees in Orbax's OCDBT format. We restored the converted
+weights and checked them against the source tensors in the same layout.
+
+| Directory | Contents |
+| --- | --- |
+| `video_dit/` | Video diffusion transformer. FastWAM-JAX uses it to initialize the video expert and derive the action expert's initial weights. |
+| `vae/` | Frozen video autoencoder. The loader reads `vae_config.json` to build the VAE before restoring its weights. |
+
+FastWAM-JAX training uses both directories. For inference with the
+[trained RoboTwin policy](https://huggingface.co/ipplab/FastWAM-JAX-RoboTwin-Uncond),
+download `vae/`. The policy checkpoint already includes its trained video expert.
+
+## Download
+
+Use `hf` from `huggingface_hub`. Download the two checkpoint directories for training.
+
+```bash
+hf download ipplab/Wan2.2-TI2V-5B-Orbax \
+  --include 'video_dit/**' 'vae/**' \
+  --local-dir checkpoints/wan
+```
+
+For RoboTwin policy inference, download the VAE.
+
+```bash
+hf download ipplab/Wan2.2-TI2V-5B-Orbax \
+  --include 'vae/**' \
+  --local-dir checkpoints/wan
+```
+
+## Load the VAE
+
+With FastWAM-JAX installed, pass the complete Orbax directory to the loader.
+
+```python
+import jax
+from fastwam_jax.models.wan.vae import load_vae
+
+vae = load_vae("checkpoints/wan/vae", device=jax.devices()[0])
+```
+
+In a FastWAM-JAX training recipe, set `paths.read.video_dit_orbax` and
+`paths.read.vae_orbax` to the corresponding checkpoint directories.
+
+## License
+
+The Wan team developed the original model. The converted weights carry the
+upstream [Apache 2.0 license](LICENSE).

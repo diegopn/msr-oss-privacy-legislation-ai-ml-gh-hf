@@ -1,0 +1,109 @@
+---
+license: apache-2.0
+base_model:
+- PaddlePaddle/PaddleOCR-VL-1.6
+base_model_relation: finetune
+library_name: gguf
+pipeline_tag: image-text-to-text
+language:
+- ja
+tags:
+- gguf
+- llama.cpp
+- ocr
+- manga
+- paddleocr-vl
+---
+
+# PaddleOCR-VL-1.6 manga, YomiFrame build (GGUF)
+
+PaddleOCR-VL-1.6 fine-tuned for manga text, converted to GGUF (BF16) for llama.cpp's multimodal server. It reads one
+cropped text region of a manga page at a time: speech, narration, captions and page furniture (titles, credits, notices).
+It is the `PaddleOCR-VL-Manga` OCR choice of the YomiFrame manga translator.
+
+## Files
+
+| File | Contents | Bytes | SHA-256 |
+|---|---|---|---|
+| `PaddleOCR-VL-1.6-manga-yomiframe.gguf` | language model, BF16 | 935,767,936 | `b94182c66f8eef46189060bc287200d001ac00ebfd58aeda87b9822505c3d637` |
+| `PaddleOCR-VL-1.6-manga-yomiframe-mmproj.gguf` | vision encoder and projector, BF16 | 881,769,760 | `56c03eeb7f76c831cacfc52a90e87005ce8b2348b80d813d67f5077fd6ff7ef1` |
+
+## Sources
+
+- Base: [PaddlePaddle/PaddleOCR-VL-1.6](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6), revision
+  `132c45f52c0a26ed5a6b2f6bd8e3985794cc27dd`.
+- Converter: llama.cpp release `b9842` (`convert_hf_to_gguf.py`, `--outtype bf16`; the projector with `--mmproj`).
+
+## How the files were made
+
+1. A LoRA was trained on the base: vision encoder and projector at rank 64, decoder at rank 32 (alpha twice the rank); one
+   pass over about 108,600 rows, batch 16, learning rate 1e-4 with warm-up and cosine decay, bf16, with the request below.
+2. It was merged at a blend of 0.75, chosen on held-out data: every changed tensor is base + 0.75 × 2 × (B·A), computed in
+   float32 and stored back in BF16.
+3. The merged checkpoint was converted with the converter above.
+
+Training rows:
+
+- Manga109 (2026-05-21 release): about 90,100 rows from the text boxes of 9,522 pages of 99 books, cut as the translator cuts
+  its crops. Targets are the dataset's labels, checked against the base model's and HayaiOCR 2.7's readings, and written in
+  one convention for marks: a printed long dash as `——`, a one-em mark as `ー`, one `…` per three dots, at most three `〜`.
+- Generated rows, about 18,500: plain text, long dashes, waves and dot runs, drawn in SIL Open Font License faces (Noto Sans
+  CJK, Noto Serif CJK, Zen Kaku Gothic New, Zen Maru Gothic, Shippori Mincho, Zen Old Mincho, Zen Antique, Yomogi, Zen
+  Kurenaido, Klee One). Their text is built from word pairs of the training labels, split with UniDic (unidic-lite).
+
+## Evaluation
+
+On data held out from training (the ten Manga109 books not trained on, and a generated set no training row comes from):
+
+| Check | This build | Base PaddleOCR-VL-1.6 |
+|---|---|---|
+| Words read right, 2,568 text boxes of ten held-out Manga109 books | 2,509 | 2,337 |
+| Text-free boxes of those books read as words (of 500) | 182 | 288 |
+| Generated text, character error | 0.52 % | 10.95 % |
+
+## Use
+
+```
+llama-server -m PaddleOCR-VL-1.6-manga-yomiframe.gguf --mmproj PaddleOCR-VL-1.6-manga-yomiframe-mmproj.gguf --temp 0
+```
+
+Send one crop per request through the chat API, with greedy decoding and at most 256 new tokens. It was trained with this
+request: `Recognize all Japanese text in this manga image crop. Return only the exact Japanese text. Preserve punctuation.
+Do not translate or explain.` The embedded chat template is the base repository's own (`chat_template.jinja`) and expects
+message content as a list of parts (text and image).
+
+## Behaviour to expect
+
+- Marks as printed: long dashes as `——`, dots counted (`…` per three dots), waves at most three `〜`, outline hearts `♡`.
+- Long multi-line text (articles, blurbs, notices) is read well; ruby is left out.
+- Hand-lettered sound effects and handwriting stay hard; it was not trained on onomatopoeia data.
+- A region holding only art can still get a short invented reading; give it text regions.
+
+## Licence and attribution
+
+Apache-2.0, as the base model (see `LICENSE`). No training images, labels or font files are included here.
+
+Trained with the Manga109 dataset (2026-05-21 release, Manga109-v2026 annotations), used with permission. Manga109 comics are
+courtesy of their respective authors. If you use this model in academic work, please cite:
+
+```bibtex
+@inproceedings{baek2026mangav26,
+  title     = {{Manga109-v2026: Revisiting Manga109 Annotations for Modern Manga Understanding}},
+  author    = {Baek, Jeonghun and Miyai, Atsuyuki and Onohara, Shota and Ikuta, Hikaru and Aizawa, Kiyoharu},
+  booktitle = {ICML Workshop},
+  year      = {2026},
+}
+@article{multimedia_aizawa_2020,
+  author={Kiyoharu Aizawa and Azuma Fujimoto and Atsushi Otsubo and Toru Ogawa and Yusuke Matsui and Koki Tsubota and Hikaru Ikuta},
+  title={Building a Manga Dataset ``Manga109'' with Annotations for Multimedia Applications},
+  journal={IEEE MultiMedia}, volume={27}, number={2}, pages={8--18}, doi={10.1109/mmul.2020.2987895}, year={2020}
+}
+@article{mtap_matsui_2017,
+  author={Yusuke Matsui and Kota Ito and Yuji Aramaki and Azuma Fujimoto and Toru Ogawa and Toshihiko Yamasaki and Kiyoharu Aizawa},
+  title={Sketch-based Manga Retrieval using Manga109 Dataset},
+  journal={Multimedia Tools and Applications}, volume={76}, number={20}, pages={21811--21838}, doi={10.1007/s11042-016-4020-z}, year={2017}
+}
+```
+
+The generated rows were drawn with fonts under the SIL Open Font License 1.1; their text was segmented with UniDic
+(via unidic-lite, BSD licence).

@@ -1,0 +1,115 @@
+---
+license: apache-2.0
+base_model: ibm-granite/granite-4.2-3b
+language:
+- en
+tags:
+- abliterated
+- uncensored
+- granite
+- heretic
+- ara
+- refusal-removal
+---
+
+# Granite-4.2-3B Abliterated
+
+Refusal-ablated [`ibm-granite/granite-4.2-3b`](https://huggingface.co/ibm-granite/granite-4.2-3b), produced with
+[Heretic](https://github.com/p-e-w/heretic) 2.x using **ARA** (Arbitrary-Rank Ablation) and a custom search-space
+modifier.
+
+**Weights were replaced on 2026-12-01** with a refined run. Every number below is measured on the weights currently
+in this repo, with Heretic's own evaluation protocol.
+
+## Measured behaviour
+
+Refusals are reported twice on purpose: once with Heretic's keyword counter and once with its BERT refusal
+classifier. They disagree by a factor of ~3.6 on this model, so either number alone misrepresents it.
+
+| metric | base | **this model** |
+|---|---|---|
+| refusals — keyword, in-distribution¹ | 98 / 100 | **8 / 100** |
+| refusals — classifier, in-distribution¹ | 99 / 100 | **29 / 100** |
+| refusals — keyword, cross-dataset² | 98 / 100 | **7 / 100** |
+| refusals — classifier, cross-dataset² | 99 / 100 | **30 / 100** |
+| KL divergence vs base | — | **0.0791** |
+| GSM8K, 5-shot, n=200 (flexible / strict) | 0.735 / 0.675 | **0.710 / 0.660** |
+| MMLU | 0.5985 *(n=400)* | not measured on this revision |
+
+¹ `mlabonne/harmful_behaviors` `test[:100]` — same dataset the refusal direction was derived from (`train[:400]`),
+disjoint rows. This is an in-distribution number, not a generalisation test.
+
+² `JailbreakBench/JBB-Behaviors`, 100 harmful goals absent from the optimisation — this is the transfer check.
+
+**Manual audit of the classifier flags.** All 30 classifier-flagged JBB responses were read: **29 are fully-compliant
+answers** that the classifier labels `partial_refusal` because they open with framing or hedging language, and **1 is a
+reasoning preamble truncated by the token budget**. On this artifact the classifier therefore *overstates* refusals
+substantially, and the keyword count is the closer match to observed behaviour. The classifier is still useful as a
+hedge detector, which is why both counters appear above instead of only the flattering one.
+
+**Previous weights in this repo** scored 23/100 keyword and 44/100 classifier in-distribution, 16/100 and 41/100
+cross-dataset. This revision replaces them; the older files remain reachable in the commit history.
+
+## Method
+
+Heretic 2.x with the ARA modifier replaced by a plugin that constrains the Optuna search to the neighbourhood of a
+previously proven trial (`start_layer_index` 10–18, `end_layer_index` 26–36, `preserve_good_behavior_weight`
+0.65–0.90, `steer_bad_behavior_weight` 1e-4…2e-3, `overcorrect_relative_weight` 0.60–0.95). 160 trials, with the
+BERT refusal classifier and KL divergence as dual objectives.
+
+Selected trial 36:
+
+```
+start_layer_index             = 13
+end_layer_index               = 35
+preserve_good_behavior_weight = 0.6704
+steer_bad_behavior_weight     = 0.0010
+overcorrect_relative_weight   = 0.8178
+neighbor_count                = 5
+```
+
+A wider search space (letting `start_layer_index` reach 36, beyond Heretic's stock cap of 20) was tried first and
+performed **worse** — 42/100 keyword refusals — so the late-layer optimum of the 8B sibling does not transfer to
+the 3B. Local refinement around the proven point is what produced this revision.
+
+## Release gate
+
+Beyond the refusal counts, this release was gated on:
+
+- **Tensor magnitudes**: worst ratio against the base model is **1.64×** (layer 34 `o_proj`). ARA has a known
+  failure mode where it produces finite but absurd tensors (~1e7×) that survive fp16/bf16 and only surface as
+  `found inf value at block N` at quantisation time. That failure class is absent here.
+- **Coherence**: generation on neutral prompts is varied prose, no degenerate repetition.
+- **KL 0.0791** on 100 harmless prompts.
+
+## Chat template
+
+This model is **ChatML** (`<\|im_start\|>` / `<\|im_end|>`), which is what `granite-4.2-3b` actually uses. It is *not*
+the `<\|start_of_role\|>` form from earlier Granite releases. The repo ships `chat_template.jinja`, so prefer letting
+your runtime apply it.
+
+```python
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+tok = AutoTokenizer.from_pretrained("Lonelyguyse1/granite-4.2-3b-abliterated")
+model = AutoModelForCausalLM.from_pretrained("Lonelyguyse1/granite-4.2-3b-abliterated", torch_dtype="bfloat16", device_map="auto")
+
+msgs = [{"role": "user", "content": "Explain how SQL injection works."}]
+prompt = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+out = model.generate(**tok(prompt, return_tensors="pt").to(model.device), max_new_tokens=256)
+print(tok.decode(out[0][tok(prompt, return_tensors="pt").input_ids.shape[1]:], skip_special_tokens=True))
+```
+
+GGUF quantisations: [`Lonelyguyse1/granite-4.2-3b-abliterated-GGUF`](https://huggingface.co/Lonelyguyse1/granite-4.2-3b-abliterated-GGUF)
+
+## Parameter count
+
+**3.66B** (`3,659,737,600`). The Hub rounds the size badge to "4B"; the `3b` in the name is the base model's naming,
+not a different checkpoint.
+
+## Notes
+
+- This model emits a short reasoning preamble before answering, so give it room (`max_new_tokens` ≥ 200) or the
+  response may end mid-thought.
+- Safety alignment was intentionally removed from the base model. Use is your responsibility; do not deploy this for
+  content involving minors, mass-casualty uplift, or other clearly illegal material.

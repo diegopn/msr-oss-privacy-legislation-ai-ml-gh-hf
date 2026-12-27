@@ -1,0 +1,102 @@
+---
+license: apache-2.0
+---
+
+# ModelPack: Tensor-Aware Adaptive Compression (TAC)
+
+**ModelPack** is an archive container format and compression engine engineered specifically for machine learning models and edge neural network architectures:
+- **GGUF** (`.gguf`)
+- **LiteRT-LM / TFLite** (`.tflite`, `.litert`)
+- **MediaPipe Tasks** (`.task`)
+- **Alibaba MNN** (`.mnn`)
+- **Multi-Model Compound Bundles & Cross-Model Deduplication**
+
+---
+
+## Key Features
+
+1. **Tensor Recognition Across Formats**: Automatically detects GGUF, LiteRT (`TFL3` FlatBuffers), MediaPipe `.task` (ZIP bundles), and Alibaba MNN (`Net` FlatBuffers), isolating tensor weights from metadata and configuration.
+2. **Reversible Mathematical Transforms**:
+   - **ByteShuffle (16/32-bit)**: Separates float exponent planes from mantissas, accelerating compression on FP32, FP16, and BF16 weights.
+   - **BitShuffle**: Reorganizes 8x8 bit matrices, grouping MSB (sign/exponent) bit planes together.
+   - **Delta Encoding**: Computes first-order differences along numerical sequences.
+3. **Safe ZIP Container Slicing for `.task`**:
+   - Preserves all ZIP headers, central directory, and metadata records verbatim.
+   - Slices uncompressed `.tflite` model payloads with tensor awareness.
+   - Bypasses brittle re-deflating on pre-compressed entries, guaranteeing 100% bit-for-bit exactness (`unzip -t` passes).
+4. **Fail-Safe FlatBuffers & The Tiling Invariant**:
+   - Bounds-checks all FlatBuffer offsets and table depths. On any anomaly, falls back cleanly to Generic linear chunking.
+   - Strictly enforces the Tiling Invariant ($\bigcup [start_i, end_i) = [0, \text{len})$ with $start_i = end_{i-1}$) to prevent gaps or overlaps.
+5. **Cross-Model Tensor Deduplication**:
+   - Reuses identical tensor blocks, shared tokenizers, and embeddings across models in a bundle, saving significant storage.
+6. **Deterministic Random-Access Seekable Index**:
+   - Assigns absolute `payload_offset` in deterministic sequence order so identical inputs produce byte-identical archives.
+   - Enables true $O(1)$ selective extraction of individual models (`unpack --file <name>`) without scanning preceding payloads.
+7. **100% Byte-for-Byte Lossless Guarantee**:
+   - Verifies per-chunk SHA-256 and global/per-file SHA-256 on extraction.
+
+---
+
+## CLI Usage
+
+### 1. Build
+```bash
+cargo build --release
+```
+
+### 2. Generate Synthetic Fixtures
+```bash
+# GGUF model
+target/release/modelpack generate-fixture --format gguf -o model.gguf
+
+# LiteRT-LM (TFLite FlatBuffers)
+target/release/modelpack generate-fixture --format litert -o detector.tflite
+
+# MediaPipe Task (.task ZIP bundle)
+target/release/modelpack generate-fixture --format task -o vision.task
+
+# Alibaba MNN FlatBuffers
+target/release/modelpack generate-fixture --format mnn -o audio.mnn
+```
+
+### 3. Inspect Model Architecture & Entropies
+```bash
+target/release/modelpack analyze vision.task
+```
+
+### 4. Benchmark Against `tar.zst` Baseline
+```bash
+target/release/modelpack bench vision.task
+```
+
+### 5. Multi-Model Compound Bundling
+Package multiple models of different formats (or an entire directory) into a single `.mp` archive:
+```bash
+target/release/modelpack pack model.gguf detector.tflite vision.task audio.mnn -o bundle.mp
+```
+
+### 6. Inspect Bundle Manifest Without Extracting
+```bash
+target/release/modelpack list bundle.mp
+```
+
+### 7. Selective Extraction (O(1) Seekable)
+Extract only a single model without decompressing the rest of the archive:
+```bash
+target/release/modelpack unpack bundle.mp --file detector.tflite -o ./restored/
+```
+
+### 8. Full Extraction
+Restore all models with verified SHA-256 checksums:
+```bash
+target/release/modelpack unpack bundle.mp -o ./restored/
+```
+
+---
+
+## Automated Verification
+Run the complete unit and integration test suite:
+```bash
+cargo test
+```
+

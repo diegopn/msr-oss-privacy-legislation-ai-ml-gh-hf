@@ -1,0 +1,57 @@
+---
+license: apache-2.0
+base_model:
+- kelsey1337/DaisyRose-27B-Heretic-v2
+- RadixArk/DaisyRose-27B
+tags:
+- gguf
+- mtp
+- speculative-decoding
+- heretic
+- abliterated
+- qwen3.8
+- daisyrose
+---
+
+# DaisyRose-27B-Heretic-v2-MTP-GGUF
+
+GGUF builds of [kelsey1337/DaisyRose-27B-Heretic-v2](https://huggingface.co/kelsey1337/DaisyRose-27B-Heretic-v2) with the **MTP (multi-token prediction) head restored**, so llama.cpp self-speculative decoding works again.
+
+## What happened to the MTP head
+
+Heretic's save path dropped all `mtp.*` tensors when the abliterated checkpoint was written: the published Heretic v2 weights contain 1,184 tensors and no MTP head, even though the model's config still declares `mtp_num_hidden_layers: 1`. Every GGUF converted from that checkpoint inherited the loss, so `--spec-type draft-mtp` had no draft head to run.
+
+## The fix
+
+The 15 `mtp.*` tensors were copied back, unmodified, from the stock [RadixArk/DaisyRose-27B](https://huggingface.co/RadixArk/DaisyRose-27B) checkpoint into the Heretic v2 checkpoint (merged checkpoint: 1,199 tensors, name-set identical to stock). The MTP head was never ablated — Heretic only ever modified the trunk — so the restored tensors are exactly the stock head, byte for byte. The merged checkpoint was then converted with llama.cpp: the main model is converted from a text-only rebuild (the VL converter path drops MTP), and the vision projector is provided separately as mmproj.
+
+The restored safetensors checkpoint is published at [kelsey1337/DaisyRose-27B-Heretic-v2-MTP](https://huggingface.co/kelsey1337/DaisyRose-27B-Heretic-v2-MTP).
+
+## Files
+
+| File | Quant | Size |
+|---|---|---|
+| DaisyRose-27B-Heretic-v2-MTP-BF16.gguf | BF16 | 54.7 GB |
+| DaisyRose-27B-Heretic-v2-MTP-Q8_0.gguf | Q8_0 | 29.0 GB |
+| DaisyRose-27B-Heretic-v2-MTP-Q6_K.gguf | Q6_K | 22.4 GB |
+| DaisyRose-27B-Heretic-v2-MTP-Q5_K_M.gguf | Q5_K_M | 19.6 GB |
+| DaisyRose-27B-Heretic-v2-MTP-Q4_K_M.gguf | Q4_K_M | 17.0 GB |
+| DaisyRose-27B-Heretic-v2-MTP-IQ4_NL.gguf | IQ4_NL | 16.3 GB |
+| DaisyRose-27B-Heretic-v2-MTP-IQ4_XS.gguf | IQ4_XS | 15.7 GB |
+| mmproj-DaisyRose-27B-Heretic-v2-f16.gguf | F16 projector | 0.93 GB |
+
+All quants contain the MTP layer as block 64 (`blk.64.*`, including the four `blk.64.nextn.*` tensors). Quants were produced from the BF16 master with `llama-quantize` without an importance matrix.
+
+## Usage (llama.cpp)
+
+```bash
+llama-cli -m DaisyRose-27B-Heretic-v2-MTP-Q4_K_M.gguf --spec-type draft-mtp -p "Hello"
+llama-server -m DaisyRose-27B-Heretic-v2-MTP-Q4_K_M.gguf --spec-type draft-mtp
+# vision: add --mmproj mmproj-DaisyRose-27B-Heretic-v2-f16.gguf
+```
+
+Verified: `llama-cli` loads the Q4_K_M build with `--spec-type draft-mtp`, logs `creating MTP draft context` / `speculative decoding context initialized`, and the MTP head drafts tokens during generation.
+
+## License
+
+Apache-2.0, as the base models.

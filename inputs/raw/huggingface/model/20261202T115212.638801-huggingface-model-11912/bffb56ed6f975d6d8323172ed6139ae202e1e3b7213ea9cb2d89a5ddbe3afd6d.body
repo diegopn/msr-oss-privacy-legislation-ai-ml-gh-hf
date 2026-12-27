@@ -1,0 +1,123 @@
+---
+license: apache-2.0
+base_model: thinkingmachines/Inkling-2-Mini
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+tags:
+- atlas-ingine
+- inkling-2
+- moe
+- exl3
+- quantization
+- long-context
+- 1m-context
+- kv-q4
+- cuda
+- vision
+- speculative-decoding
+- verified-ledger
+---
+
+# Inkling-2-Mini — `atlas-exl3-9g` (262K in `11.64 GiB` · 1M Context in `18.62 GiB`)
+
+> Part of the [**Atlas 3D Inkling-2-Mini Collection (6 GB to 96 GB)**](https://huggingface.co/collections/Atlas3D/inkling-2-mini-atlas-3d-6-gb-to-96-gb-6b054702b9c8001bb2b06675).
+
+## What Is This?
+
+Our smallest, longest-context checkpoint of [`thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (26.07B looped Mixture-of-Experts) for [**`Atlas3DSS/atlas-ingine`**](https://github.com/Atlas3DSS/atlas-ingine) (requires branch **`feat/kvq4-elastic-9g`** @ `61bfecd` or newer). It combines **native EXL3/Escha sub-3-bit MoE weights** + **Q4_0 embeddings** + **`--kv-q4` global 4-bit KV cache**, while keeping **Vision** and **DSpark MTP speculative drafting** cleanly separated into optional files.
+
+### Exact Component Breakdown on Disk
+- `model-00001-of-00002.safetensors` — **`10.08 GB`** (`9.39 GiB`): **Text LLM only** (`8.89 GB` backbone + `1.19 GB` embeddings/lm_head)
+- `model-00002-of-00002.safetensors` — **`0.64 GB`** (`0.59 GiB`): **Vision encoder** (`model.visual.*`)
+- `mtp.safetensors` — **`0.64 GB`** (`0.59 GiB`): **DSpark MTP speculative drafter**
+- **Full repository download (text + vision + MTP + tokenizer):** **`11.38 GB`**
+
+### Verified VRAM, Speed & 1,048,576-Token (1M) Context Results
+All numbers below were measured on real local GPUs (`feat/kvq4-elastic-9g`, `48/48` `kernels_bitlock` PASS):
+- **262,144-token full window on RTX 3090 (24 GB):** **`11.64 GiB`** VRAM (`--kv-q4 --dense-fp8`, drafting off) at **`112 tok/s`** code / `113–115` chat (`160 tok/s` code with `--spec`, `13.3–14.5 GB`).
+- **262,144-token full window on RTX PRO 6000 Blackwell:** **`394.7` code / `368.5` chat tok/s** with `--spec` (`100` tok/s no-spec).
+- **1,048,576-token (1M) resident context on a single 24 GB RTX 3090 (`--max-ctx 1048576 --kv-q4 --dense-fp8 --prefill-chunk 2048`):**
+  - **VRAM:** **`17.70 GiB` runtime (`18.62 GiB` with prefiller; `9.00 GiB` Q4_0 full KV + `160 MiB` SWA; `4.67 GiB` FREE on 24 GB 3090!)**
+  - **262K:** `1,168.4 tok/s` prefill | `64.41 tok/s` decode | **Needle-in-a-Haystack `3/3` PASS**
+  - **512K:** `925.5 tok/s` prefill | `45.15 tok/s` decode | **Needle-in-a-Haystack `3/3` PASS**
+  - **1,000,000:** **`673.2 tok/s`** prefill (`1,485s`) | **`29.23 tok/s`** decode | **Needle-in-a-Haystack `3/3` PASS** (`10% / 50% / 90%`)
+  - **Total zero-shot needle recall:** **`9/9` (`100%`)** across two RTX 3090 runs (`job-1123224451-482187` & `job-1123232718-0b039a`, receipt `att-1369b2d1`).
+
+## Which Pack Should I Pick for My GPU?
+
+Browse the full [**Atlas 3D Inkling-2-Mini Collection (6 GB to 96 GB)**](https://huggingface.co/collections/Atlas3D/inkling-2-mini-atlas-3d-6-gb-to-96-gb-6b054702b9c8001bb2b06675). Every repository runs [`thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (26.07B looped MoE), compressed with **loop-tiered Elastic quantization** so the 3×-looped reasoning core and output tail keep higher precision than single-pass prelude blocks:
+
+| Repository | Engine / Branch | Full Download (Text + DSpark MTP + Vision) | Text-Only / Text+MTP | Best Fit GPU & Measured Context |
+|---|---|---:|---:|---|
+| [**`Atlas3D/Inkling-2-Mini-atlas-exl3-9g-ingine`**](https://huggingface.co/Atlas3D/Inkling-2-Mini-atlas-exl3-9g-ingine) | `atlas-ingine` (`feat/kvq4-elastic-9g`) | **`11.38 GB`** (`10.08` text + `0.64` MTP + `0.64` vision) | `10.08 GB` / `10.72 GB` | **12 GB–24 GB GPUs & 1M context:** `262K` ctx in **`11.64 GiB`** VRAM (`112 tok/s` no-spec on 3090); **1,048,576 (1M) resident ctx** in **`18.62 GiB`** VRAM on RTX 3090 (`29.23 tok/s`, `9/9` needles) |
+| [**`Atlas3D/Inkling-2-Mini-atlas-10g-ingine`**](https://huggingface.co/Atlas3D/Inkling-2-Mini-atlas-10g-ingine) | `atlas-ingine` (`main` / `feat/atlas-6g-homology`) | **`12.01 GB`** (incl. vision + MTP) | ~`10.7 GB` / ~`11.4 GB` | **6 GB–16 GB & 2016–2018 GPUs:** `14.33 GB` @ 64K on 3090 (`145.6/196.1 tok/s`); runs on **2016 P100, T4, 3090, Blackwell**; **`5.90 GB` VRAM** (`34.7/31.5 tok/s`) with `--atlas-6g` |
+| [**`Atlas3D/Inkling-2-Mini-atlas-12g-ingine`**](https://huggingface.co/Atlas3D/Inkling-2-Mini-atlas-12g-ingine) | `atlas-ingine` (`main`) | **`14.05 GB`** (incl. vision + MTP) | ~`12.8 GB` / ~`13.4 GB` | **16 GB–24 GB GPUs (higher MoE precision):** `16.36 GB` @ 64K on RTX 4090 (`236.7/278.3 tok/s`, `7,031` prefill; `128K` ctx in `17.78 GB`), `411/520 tok/s` on PRO 6000 |
+| [**`Atlas3D/Inkling-2-Mini-Atlas-Elastic-GGUF`**](https://huggingface.co/Atlas3D/Inkling-2-Mini-Atlas-Elastic-GGUF) | `llama.cpp` / Atlas Engine v7 | `7.90–12.60 GiB` (single `.gguf`, text-only) | `7.90–12.60 GiB` | **Standard `llama.cpp` / GGUF users:** clean-room BF16 imatrix GGUFs from 8G (`7.90 GiB`, fits 12 GB @ 64K) to 12G (`12.60 GiB`) |
+
+> **Need an even smaller download?** `tools/quantize_elastic_ingine.py` (`main`) and `tools/convert_kintsugi_exl3.py` (`feat/kvq4-elastic-9g`) support `--no-vision` (`-0.64 GB`), `--no-mtp` (`-0.64 GB`), and `--text-only` (`-1.27 GB`).
+
+
+## How to Use (Quick Start)
+
+### 1. Download this checkpoint
+```bash
+hf download Atlas3D/Inkling-2-Mini-atlas-exl3-9g-ingine --local-dir ./Inkling-2-Mini-atlas-exl3-9g
+```
+
+### 2. Build `atlas-ingine` from branch `feat/kvq4-elastic-9g`
+```bash
+git clone -b feat/kvq4-elastic-9g https://github.com/Atlas3DSS/atlas-ingine
+cd atlas-ingine
+cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CUDA_ARCHITECTURES="86;89;120a" -DINGINE_BUILD_APPS=ON
+cmake --build native/build --target ingine-serve ingine-bench -j
+```
+
+### 3. Run 262K in `<12 GiB` VRAM — or 1,048,576 (1M) tokens on a 24 GB card!
+```bash
+# 262K context in 11.64 GiB VRAM (text-only, drafting off):
+./native/build/apps/serve/ingine-serve \
+  --engine --model-dir ./Inkling-2-Mini-atlas-exl3-9g \
+  --host 127.0.0.1 --port 8003 \
+  --max-ctx 262144 --dense-fp8 --kv-q4 --no-vision --park-mb 0
+
+# Full 1,048,576 (1M) resident context on a 24 GB RTX 3090/4090 (18.62 GiB VRAM):
+./native/build/apps/serve/ingine-serve \
+  --engine --model-dir ./Inkling-2-Mini-atlas-exl3-9g \
+  --host 127.0.0.1 --port 8003 \
+  --max-ctx 1048576 --dense-fp8 --kv-q4 --prefill-chunk 2048 --no-vision --park-mb 0
+```
+*(Add `--spec --spec-threshold 0.8` for ~3.5–4× faster decode on `<=65,536` context; omit `--no-vision` to enable image inputs.)*
+
+## Honest Multi-Engine Comparison (Measured vs Published)
+
+We compare against every Inkling-2-Mini runtime with verified records — **upstream `satellitedown/ingine`**, **Project Maya**, **StrataEngine**, and **Kintsugi** — labeling hardware, settings, and where other engines currently lead:
+
+- **Download size (apples-to-apples, no size win claimed):**
+  - **Text alone:** Kintsugi 12G `9.07 GB` | `atlas-exl3-9g` `10.08 GB` | Strata SQ-10 not offered without drafter
+  - **Text + DSpark drafter:** Strata SQ-10 `10.47 GB` | `atlas-exl3-9g` `10.72 GB`
+  - **Text + DSpark drafter + Vision:** Strata SQ-10 `11.11 GB` | `atlas-exl3-9g` `11.38 GB`
+- **RTX 3090 (24 GB, 2020):** `atlas-ingine` native `155` chat / `213` code / `2,980` 64K prefill (`atlas-10g` `145.6/196.1/3,012`) vs Project Maya v1.1.73 `131` / `162–207` / `2,387` (`ingine` does not run on 3090; Strata has no 3090 row). Against Kintsugi v1.0.1 measured on our 3090 at 262K: `atlas-exl3-9g` `160` code (`112` no-spec) vs Kintsugi `68` tok/s.
+- **Blackwell (`RTX PRO 6000` / `RTX 5090`, 2025):** `atlas-10g` `411` chat / `554` code / `11,806` 64K prefill on PRO 6000 vs upstream `ingine` `487` chat / `554` code / `9,600` prefill (5090, native 20.2 GB file) and Strata `177–250` chat / `8,722` 2K prefill (5090, thinking off). Against Kintsugi measured on PRO 6000 at 262K: `atlas-exl3-9g` `395` code (`100` no-spec) vs Kintsugi `89` tok/s; Kintsugi leads low-memory `--prefill-chunk 512` ~68K prefill (`4,895` vs `3,777` tok/s).
+- **2016–2018 NVIDIA cards:** `atlas-ingine` runs on Tesla P100 (`sm_60`, `20–23` tok/s @ 16K), V100 (`sm_70`, `60–72` tok/s), T4 (`sm_75`, `24–25` tok/s), and Quadro RTX 6000 (`sm_75`, `48–64` tok/s). Strata's published table (thinking off) reports higher P100 decode (`35.0` tok/s) and V100 short-prompt prefill (`2,287` tok/s vs our `718` at 64K).
+- **Features built into `atlas-ingine`:** Token-level constrained JSON / `json_schema` decoding, automatic tool-call banning when `tools` is absent, built-in Vision + DSpark speculative decoding, and a standalone SQLite **Verified Ledger** SDK (`ledger/`).
+
+## Pair With Omni by Atlas (Video, Audio, Image & Music Plato's Keys)
+
+Use this **Inkling-2-Mini** Brain directly to drive external generators via tiny Apache-2.0 **Plato's Keys** (no `27–45 GB` diffusion text encoder in VRAM; zero weights inside this checkpoint directory are altered).
+
+- **Omni by Atlas Quick Start:** [Omni by Atlas HF Collection](https://huggingface.co/collections/Atlas3D/omni-by-atlas-6b09daccd0f65e23233163b3)
+- **Matching Key Repo:** [`Atlas3D/Inkling-2-Mini-Omni-Platos-Keys`](https://huggingface.co/Atlas3D/Inkling-2-Mini-Omni-Platos-Keys) *(MiniMax-H3 Video+Audio & Image, FLUX.2 / FLUX.1, Krea-2, YuE2 Music, Qwen-Image, Z-Image, MOSS-Image, P-Image-OSS)*
+
+```bash
+# Pair this Brain + ONLY the Plato's Key for your chosen target (example: MiniMax-H3; swap for flux2_dev/*, krea_2/*, yue2_music/*, z_image_turbo/*, etc.)
+hf download Atlas3D/Inkling-2-Mini-atlas-exl3-9g-ingine --local-dir ./Inkling-2-Mini-atlas-exl3-9g-ingine
+hf download Atlas3D/Inkling-2-Mini-Omni-Platos-Keys --include "minimax_h3/*" --local-dir ./platos_keys
+```
+
+## Credits & License
+
+- **Base model:** [`thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (Apache-2.0)
+- **Inference engine:** [`Atlas3DSS/atlas-ingine`](https://github.com/Atlas3DSS/atlas-ingine) (Apache-2.0), forked from [`satellitedown/ingine`](https://github.com/satellitedown/inkling-2-mini-abliterated-ingine) (Apache-2.0). Original non-abliterated weights are served by default (optional abliteration patch excluded from this repository).
+- **External baselines cited:** Project Maya (MIT), StrataEngine (MIT), Kintsugi, and `llama.cpp` (MIT).
+

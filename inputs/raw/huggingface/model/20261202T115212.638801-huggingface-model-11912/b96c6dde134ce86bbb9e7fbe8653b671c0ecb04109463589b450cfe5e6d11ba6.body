@@ -1,0 +1,127 @@
+---
+license: apache-2.0
+base_model:
+  - incoai/Inkling-2-Mini-DFlash2
+base_model_relation: quantized
+tags:
+  - dflash2
+  - speculative-decoding
+  - draft-model
+  - exl3
+  - rexl3
+---
+
+# Inkling-2-Mini-DFlash2, EXL3 4.0 bpw (REXL3)
+
+This is a quantized copy of [`incoai/Inkling-2-Mini-DFlash2`](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2). That model is the DFlash 2 block-diffusion draft model by **Inco AI** for [`thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini).
+
+It is not a standalone language model. It drafts tokens from the target's hidden states, and the target verifies them. Under exact verification a draft changes only how many tokens each verify step commits, never which tokens.
+
+Source: revision `4f9088ea66c21f2b99ed657d1941c306b03e84d2`.
+
+## Licence and attribution
+
+- **Licence.** Inco AI releases the original model under the **Apache License 2.0**. This derivative is distributed under the same licence; see `LICENSE`.
+- **Changes made by the REXL3 project** (Apache-2.0 §4b notice):
+  - The 36 linear layers were re-encoded to EXL3 (mul1 trellis codebook, 4.0 bits per weight) with the REXL3 quantizer, uncalibrated (identity input Hessian). The layers are `fc` and the q/k/v/o/gate/up/down projections of the 5 layers.
+  - The norms are kept in bf16. The dynamic-convolution tensors and the candidate selector (23 tensors) are cast to fp16; 38 of about 116.9M values were bf16 subnormals and became 0.
+  - The two selector codebooks are stored as `candidate_selector.{predecessor,successor}_codebook.weight` (the original names them without `.weight`).
+  - Nothing was retrained.
+- **Please cite the original work:**
+  - Inco AI, *DFlash 2: Keep Drafting Parallel* (2026), https://inco.ai/blog/dflash2/
+  - Chen, Liang, Liu, *DFlash: Block Diffusion for Flash Speculative Decoding*, ICML 2026.
+
+## Format
+
+The pack stores EXL3 groups (`.trellis`, `.suh`, `.svh`, `.mul1`) in the layout read by the DFlash2 draft loader of [REXL3](https://github.com/REXL3/REXL3). It does not load in upstream SGLang or transformers.
+
+It is 423 MB; most of that is the two 201,024 x 256 selector codebooks.
+
+## Serving it with REXL3
+
+```bash
+rexl3-serve --model <Inkling-2-Mini EXL3 pack> --draft <this folder> --spec auto --max-model-len 262144
+```
+
+- `--draft` replaces the target pack's own DSpark/MTP sidecar as the drafter.
+- The engine's per-depth planner decides how many drafts each round verifies, from round costs it times at boot.
+- **Status.** Inkling-2-Mini support with this draft is in REXL3's development branch and is not in a released REXL3 version yet.
+
+## What was measured
+
+Everything was measured by REXL3 on 2026-11-24 on one NVIDIA GB10 (DGX Spark).
+
+- **Target.** REXL3's own EXL3 quantization of [`Blackfrost-AI/Inkling-2-Mini-Derisked`](https://huggingface.co/Blackfrost-AI/Inkling-2-Mini-Derisked), a release candidate called rc-v2. It is not published, and it ran with `--allow-unvalidated-pack`.
+- **The draft was trained against the base Inkling-2-Mini, not the Derisked fine-tune.** These figures are for the Derisked target.
+- **Not measured yet:** the base Inkling-2-Mini target and longer replies.
+
+**Method.**
+- Server: one slot, a 262,144-token window, prefix cache off, `--spec auto` against `--spec none` (serial), same binary.
+- Requests: greedy (temperature 0), reasoning effort low, 256 max new tokens, one run per cell. The 8K reply stopped at 246 tokens.
+- Prompts:
+  - "36" is a 36-token chat prompt: "Explain in a few paragraphs how a refrigerator moves heat from inside to outside, step by step."
+  - "2.4K", "8K" and "32K" are a long text followed by "Summarize the text above in two sentences.". The text is English Wikipedia-style prose for 2.4K and 8K, and the opening of *The Brothers Karamazov* for 32K. The prompts are 2,425 / 8,025 / 32,025 tokens.
+- Decode tok/s = (completion tokens - 1) / (time from first to last token).
+- **Every reply was byte-identical** (text MD5) between serial and drafted runs.
+
+| Prompt tokens | Serial tok/s | With this draft tok/s | Speedup |
+|---|---|---|---|
+| 36 | 44.61 | 59.72 | 1.34x |
+| 2,425 | 43.63 | 68.60 | 1.57x |
+| 8,025 | 42.30 | 53.92 | 1.27x |
+| 32,025 | 35.99 | 52.93 | 1.47x |
+| 128,024 | 22.97 | 34.48 | 1.50x |
+| 261,025 | 15.36 | 25.74 | 1.68x |
+| 261,029 | 15.40 | 29.42 | 1.91x |
+
+The 128K prompt is a long text followed by "Summarize the text above in two sentences.". The two 261K prompts are long texts close to the 262,144-token window (one-off exactness prompts); they ran in the exactness matrix below.
+
+**Accepted drafts per verify round** (accepted / rounds, same runs; add 1 for tokens per round):
+
+| Prompt tokens | Accepted per round |
+|---|---|
+| 36 | 1.77 (163 / 92) |
+| 2,425 | 2.45 (181 / 74) |
+| 8,025 | 1.80 (158 / 88) |
+| 32,025 | 1.93 (168 / 87) |
+
+**Acceptance by draft position.** This is the share of rounds that reached a position (every earlier draft accepted) whose draft at that position was also accepted. The figures pool the 36 / 2.4K / 8K runs above; the planner drafts fewer positions in some rounds.
+
+| Position | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|
+| Accepted / reached | 191/254 (0.75) | 135/191 (0.71) | 87/135 (0.64) | 40/59 (0.68) | 24/34 (0.71) | 18/23 (0.78) | 7/7 |
+
+One draft round, timed at boot: 3.0 ms. These are single runs of short replies; treat them as indicative.
+
+**Sampled decoding (T > 0).**
+- Same server and prompts, 1 slot.
+- Temperature 1.0 for 36 / 2.4K / 32K and 0.7 for 8K; top-p 1.0, top-k off; a fixed seed per request; one run each.
+- The draft's walk draws with the target's own keyed sampler. Every reply was byte-identical (text MD5) to the serial run with the same seed.
+
+| Prompt tokens | Temperature | Serial tok/s | With this draft tok/s | Speedup |
+|---|---|---|---|---|
+| 36 | 1.0 | 44.25 | 58.66 | 1.33x |
+| 2,425 | 1.0 | 43.84 | 55.93 | 1.28x |
+| 8,025 | 0.7 | 41.58 | 57.08 | 1.37x |
+| 32,025 | 1.0 | 35.89 | 46.14 | 1.29x |
+
+Sampled acceptance by position (pooled over the four runs): 251/352 (0.71), 166/251 (0.66), 100/165 (0.61), 45/62 (0.73), 21/39 (0.54), 15/21 (0.71).
+
+**Exactness at the full window** (262,144 tokens, this draft, greedy, 256 tokens). Each case gave the same reply bytes as a serial run with the prefix cache off:
+- a cold 261,025-token prompt;
+- the same prompt again from the prefix cache (261,009 tokens cached, 0.40 s to first token);
+- a 261,029-token prompt that hits that cache with a short tail;
+- a 200,025-token prompt, then the 261,025 prompt hitting it with a 61K tail;
+- `--prefill-chunk 300`;
+- drafted vs serial.
+
+**Several streams (4 slots x 262,144, prefix cache on).**
+- Four concurrent requests (36, 2.4K and 8K greedy, 36 sampled; up to 384 tokens) each gave the same reply bytes as alone.
+- While more than one stream decodes, REXL3 batches them into one pass and does not draft. Aggregate decode over the overlap was 86.8 tok/s with the draft loaded vs 87.2 without (one run each).
+- On the same 4-slot server, one stream alone drafts as above (36: 60.98 tok/s, 2.4K: 72.68, 8K: 52.78).
+
+**Encoding error.** Relative Frobenius error per linear layer is 0.0667 to 0.0672 (23.45 to 23.52 dB SQNR). On synthetic heavy-tailed inputs the output error is 0.066 to 0.068.
+
+| File | Size | SHA-256 (first 16) |
+|---|---|---|
+| `model.safetensors` | 423,364,376 bytes | `53d6fcbec881e0b7` |

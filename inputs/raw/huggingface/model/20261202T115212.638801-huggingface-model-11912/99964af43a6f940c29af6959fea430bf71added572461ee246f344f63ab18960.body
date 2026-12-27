@@ -1,0 +1,95 @@
+---
+license: apache-2.0
+base_model: migtissera/Tess-4.5-26B-A3B
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+language:
+- en
+tags:
+- tess
+- agentic
+- coding
+- reasoning
+- tool-use
+- inkling2
+- inkling2-loop
+- moe
+- nvfp4
+- gguf
+- llama.cpp
+---
+
+<video src="https://huggingface.co/migtissera/Tess-4.5-26B-A3B-GGUF/resolve/main/assets/tess-4.5-26b-a3b-launch-web.mp4" poster="https://huggingface.co/migtissera/Tess-4.5-26B-A3B-GGUF/resolve/main/assets/poster.jpg" controls autoplay muted loop playsinline width="100%"></video>
+
+# Tess-4.5-26B-A3B-GGUF
+
+## Light, and brilliant.
+
+**November 2026** · [Continuity Research](https://continuityresearch.ai/tess-4-5/) · [Tess-4.5-26B-A3B](https://huggingface.co/migtissera/Tess-4.5-26B-A3B) · [Tess-4.5-594B-A17B](https://huggingface.co/migtissera/Tess-4.5-594B-A17B) · [Tess-4.5-27B](https://huggingface.co/migtissera/Tess-4.5-27B) · [@migtissera on X](https://x.com/migtissera)
+
+**82.4% on SWE-Bench Pro v2 Hard · 67.2% on LongBench v2 at 1M context · 3.4B active parameters · 17.6 GB · runs on your machine · Apache 2.0**
+
+[Tess-4.5-26B-A3B](https://huggingface.co/migtissera/Tess-4.5-26B-A3B) on your own machine. This is the native NVFP4 GGUF for `llama.cpp`: 17.6 GB, for Apple Silicon with 32 GB+ of unified memory or a 24 GB RTX 4090, with vision and a DSpark speculative-decoding draft alongside.
+
+Tess-4.5-26B-A3B is the full Tess-4.5 agentic-coding recipe on Thinking Machines' Inkling 2 Mini, a looped Mixture-of-Experts model with 26.4B parameters and 3.4B active per token. It reads the working directory and the tools it has actually been given, reasons before it acts, and keeps that reasoning across the turns of an agent loop.
+
+| **82.4%** | **67.2%** | **3.4B** | **17.6 GB** |
+|:---:|:---:|:---:|:---:|
+| SWE-Bench Pro v2 Hard (42/51), against 77.9% for the base.¹ | LongBench v2 at 1M context (338/503), against 66.9% for the base.¹ | Unique active parameters per token, of 26.4B total. | The whole model, native NVFP4, for `llama.cpp`. |
+
+---
+
+## Files
+
+| File | Size | What |
+|---|---:|---|
+| `Tess-4.5-Inkling-2-Mini-NVFP4.gguf` | 17.6 GB | The model: NVFP4 experts in layers 0–19 (the base checkpoint's own NVFP4 values, passed through), Q8_0 non-expert tensors, F32 loop controllers |
+| `mmproj-Tess-4.5-Inkling-2-Mini-BF16.gguf` | 642 MB | Vision projector, BF16 (optional) |
+| `dspark-Tess-4.5-Inkling-2-Mini-BF16.gguf` | 749 MB | DSpark draft for speculative decoding, BF16 (optional) |
+
+## Run it
+
+**Give Tess its bearings.** State the working directory in the system prompt and attach your real tool definitions. Tess reads the definitions and uses what is there; with no tools declared it answers in text.
+
+```text
+You are Tess, an agentic coding assistant that operates in the user's terminal.
+
+# Environment
+
+Working directory: /path/to/your/project
+```
+
+**llama.cpp (`llama-server`)**, with native NVFP4, the vision `mmproj` and DSpark speculative decoding:
+
+```bash
+llama-server \
+  -m Tess-4.5-Inkling-2-Mini-NVFP4.gguf \
+  -mm mmproj-Tess-4.5-Inkling-2-Mini-BF16.gguf \
+  --spec-type draft-dspark -md dspark-Tess-4.5-Inkling-2-Mini-BF16.gguf --spec-draft-n-max 7 \
+  -c 262144 -np 1 -fa on --jinja --reasoning-preserve \
+  --host 127.0.0.1 --port 8787
+```
+
+*(On a 24 GB GPU such as an RTX 4090, omit `-mm` and `-md` and add `-ctk q8_0 -ctv q8_0 -ngl 99 --fit off` to serve 256K context comfortably in ~23.3 GB VRAM.)*
+
+- Pass your actual tools in the `tools` field of the OpenAI-compatible API.
+- Use `reasoning_effort: "xhigh"` (or `"high"` for lower latency). Keep earlier-turn reasoning in the conversation in agent loops (`--reasoning-preserve`); the model was trained with it.
+- The model's window is 1,048,576 tokens; `-c` sets how much of it to allocate.
+
+For vLLM or SGLang on a single GPU, use the merged checkpoint: [Tess-4.5-26B-A3B](https://huggingface.co/migtissera/Tess-4.5-26B-A3B).
+
+## Capability, with control.
+
+An agent that can run commands can also run the wrong one. Tess is built to ask before destructive actions and to report failures plainly, but no model is a guarantee. Run it with permission prompts, in a sandbox, or in a container. The weights are open; the responsibility for how they are deployed is yours.
+
+---
+
+## Notes
+
+1. Measured on the merged [Tess-4.5-26B-A3B](https://huggingface.co/migtissera/Tess-4.5-26B-A3B) checkpoint at `reasoning_effort: "xhigh"`; base figures are from Thinking Machines' Inkling 2 Mini model card. The full results (BenchLocal, behaviour probes, held-out NLL) and methodology are on that card. This GGUF carries the same weights: the experts are the checkpoint's own NVFP4 values, and the non-expert tensors are stored as Q8_0.
+
+## Acknowledgments
+
+Tess-4.5-26B-A3B stands on [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini). Thank you to [Thinking Machines Lab](https://thinkingmachines.ai) for an exceptional open base model and for Tinker.
+
+Built by Migel Tissera at [Continuity Research](https://continuityresearch.ai/tess-4-5/). Follow [@migtissera](https://x.com/migtissera) on X for what Tess does next.

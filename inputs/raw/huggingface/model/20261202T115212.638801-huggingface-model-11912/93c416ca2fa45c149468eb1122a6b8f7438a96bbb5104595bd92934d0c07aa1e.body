@@ -1,0 +1,74 @@
+---
+license: agpl-3.0
+base_model: Xenova/yolov8n-pose
+pipeline_tag: keypoint-detection
+library_name: ultralytics
+tags:
+  - qai-hf-hackathon-2026
+  - pose-estimation
+  - yolov8
+  - physiotherapy
+  - onnx
+datasets:
+  - Voxel51/MPII_Human_Pose_Dataset
+---
+
+# Wathba YOLOv8n-pose, round 2
+
+Second fine-tuning round of YOLOv8n-pose for [Wathba](https://huggingface.co/spaces/JustViping/team-qh-005-wathba-app) ([project blog](https://huggingface.co/spaces/JustViping/wathba-blog)), a physiotherapy prototype built at the Qai × Hugging Face Hackathon in Doha, November 2026.
+
+The winning model is in `run-a/`: `best.pt`, `model.onnx` and `model_quantized.onnx`. Output `output0` has shape `[1, 56, 8400]`, the same as the model Wathba uses now. **Not a medical device. Not clinically validated.**
+
+## What changed from round 1
+
+Backbone unfrozen, 100 epochs, learning rate 0.0003 (round 1: frozen, 50 epochs, 0.0008). Two runs were compared:
+
+| Run | Training photos | Validation leg PCKh@0.5 |
+|---|---|---|
+| A (winner) | 1,264 exercise | 60.0% |
+| B | 1,264 exercise + 3,540 sports | 57.1% |
+| Original model | none | 47.4% |
+
+The winner was chosen on the 150 validation photos only. Neither training job could read the locked test photos. The winner was then tested once. The rule in `pass_rule.json` was committed before any training.
+
+## Results
+
+328 locked test photos of 436 people, from activity types held out of training.
+
+| Measure | Original | Round 1 | Round 2 |
+|---|---|---|---|
+| Hip, knee and ankle PCKh@0.5 | 51.1% | 55.9% | **60.3%** |
+| People found | 88.3% | 90.8% | 90.4% |
+| App-usable leg joints | 50.0% | 55.3% | 59.7% |
+| People found, quantized model | 85.6% | 90.4% | 89.7% |
+| Hip-to-ankle R² (297 people found by all three) | 0.848 | 0.822 | 0.883 |
+| Hip-to-ankle average error, head lengths | 0.42 | 0.39 | 0.34 |
+
+Against round 1, leg accuracy rose 4.4 points (95% interval +2.1 to +6.6). People found fell 0.5 points, inside the 1-point limit. Speed was 3% slower, inside the 10% limit. **It passed the rule on photos, but see the next section: it is not used in the app.**
+
+## Tested on Wathba's own footage: not used in the app
+
+Before integration, this model ran on 4 of the team's own squat videos (1,401 frames) in the app's real tracking engine. Share of frames with the person tracked:
+
+| Model | Normal tracking | YOLO only |
+|---|---|---|
+| Original | 99.0% | 98.9% |
+| Round 1 | 98.4% | 95.9% |
+| Round 2 (Run A) | 94.1% | 87.6% |
+| Run B | 92.9% | 83.5% |
+
+On the therapist videos, Run A lost the person in 21% to 28% of frames, against 0% to 2% for round 1. **Wathba keeps round 1.** This check covers 4 videos and measures whether the person was found, not joint accuracy. The cause is not yet known.
+
+## Limits
+
+- The test photos are general exercise photos. They are not ACL patients or rehabilitation footage.
+- The same 328 test photos were used in round 1, so they have now been used twice. They were never used to train or to choose between runs.
+- Against round 1, 118 photos improved, 148 stayed the same and 62 got worse.
+- Only the winner was tested, so there is no test result for Run B.
+- MPII has no face labels. Face points came from confident predictions of the original model, so this card makes no claim about face accuracy.
+- Quantized people-found fell 0.7 points against round 1, which is reported but was not part of the pass rule.
+
+## Licence
+
+- **Weights:** AGPL-3.0, inherited from Ultralytics YOLOv8.
+- **Training data:** MPII Human Pose annotations are for research use, and commercial use is not allowed because the authors do not hold copyright on the images. Check these terms before any commercial use.

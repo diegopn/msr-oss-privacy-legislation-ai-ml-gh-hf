@@ -1,0 +1,328 @@
+---
+base_model: zai-org/GLM-5.3-Flash-BF16
+base_model_relation: quantized
+license: apache-2.0
+pipeline_tag: image-text-to-text
+tags:
+- flare
+- hyperflare
+- trellismx
+- exl3
+- procedural-npk
+- mxfp8
+- nvfp4
+- dflash2
+- moe
+- tensor-parallel
+- gb202
+- gb202-tp2
+- conversational
+- vision
+model-index:
+  - name: brandonmusic/glm-5.3-flash-exl3-tr3-2.375bpw-flare
+    results:
+      - task:
+          type: text-generation
+          name: Distribution fidelity (KL divergence vs BF16 reference)
+        dataset:
+          type: brandonmusic/GLM-5.3-Flash-BF16-Nemotron-100M-Teacher-Logits
+          name: "OOD confirmation (28 x 2K full contiguous 2047 pos/window, served Flare TP4), 28 windows, 57316 scored positions (top-128 teacher-support DPI lower bound, 98.737% teacher mass)"
+          revision: 47a15aa09762eb5ba15d742c195ec030f065005e
+        metrics:
+          - type: kl_divergence
+            name: Mean tokenwise KLD (reference || served candidate), nats
+            value: 0.044841
+            args:
+              units: nats
+              higher_is_better: false
+              direction: reference_to_candidate
+              estimator: served_prefix_top128_dpi_fp64
+      - task:
+          type: text-generation
+          name: Distribution fidelity (KL divergence vs BF16 reference)
+        dataset:
+          type: brandonmusic/GLM-5.3-Flash-BF16-Nemotron-100M-Teacher-Logits
+          name: "OOD confirmation (28 x 2K source carrier reference), 28 windows, 57316 scored positions"
+          revision: 47a15aa09762eb5ba15d742c195ec030f065005e
+        metrics:
+          - type: kl_divergence
+            name: Mean tokenwise KLD (reference || candidate), nats
+            value: 0.04368
+            args:
+              units: nats
+              higher_is_better: false
+              direction: reference_to_candidate
+              estimator: full_vocabulary_fp64
+x_fidelity:
+  spec_version: fidelity-provenance/v1
+  role: quant
+  reference_model: zai-org/GLM-5.3-Flash-BF16
+  reference_revision: a6c167b6
+  fidelity_dataset: brandonmusic/GLM-5.3-Flash-BF16-Nemotron-100M-Teacher-Logits
+  fidelity_dataset_revision: 47a15aa09762eb5ba15d742c195ec030f065005e
+  registry: null
+  lane: served-flare-tp4
+  scope: routed_experts_trellismx_2375bpw_qec_plus_online_mxfp8_and_fp8_kv
+  head_bits: 16
+  measured_by: brandonmusic
+---
+
+<div align="center">
+
+# ⚡ GLM-5.3-Flash TrellisMX 2.375 bpw QEC for Flare
+
+**3.0 bpw-class fidelity at 2.375 bpw · 282.7 tok/s single-stream · 1,692.9 tok/s @ C=32 · 21.4K tok/s 128K prefill · 35.94M KV cache**
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Quant-2.375_bpw_TrellisMX_QEC-10b981?style=for-the-badge" alt="2.375 bpw TrellisMX QEC" />
+  <img src="https://img.shields.io/badge/Live_KLD-0.0448_nats_(92.97%25_Top--1)-0ea5e9?style=for-the-badge" alt="Live KLD" />
+  <img src="https://img.shields.io/badge/C1_Decode-282.7_tok%2Fs_(571.7_peak_code)-6366f1?style=for-the-badge" alt="C1 Decode" />
+  <img src="https://img.shields.io/badge/C32_Peak-1,692.9_tok%2Fs_(52.9%2Fuser)-8b5cf6?style=for-the-badge" alt="C32 Peak" />
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/128K_Prefill-21.4K_tok%2Fs-f59e0b?style=flat-square" alt="128K Prefill" />
+  <img src="https://img.shields.io/badge/GPU_KV_Cache-213.0_GiB_%2F_35.94M_tokens-ec4899?style=flat-square" alt="GPU KV Cache" />
+  <img src="https://img.shields.io/badge/Platform-4x_%2F_2x_RTX_PRO_6000_Blackwell_(SM120)-1e293b?style=flat-square" alt="RTX PRO 6000 Blackwell SM120" />
+  <img src="https://img.shields.io/badge/Drafter-DFlash2_MXFP8_(Apache--2.0)-14b8a6?style=flat-square" alt="DFlash2 MXFP8 Apache-2.0" />
+  <img src="https://img.shields.io/badge/License-Apache--2.0-2563eb?style=flat-square" alt="Apache-2.0" />
+  <img src="https://img.shields.io/badge/Compute_Sponsor-Lambda_Labs_(8x_B200)-7c3aed?style=flat-square" alt="Lambda Labs 8x B200" />
+</p>
+
+<p align="center">
+  <a href="#at-a-glance">Highlights</a> ·
+  <a href="#pareto-frontier-and-speed-comparison">Pareto Frontier</a> ·
+  <a href="#results">Benchmarks (C1–C32)</a> ·
+  <a href="#distribution-fidelity-kld-vs-bf16-reference">KLD Fidelity</a> ·
+  <a href="#what-is-unique-about-this-trellismx-quantization">TrellisMX QEC</a> ·
+  <a href="#pick-a-platform">Quick Start</a> ·
+  <a href="#validation">Validation</a> ·
+  <a href="#credits">Credits</a>
+</p>
+
+</div>
+
+> [!NOTE]
+> **Compute Sponsorship:** Quantization, teacher-logit archiving, post-quantization recovery, and exact IEEE-754 FP64 KLD verification of the source checkpoint were generously sponsored by **Lambda Labs** (8x NVIDIA B200).
+
+Built with Z.ai GLM-5.3-Flash-BF16, incoai GLM-5.3-Flash-DFlash2 (`6cc6c481eee9`, Apache-2.0), Hyperflare / Flare (`v0.5.1`, NVIDIA and community contributors), Local Inference Lab CSF scale compression and recipes, `b12x` / FlashInfer by Luke Alonso with Martin Vit (`voipmonitor`), QTIP and ExLlamaV3 / EXL3 lineage (`turboderp`), KQuant/QSRT operand lineage, and ShapleyMCG allocation, `procedural-npk` codec, Dual-Trellis QEC v2 recovery, and SM120 TrellisMX P8 runtime optimizations by Brandon M. Music. See [Credits](#credits) and [`CREDITS.md`](CREDITS.md).
+
+This repository publishes prepared **Hyperflare (Flare)** runtime packages for **GLM-5.3-Flash** quantized to **2.375 bpw TrellisMX (`procedural-npk`) with Dual-Trellis QEC v2 recovery** and bundled **Apache-2.0 MXFP8 DFlash2** speculative decoding, built for four-GPU (`gb202`) and two-GPU (`gb202-tp2`) tensor-parallel serving on NVIDIA RTX PRO 6000 Blackwell (SM120) GPUs. Flare is a native Rust inference runtime (`NVIDIA/hyperflare-inference`). Each hardware revision contains prepared weights, compiled CUDA kernels, captured execution graphs, and signed package metadata. Loading runs directly on the GPU with no Python and no runtime compilation. Transformers, vLLM, SGLang, and llama.cpp cannot load this format.
+
+---
+
+## 🎯 At a Glance
+
+| Pillar | Headline Result (`gb202` TP4) | Why It Matters |
+| --- | --- | --- |
+| 🏎️ **Single-Stream Decode (C=1)** | **282.7 tok/s** sustained · **571.4 med / 571.7 best** HTML coding | Full 8-token verify + Apache-2.0 DFlash2 draft round inside captured CUDA graphs |
+| 🚀 **Concurrency Scaling (C=1 → C=32)** | **929.7 tok/s** (C=8) · **1,218.1 tok/s** (C=16) · **1,692.9 tok/s** (C=32) | Every user still gets **52.9 tok/s** (`18.6 ms` ITL) across 32 live streams |
+| ⚡ **Long-Context Cold Prefill** | **21,361 tok/s** (32K, 1.53 s) → **21,404 tok/s** (128K, 6.12 s) | Sustained prefill throughput up to 128K prompts (1M max context) with fenced SM120 TMA MLA & KDA kernels |
+| 🎯 **Live Served Fidelity (57,316 pos)** | **0.044841 nats** KLD · **92.97%** Top-1 · **0.9957** PPL ratio | **2.3x–2.9x lower KLD** than 2-bit EXL3; matches 3.0 bpw K3 in 25–38 GB less VRAM |
+| 🧠 **GPU KV Cache Headroom** | **213.0 GiB** / **35,937,280 tokens** (1,004 snapshot slots) | High multi-session KV capacity across four 96 GB cards (**10.30M** on two 96 GB cards) |
+| ✅ **End-to-End Agentic & Tool Gate** | **BFCL v4:** 65.00% (130/200) `multi_turn_base`, 94.50% (189/200) `multiple` · **24/24 PASS on both `gb202-tp2` and `gb202` TP4** `agentic_suite` · **29/30 pass (28/30 exact, 1/30 near, 1/30 decoy; 0 truncated/stalled)** 30x LAVD/Estonia/hotel stress | Verified directly on the prepared runtime with **0 server or CUDA errors** |
+
+---
+
+## 📈 Pareto Frontier and Speed Comparison
+
+![GLM-5.3-Flash TrellisMX 2.375 bpw QEC Pareto Frontier and 4x RTX PRO 6000 Blackwell Speed Comparison](assets/glm53_flare_pareto_frontier.png)
+
+---
+
+## 📊 Results
+
+Measured on 2026-12-02 on four RTX PRO 6000 Blackwell PCIe GPUs (96 GB each; 2x 600 W Workstation + 2x 300 W Max-Q GPUs, `NVreg_EnablePCIERelaxedOrderingMode=1`) using the bundled `runner/flare-linux-x86_64` executable with 7-token Apache-2.0 MXFP8 DFlash2 speculative decoding (`--mtp-draft-tokens 7`), 32,768-token prefill chunks, and default sampling (`temperature=1.0`, `top_p=0.95`). Two-GPU (`gb202-tp2`) measurements are reported in the [`gb202-tp2` platform card](https://huggingface.co/brandonmusic/glm-5.3-flash-exl3-tr3-2.375bpw-flare/blob/gb202-tp2/README.md).
+
+![GLM-5.3-Flash TP4 Concurrency Scaling C1-C32, Cold Prefill 8K-128K, and HTML Tetris Coding Dashboard](assets/glm53_flare_scaling_dashboard.png)
+
+### Sustained Decode Scaling (`llm-decode-bench v0.9.2`, `ctx=0`, 30 s per cell, TP4 `gb202`)
+
+| Concurrency | Aggregate Decode | Per-User Speed | TTFT / ITL | Draft Acceptance | Loop Guard |
+| ---: | ---: | ---: | ---: | ---: | :---: |
+| **C=1** | **282.7 tok/s** | 282.7 tok/s | 2.5 ms / 3.5 ms | 42.7% | 0 loops |
+| **C=2** | **437.0 tok/s** | 218.5 tok/s | 3.3 ms / 4.4 ms | 43.6% | 0 loops |
+| **C=4** | **663.3 tok/s** | 165.8 tok/s | 4.5 ms / 6.0 ms | 56.5% | 0 loops |
+| **C=8** | **929.7 tok/s** | 116.2 tok/s | 7.4 ms / 8.5 ms | 46.3% | 0 loops |
+| **C=16** | **1,218.1 tok/s** | 76.1 tok/s | 13.0 ms / 12.8 ms | 52.6% | 0 loops |
+| **C=32** | **1,692.9 tok/s** | **52.9 tok/s** | 24.2 ms / 18.6 ms | 57.1% | 0 loops |
+
+### Cold Prefill, Real-World Coding, and Runtime Summary (TP4 `gb202`)
+
+| Measurement | Result |
+| --- | --- |
+| Cold prefill, 8K-token prompt (C1, `llm-decode-bench v0.9.2`) | **13,712 tok/s** (`0.60 s` TTFT) |
+| Cold prefill, 32K-token prompt (C1, `llm-decode-bench v0.9.2`) | **21,361 tok/s** (`1.53 s` TTFT) |
+| Cold prefill, 64K-token prompt (C1, `llm-decode-bench v0.9.2`) | **21,541 tok/s** (`3.04 s` TTFT) |
+| Cold prefill, 128K-token prompt (C1, `llm-decode-bench v0.9.2`) | **21,404 tok/s** (`6.12 s` TTFT) |
+| Single-stream HTML Tetris coding (`reasoning_effort: "low"` (think off), 5 runs, `max_tokens=8192`) | **571.4 tok/s** median / **571.7 tok/s** best (`0/5` runs with stray CJK characters) |
+| Single-stream HTML Tetris coding (default thinking (`think on`), 5 runs, `max_tokens=8192`) | **287.9 tok/s** median / **358.8 tok/s** best (`0/5` runs with stray CJK characters) |
+| Live served distribution fidelity (all 28 x 2K full contiguous 2,047 pos/win, 57,316 pos) | **0.044841 nats** mean KLD (`+0.001161` vs BF16-carrier ref), **92.97%** Top-1, **0.9957** PPL ratio |
+| Shared GPU KV cache pool (4x 96 GB dedicated GPUs) | **213.0 GiB / 35,937,280 tokens** (35.94M tokens; 1,004 snapshot slots) |
+| Cold startup time from NVMe | **~38 s (21.8 s weight load for 116.2 GiB)** |
+
+> [!TIP]
+> Ready to launch? Head to the **[`gb202` TP4 platform card](https://huggingface.co/brandonmusic/glm-5.3-flash-exl3-tr3-2.375bpw-flare/blob/gb202/README.md)** (4x 96 GB) or **[`gb202-tp2` TP2 platform card](https://huggingface.co/brandonmusic/glm-5.3-flash-exl3-tr3-2.375bpw-flare/blob/gb202-tp2/README.md)** (2x 96 GB) for copy-paste native and Docker commands, prepared settings, and serving flags.
+
+---
+
+## 🧬 What is unique about this TrellisMX quantization
+
+Standard EXL3 / trellis quantizations decode bit-packed weights into FP16 or BF16 before feeding Tensor Cores and use uniform or coarse layer-level bit rates, leaving both VRAM efficiency and SM120 FP8/MXFP8 Tensor Core throughput unused. This checkpoint (`brandonmusic/GLM-5.3-Flash-TrellisMX-2.375bpw-QEC`, revision `0a3a30c41414`) combines four components:
+
+- **Direct BF16 quantization with per-expert four-rate ShapleyMCG allocation:** Quantized directly from [`zai-org/GLM-5.3-Flash-BF16`](https://huggingface.co/zai-org/GLM-5.3-Flash-BF16) (`a6c167b6`), each routed expert receives one of four bit-rate tiers (`k2=4839`, `p25=5624`, `k3=1542`, `k4=91`) allocated by Brandon M. Music's **ShapleyMCG** method, averaging **2.375 bpw** trellis payload (**2.417 bpw** stored with Local Inference Lab's lossless CSF block-scale compression).
+- **`procedural-npk` register-decode codec:** Brandon M. Music's **procedural NPK** (Neural Processing of K) codebook law decodes trellis states directly in GPU registers into native **FP8 E4M3 / MXFP8** operands with E8M0 block scales, feeding Blackwell SM120 FP8 Tensor Cores directly without materializing BF16 weight tiles in VRAM or shared memory.
+- **Zero-overhead Dual-Trellis QEC v2 recovery:** Post-quantization recovery (`27.78M` zero-overlap supervised tokens) merged 316 BF16 LoRA projections into the non-routed carrier weights (excluding `q_a_proj` to keep the frozen DSA top-k indexer aligned) and restored 147 BF16 RMSNorms. Because the recovery is folded into the carrier weights, serving pays zero adapter or sidecar overhead while cutting KLD by ~17% relative to the pre-recovery 2.375 bpw checkpoint and approaching full 3.0 bpw EXL3 fidelity in ~25–38 GB less VRAM (decimal).
+- **Bundled Apache-2.0 MXFP8 DFlash2 drafter:** Pairs the quantized target model with [`incoai/GLM-5.3-Flash-DFlash2`](https://huggingface.co/incoai/GLM-5.3-Flash-DFlash2) (revision `6cc6c481eee9`, Apache-2.0 release, 2026-11-10; source BF16 weights SHA-256 `b038e1d9...`), quantized online from BF16 to MXFP8 with an NVFP4 draft head for 7-token speculative decoding inside captured CUDA graphs.
+
+---
+
+## ⚙️ SM120 kernel and runtime stack
+
+Both `gb202` (TP4) and `gb202-tp2` (TP2) packages are built on **Hyperflare `v0.5.1`** (`1fbcc3c9`) and **FlashInfer / `b12x`** (`0527a8da`) with SM120 kernel, correctness, and protocol hardening:
+
+- **In-tree SM120 TrellisMX P8 routed-expert runtime:** Native CuTe-DSL / CUDA `procedural-npk` kernels decode mixed-rate (`k2/p25/k3/k4`) CSF-scaled experts in registers into SM120 FP8 Tensor Core instructions, with a unified M64 prefill prologue, rate-bucketed M256 FC2 dispatch, empty M16 tile skipping, cold-M16 offload, and PDL global-load coherence synchronization.
+- **SM120 cross-proxy TMA and PDL memory-ordering hardening:** Incorporates FlashInfer `#180` (TMA SMEM WAR barrier fencing), `#183` (SM120 KDA/GDN sequence kernel fixes), `#200` (parameterized TMA `tk=128` + fenced `PipelineTmaAsync`), explicit `fence_view_async_shared()` ordering before empty-buffer `mbarrier_arrive` releases in both SM120 MLA prefill (`prefill_mg.py`) and KDA/GDN prefill (`delta_prefill`), and side-effect-marked coherent global loads across PDL-enabled router, BF16 GEMV, mHC, and P8 MoE kernels.
+- **Fused PCIe AllReduce + non-lagged mHC + Gram RMSNorm and overlapped decode:** Collapses tensor-parallel PCIe AllReduce, manifold hyper-connection updates, and Gram RMSNorm into one fused kernel per sublayer with GPU-scope epoch ordering; replaces multi-kernel routing with a single-launch Tensor-Core BF16 sigmoid top-k router; and overlaps KDA decode side GEMVs.
+- **Online MXFP8 non-routed projections (`--online-mxfp8`):** Quantizes non-routed linear projections to MXFP8 during preparation with tiled SM120 MXFP8 BMM (`M >= 64`), row-sharded prefill and attention, zero-copy pipelined KDA prefill, empty-supertile skipping in the DSA top-k indexer, and register-recycled QK/PV staging in SM120 MLA prefill.
+- **Tool-calling, reasoning-effort, and multi-GPU runtime support:** Hyperflare `v0.5.1` protocol fixes (union/untyped tool schema stringification, Responses `is_error` and echo `#638`, 37-char tool IDs `#637`), Chat Completions reasoning aliases (`thinking`/`reasoning`) and `reasoning_effort` normalization (`none`/`minimal`/`medium` aligned with Responses/Messages so GLM-5.3 does not fall through to `Max`), literal `</tool_call>` preservation inside tagged argument values, declarative `CheckpointOverlay` (`#475`), mixed-GPU Inductor keying (`#597`), and CUDA graph `BatchMemOp` (node type 12).
+
+---
+
+## 🔬 Distribution fidelity (KLD vs BF16 reference)
+
+At **2.375 bpw** trellis payload (2.417 bpw stored with CSF scales), this package delivers distribution fidelity typically seen only in full **3.0 bpw EXL3 K3** or **4-bit NVFP4** builds, while cutting KLD by **2.3x to 2.9x** versus published 2-bit EXL3 quantizations and freeing **213.0 GiB (35.94M tokens)** of GPU KV cache on four 96 GB cards.
+
+All measurements below are first-party evaluations against the exact same 28-window `ood_confirmation_2k` split (`ood_confirmation_2k-window-0000.pt` through `0027.pt`, **57,316** total next-token targets) in the public full-vocabulary FP32 teacher-logit archive [`brandonmusic/GLM-5.3-Flash-BF16-Nemotron-100M-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/GLM-5.3-Flash-BF16-Nemotron-100M-Teacher-Logits) (`47a15aa09762eb5ba15d742c195ec030f065005e`) from `zai-org/GLM-5.3-Flash-BF16` (`a6c167b6`).
+
+The **live served Flare TP4** measurement ran end-to-end against this `gb202` package served by `runner/flare-linux-x86_64` over HTTP (including TrellisMX P8 routed experts, `--online-mxfp8` non-routed projections, FP8 KV cache, and the full SM120 kernel stack) across **all 28 disjoint 2,048-token OOD windows and all 2,047 contiguous next-token targets per window** (**57,316** scored positions total, zero striding, zero truncation). Each position `r = 0..2046` is conditioned on its full causal prefix `toks[0..r]` and scored with exact IEEE-754 FP64 Data Processing Inequality (DPI) KLD over the top-128 teacher-support tokens plus the realized token (`98.737%` covered teacher probability mass, with the remaining tail folded into the DPI residual bucket; teacher self-KLD canary `0.0` PASS). Top-1 agreement and perplexity ratio are exact over the full 154,880 vocabulary.
+
+| Evaluation (Identical 28 x 2K `ood_confirmation_2k` Panel) | Windows / Positions | Mean KLD (nats) | 95% BCa CI | Top-1 Agreement | PPL Ratio |
+| --- | --- | ---: | --- | ---: | ---: |
+| **Live served Flare TP4 (`gb202`, `--online-mxfp8`, FP8 KV, full 2,047 pos/win)** | **28 / 57,316** | **0.044841** | **[0.038491, 0.052294]** | **92.97%** (`[92.76%, 93.18%]`) | **0.9957** |
+| Source carrier-only checkpoint reference (PyTorch EP8 BF16 non-routed, full-vocab FP64) | 28 / 57,316 | 0.043680 | [0.037080, 0.051170] | 92.95% | 0.9934 |
+
+End-to-end live Flare TP4 serving with `--online-mxfp8` non-routed projections, FP8 KV cache, and all SM120 kernels adds **+0.001161 nats** (`0.044841` vs `0.043680`) across all **57,316** held-out tokens, with perplexity ratio **0.9957**.
+
+### How this 2.375 bpw fidelity compares against published GLM-5.3-Flash quantizations
+
+On the identical sealed `25 x 2K` (`51,175`-position) `ood_final_all25` panel tracked in [`malaiwah/quant-fidelity-registry`](https://huggingface.co/datasets/malaiwah/quant-fidelity-registry), the underlying `brandonmusic/GLM-5.3-Flash-TrellisMX-2.375bpw-QEC` carrier achieves **0.05309 nats** (Top-1 **92.67%**) — **2.29x to 2.92x lower KLD** than published 2-bit EXL3 builds and within **0.0026 nats** of full 3.00 bpw EXL3 K3 builds while saving **25 to 38 GB** (decimal; 111.3 GB vs 136.7–149.6 GB) of VRAM (measurement lanes are reported explicitly per registry provenance):
+
+| Published GLM-5.3-Flash Checkpoint | Bit Rate / Size | Sealed `ood_final_all25` Mean KLD | Top-1 | Source / Lane |
+| --- | ---: | ---: | ---: | --- |
+| `vcruz305` EXL3 K2 (`exl3-mcg @2`) | 2.00 bpw / 97.8 GB | 0.15521 | 87.27% | `malaiwah/quant-fidelity-registry` (`streaming`) |
+| `turboderp` EXL3 `2.05 bpw` (`exl3-mul1 @2.05`) | 2.05 bpw / 85.2 GB | 0.12164 | 88.92% | `malaiwah/quant-fidelity-registry` (`streaming`) |
+| **⭐ This source carrier (`GLM-5.3-Flash-TrellisMX-2.375bpw-QEC`, 0 sidecar)** | **2.375 payload / 2.417 CSF / 103.7 GiB** | **0.05309** | **92.67%** | First-party `EP8` FP64 same-stack |
+| `wrldsuksgo2mars` EXL3 K3 v1 (`exl3-mcg @3`) | 3.00 bpw / 136.7 GB | 0.05057 | 93.09% | `malaiwah/quant-fidelity-registry` (`same-stack`) |
+| `0xSero` EXL3 `3.0 bpw` Dione (`exl3-mcg @3`) | 3.00 bpw / 149.6 GB | 0.05050 | 93.00% | `malaiwah/quant-fidelity-registry` (`streaming`) |
+| `0xSero` EXL3 Q4 Dione (`exl3-mcg @4`) | 4.00 bpw / 187.6 GB | 0.02726 | n/a | `malaiwah/quant-fidelity-registry` (`sealed-ep8`) |
+| `turboderp` EXL3 `4.05 bpw` (`exl3-mul1 @4.05`) | 4.05 bpw / 165.2 GB | 0.02553 | 95.10% | `malaiwah/quant-fidelity-registry` (`streaming`) |
+| `brandonmusic` TR3 `4bpw` (`exl3-mcg @4`) | 4.00 bpw / 175.6 GB | 0.02455 | 95.31% | `malaiwah/quant-fidelity-registry` (`sealed-ep8`) |
+
+### Speed and VRAM context on four RTX PRO 6000 Blackwell GPUs
+
+Publicly reported TP4 GLM-5.3-Flash deployments on 4x RTX PRO 6000 Blackwell (96 GB) GPUs include `0xSero/local-ai-registry` benchmarks for SGLang NVFP4 (`142 tok/s` C1, `381.8 tok/s` C4, `550 tok/s` C8, `6,383 tok/s` peak prefill) and vLLM FP8 (`146.8 tok/s` C1, `7,060 tok/s` peak prefill), and upstream Hyperflare `FP4-Local` + MXFP8 attention TP4 on four 300 W Max-Q GPUs (`local-inference-lab/hyperflare-recipes#55` & `#64`: `144.0 tok/s` / `6.95 ms` target-only single-step decode; `215.6 tok/s` C1 and `771.2 tok/s` C8 at 32K ctx with MTP-5; `18,760 tok/s` 32K and `20,769 tok/s` 128K cold prefill; `aexol` TP4 FP4 `174.1 GiB / 27.64M` KV tokens). At 2.375 bpw with Apache-2.0 DFlash2 and the SM120 P8/mHC/MLA/KDA kernels, this Flare TP4 package reaches **282.7 tok/s C1**, **571.4–571.7 tok/s single-stream HTML coding**, **929.7 tok/s C8**, **1,218.1 tok/s C16**, **1,692.9 tok/s C32** (`52.9 tok/s/user`), **21,361–21,404 tok/s cold prefill (32K–128K)**, and **213.0 GiB (35.94M tokens) of GPU KV cache**.
+
+<details>
+<summary>📋 Per-window live served Flare TP4 KLD (all 28 OOD confirmation windows, full contiguous 2,047 positions each = 57,316 positions)</summary>
+
+| Window | Positions | Mean KLD (nats) | Covered Teacher Mass | Top-1 | PPL Ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `ood_confirmation_2k-window-0000.pt` | 2,047 | 0.03467 | 99.155% | 92.97% | 0.99224 |
+| `ood_confirmation_2k-window-0001.pt` | 2,047 | 0.04847 | 99.124% | 92.82% | 1.00588 |
+| `ood_confirmation_2k-window-0002.pt` | 2,047 | 0.03673 | 99.320% | 92.13% | 0.98452 |
+| `ood_confirmation_2k-window-0003.pt` | 2,047 | 0.05173 | 99.232% | 92.09% | 0.98646 |
+| `ood_confirmation_2k-window-0004.pt` | 2,047 | 0.04421 | 98.345% | 90.91% | 0.99710 |
+| `ood_confirmation_2k-window-0005.pt` | 2,047 | 0.04472 | 99.520% | 91.99% | 0.97451 |
+| `ood_confirmation_2k-window-0006.pt` | 2,047 | 0.03190 | 98.848% | 93.21% | 1.00312 |
+| `ood_confirmation_2k-window-0007.pt` | 2,047 | 0.04143 | 97.313% | 92.13% | 0.99557 |
+| `ood_confirmation_2k-window-0008.pt` | 2,047 | 0.05349 | 98.005% | 90.86% | 0.97950 |
+| `ood_confirmation_2k-window-0009.pt` | 2,047 | 0.04862 | 97.152% | 90.86% | 0.99360 |
+| `ood_confirmation_2k-window-0010.pt` | 2,047 | 0.06943 | 98.088% | 89.89% | 0.99352 |
+| `ood_confirmation_2k-window-0011.pt` | 2,047 | 0.07836 | 98.882% | 90.91% | 1.00321 |
+| `ood_confirmation_2k-window-0012.pt` | 2,047 | 0.08511 | 97.037% | 88.08% | 0.96439 |
+| `ood_confirmation_2k-window-0013.pt` | 2,047 | 0.04948 | 97.287% | 89.94% | 1.01286 |
+| `ood_confirmation_2k-window-0014.pt` | 2,047 | 0.04270 | 97.855% | 91.89% | 0.99685 |
+| `ood_confirmation_2k-window-0015.pt` | 2,047 | 0.03267 | 99.527% | 95.55% | 1.00199 |
+| `ood_confirmation_2k-window-0016.pt` | 2,047 | 0.03749 | 99.769% | 93.75% | 0.98577 |
+| `ood_confirmation_2k-window-0017.pt` | 2,047 | 0.06585 | 99.388% | 92.62% | 1.03500 |
+| `ood_confirmation_2k-window-0018.pt` | 2,047 | 0.08556 | 98.938% | 91.01% | 1.03277 |
+| `ood_confirmation_2k-window-0019.pt` | 2,047 | 0.03966 | 99.373% | 94.09% | 0.98837 |
+| `ood_confirmation_2k-window-0020.pt` | 2,047 | 0.06264 | 99.051% | 91.16% | 0.98573 |
+| `ood_confirmation_2k-window-0021.pt` | 2,047 | 0.02439 | 99.180% | 94.87% | 0.99537 |
+| `ood_confirmation_2k-window-0022.pt` | 2,047 | 0.03672 | 98.777% | 96.34% | 0.99347 |
+| `ood_confirmation_2k-window-0023.pt` | 2,047 | 0.01385 | 98.818% | 96.92% | 1.00042 |
+| `ood_confirmation_2k-window-0024.pt` | 2,047 | 0.02566 | 99.071% | 96.29% | 0.98294 |
+| `ood_confirmation_2k-window-0025.pt` | 2,047 | 0.02574 | 99.206% | 97.12% | 1.01550 |
+| `ood_confirmation_2k-window-0026.pt` | 2,047 | 0.02298 | 99.229% | 96.73% | 0.98891 |
+| `ood_confirmation_2k-window-0027.pt` | 2,047 | 0.02128 | 99.159% | 96.09% | 0.99285 |
+
+</details>
+
+---
+
+## 🚀 Pick a platform
+
+| Revision | Hardware | KV Cache | Headline Speed (C1 / C32 / 128K Prefill) | Package size | Platform setup |
+| --- | --- | ---: | --- | --- | --- |
+| **`gb202`** | Linux x86-64; **4x** RTX PRO 6000 Blackwell 96 GB (SM120) | **35.94M** (213.0 GiB) | **282.7** / **1,692.9** / **21,404** tok/s (571.7 peak coding) | 116.4 GiB (125.0 GB) | [gb202 TP4 setup →](https://huggingface.co/brandonmusic/glm-5.3-flash-exl3-tr3-2.375bpw-flare/blob/gb202/README.md) |
+| **`gb202-tp2`** | Linux x86-64; **2x** RTX PRO 6000 Blackwell 96 GB (SM120) | **10.30M** (65.5 GiB) | **265.5** / **1,495.0** / **16,511** tok/s (470.4 peak coding) | 110.4 GiB (118.5 GB) | [gb202-tp2 TP2 setup →](https://huggingface.co/brandonmusic/glm-5.3-flash-exl3-tr3-2.375bpw-flare/blob/gb202-tp2/README.md) |
+
+The `main` revision contains this model card, `assets/`, `CREDITS.md`, `LICENSE`, `NOTICE`, `LICENSES/`, and `publisher.json`. Download the `gb202` revision for 4-GPU systems or `gb202-tp2` for 2-GPU systems.
+
+## 🛠️ Flare fundamentals
+
+### Install Flare
+
+Use the Flare executable included in each hardware revision (`runner/flare-linux-x86_64`, SHA-256 `07bd5a2c22eea6911c11b5ef5c2277be92d3a7bc9e37b3ff2b8185ac291e741e`), natively or through the Dockerfile beside it. It is built from Hyperflare `v0.5.1` (`1fbcc3c9`) with Chat Completions reasoning alias and effort normalization, tagged literal `</tool_call>` preservation, `CheckpointOverlay` (`#475`), mixed-GPU Inductor keying (`#597`), and `BatchMemOp` (CUDA graph node type 12).
+
+### Download and verify
+
+Download the `gb202` (TP4) or `gb202-tp2` (TP2) revision with the Hugging Face `hf` CLI:
+
+```sh
+hf download brandonmusic/glm-5.3-flash-exl3-tr3-2.375bpw-flare \
+  --revision gb202 --local-dir ./glm53-2375-flare
+```
+
+Before loading, Flare verifies the package signature against `publisher.json` and prompts for publisher and license acceptance. The signature covers `model.safetensors` and every companion file under `weights/` and `deployments/`.
+
+### Serve
+
+Rank 0 exposes the OpenAI-compatible API at `/v1` and health at `/health` under model name `GLM-5.3-Flash`.
+
+- **Concurrency and context:** 32 concurrent requests, 1,048,576-token per-request limit, 32,768-token prefill chunks, and 7-token Apache-2.0 DFlash2 speculative decoding.
+- **Multimodal input:** Text and images through OpenAI `image_url` items (PNG, JPEG, or static WebP), up to 4 concurrent image-bearing requests and 8,192 visual tokens per image.
+- **Sampling defaults:** Temperature 1.0 (request range `0.95–1.0`), top-p 0.95 (request range `0.95–1.0`), top-k disabled, min-p 0, repetition penalty 1.0, zero presence/frequency penalties, and request-controlled seed.
+
+---
+
+## ✅ Validation
+
+All release-gate checks below passed on 2026-12-02 at default sampling (`temperature=1.0`, `top_p=0.95`) with zero server or CUDA errors:
+
+- **BFCL v4 (`multi_turn_base` and `multiple`, 200 questions each, default sampling):** `multi_turn_base` **65.00% (130/200)**, `multiple` **94.50% (189/200)** (0 server errors, 0 tool-call loops).
+- **Multi-turn and tool-calling suite (`agentic_suite.py`, default sampling):** **24/24 PASS on both `gb202-tp2` and `gb202` TP4** across Chat Completions and Responses API multi-turn, tool round-trips, tool error results, custom free-text tools, parallel tool calls, and GLM-5.3 edge checks (`ends_on_assistant`, `empty_user`, `reasoning_low`, `system_prompt`), plus literal `</tool_call>` inside argument values and `reasoning_effort` (`none`/`minimal`/`low`/`medium`/`high`) checks.
+- **30x instruction-following & reasoning stress suite (10x each: LAVD, Estonia, hotel; C=10, default sampling):** **29/30 pass (28/30 exact, 1/30 near, 1/30 decoy; 0 truncated/stalled)** (details: LAVD 10/10 pass (9/10 exact `72, 46`, 1/10 near `73, 46.5`), Estonia 9/10 exact (`Estonia`, 1/10 decoy `Latvia`), hotel 10/10 exact (`48`); raw scores verified identical to stated answers).
+- **Vision checks (`2/2 PASS` on both `gb202-tp2` and `gb202` TP4):** OCR number reading and geometric shape/color recognition.
+- **Distribution fidelity (`28/28` full 2K OOD windows, 57,316 contiguous positions):** **0.044841 nats** mean KLD (`95% BCa CI [0.038491, 0.052294]`, `+0.001161` vs carrier-only ref), **92.97%** Top-1, **0.9957** PPL ratio, `98.737%` covered teacher mass, canary `0.0` PASS.
+- **Server and CUDA audit:** 0 panics, aborts, segfaults, or CUDA runtime errors.
+
+---
+
+## 🙏 Credits
+
+- **Base model:** GLM-5.3-Flash BF16 by Z.ai ([`zai-org/GLM-5.3-Flash-BF16`](https://huggingface.co/zai-org/GLM-5.3-Flash-BF16), revision `a6c167b6`, MIT License). Quantized directly from BF16, with non-routed modules kept in BF16 as stored.
+- **Compute sponsorship:** Generously sponsored and donated by **Lambda Labs** (8x NVIDIA B200). This quantization, teacher-logit archiving, post-quantization recovery, and exact IEEE-754 FP64 KLD verification would not have been possible without Lambda Labs donating the GPU compute infrastructure.
+- **Speculative drafter:** [`incoai/GLM-5.3-Flash-DFlash2`](https://huggingface.co/incoai/GLM-5.3-Flash-DFlash2) by incoai (revision `6cc6c481eee9`, Apache License 2.0, 2026-11-10), converted online from BF16 to MXFP8 weight format with an NVFP4 draft head for 7-token speculative decoding.
+- **Quantization, allocation, codec, and recovery:** Per-expert four-rate **ShapleyMCG** bit-rate allocation, **`procedural-npk`** (Neural Processing of K) register-decode codec, and **Dual-Trellis QEC v2** post-quantization recovery by **Brandon M. Music** ([`brandonmusic/GLM-5.3-Flash-TrellisMX-2.375bpw-QEC`](https://huggingface.co/brandonmusic/GLM-5.3-Flash-TrellisMX-2.375bpw-QEC), revision `0a3a30c41414`).
+- **Serving runtime:** Hyperflare (Flare), [`NVIDIA/hyperflare-inference`](https://github.com/NVIDIA/hyperflare-inference) (`v0.5.1`, Apache-2.0), developed by the NVIDIA Hyperflare team and community contributors, including Luke Alonso, Martin Vit (`voipmonitor`), Jason Cook, and collaborators.
+- **Recipes, CSF scale compression, and release layout:** Local Inference Lab ([`local-inference-lab/hyperflare-recipes`](https://github.com/local-inference-lab/hyperflare-recipes), Apache-2.0; CSF scale encoder and decoder; `llm-inference-bench`; and the multi-branch Flare Hugging Face layout).
+- **GPU kernels and SM120 PCIe optimizations:** `b12x` and FlashInfer by Luke Alonso (`github.com/lukealonso/b12x`, [`local-inference-lab/flashinfer`](https://github.com/local-inference-lab/flashinfer), Apache-2.0), with Martin Vit (`voipmonitor`) for split-lagged mHC overlapped with PCIe AllReduce, prequantized compact W4A8 MoE, fused RoPE, BF16 TC-GEMV, and SM120 PCIe `RO=1` collectives; and **Brandon M. Music** for the in-tree SM120 TrellisMX P8 runtime, rate-bucketed MXFP8/FP8 routed-expert decode and prefill kernels, fused PCIe AllReduce + non-lagged mHC + Gram RMSNorm, single-launch Tensor-Core sigmoid top-k router, tiled MXFP8 BMM, pipelined zero-copy MXFP8 KDA prefill, and register-recycled SM120 MLA prefill staging.
+- **Quantization and distillation research lineage:** TrellisMX builds on QTIP (Tseng, Sun, Hou, De Sa, NeurIPS 2024, `arXiv:2406.11235`) and ExLlamaV3 / EXL3 by turboderp and contributors (MIT); procedural NPK codec decode to FP8/FP4 operands draws on Luke Alonso's KQuant/QSRT and the `b12x` W4A8 trellis path; recovery and sub-3-bit allocation draw on Q-Palette (`arXiv:2509.20214`), DeepSeek Engram (`arXiv:2601.07372`), Mixture of Lookup Experts (`arXiv:2503.15798`), MC-MoE (`arXiv:2410.06270`), GEMQ (`arXiv:2605.23078`), Q-Strata (`arXiv:2608.30564`), and Hill (`arXiv:2607.12266`).
+- **Evaluation data and fidelity benchmark:** Untouched full-vocabulary FP64 KLD panels and public teacher-logit archive ([`brandonmusic/GLM-5.3-Flash-BF16-Nemotron-100M-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/GLM-5.3-Flash-BF16-Nemotron-100M-Teacher-Logits), revision `47a15aa09762eb5ba15d742c195ec030f065005e`) built from NVIDIA Nemotron datasets (Nemotron SFT Agentic, Math, Science CC-BY-SA-4.0, Competitive Programming, IF-Chat, Multilingual, Long-Context Transduction OpenMDW-1.1, Safety, Nemotron Pretraining Legal, Nemotron Pretraining Dataset Sample under the NVIDIA Open Data License Agreement), Nebius SWE-agent trajectories, and the sealed `roles-v5` reference panel; community fidelity registry by `malaiwah` (`malaiwah/quant-fidelity-registry`).
+- **Package preparation and publication:** Brandon M. Music.
+
+## 📄 License
+
+This prepared package is distributed under the **Apache License 2.0** (`LICENSE`). The upstream base weights from [`zai-org/GLM-5.3-Flash-BF16`](https://huggingface.co/zai-org/GLM-5.3-Flash-BF16) are released by Z.ai under the MIT License, and the upstream speculative drafter [`incoai/GLM-5.3-Flash-DFlash2`](https://huggingface.co/incoai/GLM-5.3-Flash-DFlash2) (revision `6cc6c481eee9`) is released by incoai under the Apache License 2.0. Full notices and license texts are provided in [`NOTICE`](NOTICE) and `LICENSES/`.

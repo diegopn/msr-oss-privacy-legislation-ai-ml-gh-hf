@@ -1,0 +1,51 @@
+---
+base_model: Qwen/Qwen3-0.6B
+datasets:
+- openai/gsm8k
+language:
+- en
+library_name: tunix
+license: apache-2.0
+tags:
+- distillation
+- on-policy-distillation
+- grpo
+- sft
+- jax
+- tpu
+- gsm8k
+- qwen3
+---
+
+# Qwen3-0.6B On-Policy Distillation vs. SFT and GRPO on GSM8K (Single TPU v5e)
+
+LoRA checkpoints (`rank=16`, `alpha=32` across all 7 projections: `q, k, v, o, gate, up, down`; 10.09M trainable parameters) and training artifacts from a controlled comparison of **On-Policy Distillation**, **Supervised Fine-Tuning (SFT)**, and **GRPO** on a single Colab TPU v5e chip (15.75 GiB).
+
+- **Full technical write-up:** [Reproducing on-policy distillation on a single TPU chip](https://brayanbrayan.github.io/2026/11/26/on-policy-distillation-tpu.html)
+- **Code & evaluation scripts:** [github.com/Brayanbrayan/on-policy-distillation](https://github.com/Brayanbrayan/on-policy-distillation)
+
+## Summary of Results
+
+Evaluated greedily on the first **1,312 GSM8K test problems** with a **640-token answer cap** (teacher evaluated on all 1,319 problems), with paired 95% bootstrap intervals (2,000 resamples) against the untrained student:
+
+| Run | Checkpoint Path | pass@1 | Change vs. Untrained Student (95% CI) |
+| --- | --- | --- | --- |
+| Untrained student (`Qwen3-0.6B`) | base model | 65.5% | n/a |
+| SFT (all teacher answers) | `checkpoints/sft_all/model_params` | 67.8% | +2.3 (-0.1 to +4.8) |
+| SFT (correct teacher answers only) | `checkpoints/sft_filtered/model_params` | 67.2% | +1.6 (-0.8 to +4.0) |
+| On-Policy Distillation (seed 0) | `checkpoints/opd_seed0/lora_step230.npz` | 66.9% | +1.4 (-1.1 to +4.0) |
+| On-Policy Distillation (seed 1) | `checkpoints/opd_seed1/lora_step230.npz` | 68.1% | +2.6 (-0.2 to +5.1) |
+| On-Policy Distillation (warm start from SFT) | `checkpoints/opd_warm_sft/lora_step230.npz` | 67.3% | +1.8 (-0.8 to +4.3) |
+| On-Policy Distillation (`lr=3e-5`) | `checkpoints/opd_lr3e5/lora_step230.npz` | 65.6% | +0.1 (-2.4 to +2.5) |
+| GRPO (`lr=3e-5`, completion required) | `checkpoints/grpo_lr3e5/lora_step230.npz` | 68.0% | +2.4 (-0.2 to +5.1) |
+| Teacher (`Qwen3-1.7B`) | base model | 82.0% | +16.6 (+13.9 to +19.2) |
+
+## Repository Contents
+
+- `checkpoints/` — Final LoRA parameter exports (`.npz` for OPD/GRPO runs; Orbax `model_params/` for SFT runs).
+- `data/sft_teacher_samples_t1/` — 3,712 temperature-1.0 teacher samples (~1.0M tokens) used for the SFT baseline.
+- `logs/` — Step-by-step training logs and metrics.
+
+## Usage
+
+These checkpoints were trained in JAX / Flax NNX using **Tunix 0.1.7** on `Qwen/Qwen3-0.6B` (non-thinking mode, prompted for a final answer in `\boxed{}`). See [`scripts/eval_ckpt.py`](https://github.com/Brayanbrayan/on-policy-distillation) for loading and evaluating the LoRA adapters.

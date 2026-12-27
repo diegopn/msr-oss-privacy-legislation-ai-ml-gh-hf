@@ -1,0 +1,106 @@
+---
+license: agpl-3.0
+library_name: calibron
+tags:
+  - decision-intelligence
+  - offline-rl
+  - pytorch
+  - calibron
+  - calibron-d1
+  - edge-ai
+  - uncertainty-estimation
+  - mujoco
+  - hopper
+---
+
+# `calibron-d1-nano` (Calibron Decision Family)
+
+**`calibron-d1-nano`** (`348,682` parameters) is the ultra-compact edge tier of the **Calibron (`calibron-d1`)** family, built on `CalibronModel` (**Calibrated Adaptive Decision Engine**). Despite using **5.1x fewer parameters** than Decision Transformer (`1,779,459` params), `calibron-d1-nano` retains `96.9%` of its closed-loop `Hopper-v5` return while providing calibrated heteroscedastic uncertainty.
+
+- **GitHub Repository:** [Cyrax321/calibron](https://github.com/Cyrax321/calibron)
+- **Flagship Model:** [Cyrax321/calibron-d1-small](https://huggingface.co/Cyrax321/calibron-d1-small)
+- **License:** GNU Affero General Public License v3.0 (`AGPL-3.0`)
+
+---
+
+## Model Specifications
+
+| Attribute | Value |
+| :--- | :--- |
+| **Model Identifier** | `calibron-d1-nano` |
+| **Architecture** | `CalibronModel` (`d_model=96, n_layers=2, n_heads=4, d_ff=256`) |
+| **Parameters** | `348,682` |
+| **Context Window** | `20` timesteps (`1` fused token per step) |
+| **Capacity Ratio (MoD)** | `0.75` (with final decision token pinned) |
+| **Input / Output** | `state_dim=11`, `action_dim=3` (continuous control) |
+| **Training Dataset** | `mujoco/hopper/medium-v0` (`802,038` train / `97,999` val / `99,367` test windows) |
+
+---
+
+## Benchmark Results (`mujoco/hopper/medium-v0`, `Hopper-v5`)
+
+Evaluated under identical episode-boundary splits (`seed=42`) and 10 closed-loop `Hopper-v5` episodes (`target_return=3600.0`).
+
+| Model | Params | Rollout Return (10 eps) | Mean Ep Length | NLL (lower = better) | Clean MSE | Noisy MSE ($\sigma=0.1$) | Latency (ms) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| [`calibron-d1-small`](https://huggingface.co/Cyrax321/calibron-d1-small) | `2,265,228` | **`3574.14 ± 14.35`** | **`1000.0`** | **`-1.2817`** | `0.0575` | **`0.0773`** | `4.83` |
+| **`calibron-d1-nano` (This Model)** | **`348,682`** | `3462.99 ± 289.96` | `948.8` | `-1.2153` | `0.0659` | `0.0844` | `2.85` |
+| `decision_transformer` | `1,779,459` | `3570.09 ± 28.32` | `1000.0` | `-0.8458` | `0.0417` | `0.0915` | `2.68` |
+| `transformer` | `1,778,691` | `3574.05 ± 23.96` | `1000.0` | `-0.8448` | `0.0420` | `0.0797` | `2.62` |
+| `mlp` | `69,635` | `1439.06 ± 60.89` | `373.1` | `-0.7938` | `0.0558` | `0.0882` | `0.24` |
+
+### Key Findings
+- **5.1x smaller** than Decision Transformer (`348,682` vs. `1,779,459` params) while achieving **`3462.99`** mean return (**2.41x higher** than `mlp`).
+- Outperforms all 3 non-Calibron baselines on probabilistic calibration (`NLL = -1.2153` vs. `-0.8458` for Decision Transformer).
+
+---
+
+## Empirical Figures
+
+![Training Curves](figures/training_curves.png)
+![Pareto Return vs Parameters](figures/pareto_return_vs_params.png)
+![Calibration and Robustness](figures/calibration_and_robustness.png)
+
+---
+
+## Usage
+
+```bash
+git clone https://github.com/Cyrax321/calibron.git
+cd calibron
+pip install -e .
+```
+
+```python
+import numpy as np
+from huggingface_hub import snapshot_download
+from calibron.inference import DecisionPredictor
+
+model_dir = snapshot_download("Cyrax321/calibron-d1-nano")
+predictor = DecisionPredictor.from_pretrained(model_dir)
+
+states = np.zeros((10, 11), dtype=np.float32)
+returns_to_go = np.full((10, 1), 3.6, dtype=np.float32)
+result = predictor.predict(states=states, returns_to_go=returns_to_go)
+print(result)  # {'action': [...], 'uncertainty': ...}
+```
+
+---
+
+## Limitations
+
+- Trained on offline `mujoco/hopper/medium-v0` trajectories; out-of-distribution generalization depends on dataset state-action coverage.
+- Not intended for safety-critical physical control without domain-specific validation.
+
+## Citation
+
+```bibtex
+@software{calibron2026,
+  title   = {Calibron (calibron-d1): Calibrated Adaptive Decision Engine},
+  author  = {Cyrax321},
+  year    = {2026},
+  version = {0.1.0},
+  license = {AGPL-3.0},
+  url     = {https://github.com/Cyrax321/calibron}
+}
+```

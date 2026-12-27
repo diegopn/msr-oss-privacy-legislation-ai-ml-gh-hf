@@ -1,0 +1,80 @@
+---
+license: apache-2.0
+base_model: LightOriginsHQ/LightNav-0
+library_name: llama.cpp
+pipeline_tag: robotics
+tags:
+  - embodied-navigation
+  - vision-language-navigation
+  - qwen3-vl
+---
+
+# LightNav-0 on AX8860 (llama.cpp)
+
+在爱芯 AX8860 的 NPU（4 核）上用 llama.cpp 运行具身导航模型 LightNav-0（基于 Qwen3-VL-4B）：输入第一视角的历史画面和一句导航指令，输出指向 token 和 3 个 RVQ 动作 token，包内客户端把它们解码成 10 步路点。
+LightNav-0 (an embodied-navigation model built on Qwen3-VL-4B) on the 4-core NPU of the Axera AX8860, with llama.cpp: given a first-person frame history and an instruction it outputs a pointing token and three RVQ action tokens, which the bundled client decodes into ten waypoints.
+
+## 性能 / Performance
+
+| 项 / Item | 值 / Value |
+|---|---|
+| 64 帧导航请求，冷启（视觉缓存关闭，23 组画面全算）/ 64-frame request, cold (vision caches off, all 23 tubelets encoded) | **1.52 / 1.41 / 1.37 s** |
+| 64 帧导航请求，同请求重复（视觉缓存命中）/ same request repeated (vision caches hit) | **0.71 / 0.70 / 0.69 s** |
+| 导航输出（6 token）/ navigation output (6 tokens) | 约 31 tok/s |
+| 文本 decode / text decode | 约 34 tok/s |
+| 模型加载（server，含视觉编码器）/ load (server, with the vision encoder) | 约 21 s |
+| 困惑度 / perplexity（`ppl_zh.txt`，`-c 512`，3 段） | 11.72 ± 1.10 |
+
+以上数字均由包内 `sh bench.sh` 在 AX8860（SDK V0.6.0）上测得：内置请求 `sample/nav64_request.json`（975 token），贪心解码，`cache_prompt:false`；冷启用两个缓存开关全关的临时服务、不预热，连跑三次。闭环导航时相邻两步的历史画面大多相同，命中的那部分不再过视觉编码器，耗时介于冷启和重复请求之间。
+All numbers come from `sh bench.sh` on an AX8860 (SDK V0.6.0) with the bundled 975-token request, greedy decoding and `cache_prompt:false`; the cold rows use a fresh server with both vision caches disabled and no warm-up, three runs each. In a closed navigation loop most history frames repeat between steps and skip the vision encoder, so a step lands between the cold and repeated numbers.
+
+## 快速开始 / Quick start
+
+```sh
+sh run.sh -s 18700                                # OpenAI 兼容服务（导航 + 图像 + 文本）/ OpenAI-compatible server
+sh run.sh nav http://127.0.0.1:18700 --frames sample/frames64.npy --instruction "go to the doorway and stop in front of it"
+sh run.sh -i bus.jpg "Describe this image."       # 图像描述 / describe an image
+sh run.sh "Describe the corridor." 64             # 文本补全 / text completion
+sh bench.sh                                       # 复现上表 / reproduce the table above
+```
+
+需要 AX8860 开发板和 SDK 运行库（`/opt/lib`），SDK V0.6.0；HF 下载的文件没有执行权限，用 `sh` 调用即可。导航客户端（`run.sh nav`）需要 Python 3 和 NumPy，可装到包内：`python3 -m pip install --target pylib numpy`。`bench.sh` 只用 `wget`，不需要 Python。
+Needs an AX8860 board with the SDK runtime in `/opt/lib` (SDK V0.6.0); call the scripts with `sh`. The navigation client (`run.sh nav`) needs Python 3 and NumPy (`python3 -m pip install --target pylib numpy` installs it inside the package); `bench.sh` only needs `wget`.
+
+客户端按官方做法选帧（SlowFast 分档、两帧一组、相对时间戳）、每档带空间池化系数，向服务端发 OpenAI 消息格式请求，再用 `action_tokenizer/` 的码本把动作 token 解成路点。客户端和服务端在同一台机器上时（默认 `--transport auto`），客户端把原始 RGB 帧写到 `/dev/shm/lightnav_frames`，请求里用 `shm://` 引用，请求体只有 8 KB 左右；其他机器上的客户端自动改发 PNG（`--transport png`）。`sample/nav64_request.json` 是 `sample/frames64.npy` 对应的完整请求，可直接 POST 到 `/v1/chat/completions`。
+The client selects frames the official way (SlowFast tiers, two-frame tubelets, relative timestamps) with a per-tier spatial pooling factor, sends an OpenAI message request and decodes the action tokens with the codebooks in `action_tokenizer/`. When client and server share a host (default `--transport auto`) the client writes raw RGB frames to `/dev/shm/lightnav_frames` and references them as `shm://`, so the request is about 8 KB; remote clients send PNG instead (`--transport png`). `sample/nav64_request.json` is the full request for `sample/frames64.npy` and can be posted to `/v1/chat/completions` as is.
+
+## 文件 / Files
+
+| 文件 / File | 说明 / Description |
+|---|---|
+| `lightnav-0-q8_0.gguf` | 语言模型权重，Q8_0 GGUF，加载时转成 NPU 的 8-bit 权重（W8A16），4.0 GB / language-model weights, converted to 8-bit NPU weights (W8A16) at load |
+| `LightNav-0-MMPROJ-BF16.gguf` | 视觉部分的图结构和输入定义，0.8 GB（视觉计算由 `kernels/vit_u16.axmodel` 完成）/ vision graph and input definitions; the tower runs in `kernels/vit_u16.axmodel` |
+| `kernels/` | 3 个 4 核 axmodel：视觉编码器（pulsar2 编译，含 deepstack 5/11/17）、prefill、decode（输出头在 decode 内）和 `manifest.json` / three 4-core axmodels: vision encoder (pulsar2, with deepstack), prefill, decode with the output head; plus `manifest.json` |
+| `kernels_ppl/` | 测困惑度用的 prefill（输出每个位置的 logits）和 decode / prefill with per-position logits and decode, for perplexity |
+| `bin/` | `llama-server`、`llama-completion`、`llama-mtmd-cli`、`llama-cli`、`llama-perplexity`、`llama-bench` |
+| `nav_client/`、`action_tokenizer/` | 导航客户端和 RVQ 码本 / navigation client and RVQ codebooks |
+| `run.sh`、`chat_template.jinja` | 运行脚本和对话模板 / run script and chat template |
+| `bench.sh`、`sample/` | 性能复现脚本和固定输入（64 帧画面及对应请求）/ benchmark script and fixed inputs (64 frames and the matching request) |
+| `bus.jpg`、`ppl_zh.txt` | 图像描述示例图、困惑度测试文本 / example image, perplexity text |
+| `BIN_COMMIT`、`SHA256SUMS` | 程序对应的 llama.cpp 提交、全包校验和 / llama.cpp commit of the programs, checksums |
+
+## 正确性 / Correctness
+
+- 导航：24 段 MuJoCo 场景、每段 3 个动作 token，共 72 个，和官方 GPU BF16 推理一致 **68/72（94.4%）**；同样的对比下 CPU 上 BF16/Q8_0 为 69/72，差的那个是两个候选概率几乎相同 / navigation: 68/72 (94.4%) action tokens agree with the official GPU BF16 inference over 24 MuJoCo segments; CPU BF16/Q8_0 scores 69/72 on the same test, the miss being a near tie.
+- 视觉编码器：输出（主输出 + 三层 deepstack）对 BF16 参考 cos **0.9992** / vision encoder: cosine 0.9992 against the BF16 reference over the main output and the three deepstack outputs.
+- 官方评测集（VLN-CE / ObjectNav / 跟踪）尚未在本包上跑 / the official benchmarks (VLN-CE / ObjectNav / tracking) have not been run on this package yet.
+
+## 说明 / Notes
+
+- 运行时占用全部 4 个 NPU 核，服务端固定 `-np 1` / takes all 4 NPU cores; the server runs with `-np 1`.
+- 视觉编码器固定按 448×256 的两帧一组计算；其他尺寸的图先缩放到 448×256，单张图复制成两帧 / the vision encoder works on two-frame 448×256 tubelets; other sizes are resized to 448×256 and a single image is duplicated into a pair.
+- `-b`/`-ub` 用大值（脚本里是 1024），让整条 prompt 一次下发；默认上下文 9216，可用 `CTX=<n>` 改 / keep `-b`/`-ub` large (1024 in the scripts) so the whole prompt goes in one batch; default context 9216, override with `CTX=<n>`.
+- `--mmproj-linear-pos`（`run.sh` 已带）：官方推理对图像 token 用顺序位置而不是 mRoPE，需要这个开关才一致 / `--mmproj-linear-pos` (already in `run.sh`): the official inference gives image tokens sequential positions instead of mRoPE.
+- 请求里每张图可带 `"mergeable": true`（两帧合成一组）和 `"pool_spatial": 1|2|4`（视觉编码后的空间平均池化），客户端会自动填 / each image in a request can carry `"mergeable": true` (two frames form one tubelet) and `"pool_spatial": 1|2|4` (spatial average pooling after the vision encoder); the client fills them in.
+
+## 源码 / Source
+
+https://github.com/ZHEQIUSHUI/llama.cpp （构建提交见 `BIN_COMMIT` / build commit in `BIN_COMMIT`）
+
+原模型 / original model: LightOriginsHQ/LightNav-0（Apache-2.0）

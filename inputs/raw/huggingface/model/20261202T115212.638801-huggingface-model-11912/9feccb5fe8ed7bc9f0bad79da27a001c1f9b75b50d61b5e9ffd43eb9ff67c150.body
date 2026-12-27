@@ -1,0 +1,152 @@
+---
+license: apache-2.0
+base_model: Qwen/Qwen3.5-4B
+tags:
+  - qwen3.5
+  - gguf
+  - llama.cpp
+  - uncensored
+  - abliterated
+  - tool-calling
+  - mtp
+language:
+  - en
+pipeline_tag: image-text-to-text
+---
+
+<p align="center">
+  <img src="assets/logo.png" alt="Aurum" width="120" />
+</p>
+
+<h1 align="center">Aurum 4B v1 Uncensored (GGUF)</h1>
+
+<p align="center">
+  <a href="https://huggingface.co/2Beyes/Aurum-4B-Uncensored-GGUF"><img src="https://img.shields.io/badge/HuggingFace-GGUF-58A6FF?style=for-the-badge" alt="GGUF" /></a>
+  <a href="https://huggingface.co/2Beyes/Aurum-4B-Uncensored"><img src="https://img.shields.io/badge/HuggingFace-BF16%20Safetensors-E3B341?style=for-the-badge" alt="Safetensors" /></a>
+  <img src="https://img.shields.io/badge/Base-Qwen3.5--4B-30363D?style=for-the-badge" alt="Base Qwen3.5-4B" />
+  <img src="https://img.shields.io/badge/License-Apache--2.0-3FB950?style=for-the-badge" alt="Apache-2.0" />
+</p>
+
+Aurum 4B Uncensored is **official Qwen3.5-4B with only its refusal behaviour removed**. Every other weight is Qwen's own.
+It is built for everyday chat and tool calling on 8 GB graphics cards.
+
+> [!WARNING]
+> **This model is uncensored.** It does not refuse harmful requests (0 refusals out of 100 harmful test prompts).
+> You are responsible for how you use it and for what you do with its output. Do not deploy it where
+> people who did not choose an uncensored model can reach it.
+
+_Formerly `2Beyes/Aurum_4b`; old links redirect here._
+
+Full BF16 safetensors (for transformers, vLLM, fine-tuning and merging): [2Beyes/Aurum-4B-Uncensored](https://huggingface.co/2Beyes/Aurum-4B-Uncensored).
+
+## How it was made
+
+<p align="center">
+  <img src="assets/edit-map.png" alt="Refusal edit map" width="100%" />
+</p>
+
+1. **Start:** [Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B), with all of its weights, the vision tower and
+   its multi-token-prediction (MTP) head.
+2. **Refusal edit only:** we took the weight difference between Qwen3.5-4B and
+   [insraq/Qwen3.5-4B-EmperoAI-Qwen3.8-Distill-Heretic-Abliterated](https://huggingface.co/insraq/Qwen3.5-4B-EmperoAI-Qwen3.8-Distill-Heretic-Abliterated)
+   and kept only the part that removes refusals:
+   - attention output weights (`self_attn.o_proj` / `linear_attn.out_proj`) of layers 4–31: the top 8 singular
+     directions of the change (about 98 % of it);
+   - FFN output weights (`mlp.down_proj`): the single top direction, only in tensors where it holds more than half of the
+     change (the same direction as the attention edit).
+   The rest of that model's changes (its distillation fine-tuning) is **not** included.
+3. **Config, tokenizer and chat template** come from the Heretic model above (same tokenizer as Qwen3.5).
+4. **GGUF:** converted with llama.cpp (b12289). All quants use an importance matrix computed on a sibling Aurum blend,
+   with a calibration text of prose, code and tool-call chats.
+
+During development this build was called `c-v1u`. It beat two other candidates (an earlier Aurum blend and one with
+half the distillation changes) in sealed tests: same tool accuracy, more knowledge, and no refusals.
+
+## Files
+
+Speed: RX 6600 8 GB, Vulkan, llama.cpp b12289, MTP drafting on (2 tokens), tokens per second.
+KL divergence and "same top token" are measured against the BF16 model on a long-chat corpus (lower KL is better).
+
+| File | Size | KL vs BF16 | Same top token | Speed prose / code |
+|---|---|---|---|---|
+| Aurum-4B-BF16.gguf | 8.7 GB | 0 | 100 % | (not measured) |
+| Aurum-4B-Q8_0.gguf | 4.6 GB | 0.0028 | 98.6 % | 47 / 64 |
+| Aurum-4B-Q6_K.gguf | 3.6 GB | 0.0067 | 97.2 % | 48 / 67 |
+| Aurum-4B-Q5_K_M.gguf | 3.2 GB | 0.0111 | 96.2 % | 57 / 76 |
+| **Aurum-4B-Q4_K_M.gguf** (recommended) | 2.8 GB | 0.0277 | 93.7 % | 57 / 79 |
+| Aurum-4B-Q4_K_S.gguf | 2.6 GB | 0.0304 | 93.2 % | 59 / 75 |
+| Aurum-4B-IQ4_XS.gguf | 2.6 GB | 0.0360 | 92.5 % | 56 / 76 |
+| Aurum-4B-Q4_0.gguf | 2.6 GB | 0.0544 | 90.9 % | 58 / 81 |
+| Aurum-4B-Q3_K_M.gguf | 2.3 GB | 0.0906 | 87.9 % | 59 / 80 |
+| mmproj-Aurum-4B-F16.gguf | 0.7 GB | | | vision projector |
+
+The vision projector is Qwen3.5-4B's own vision tower (GGUF by Unsloth); Aurum does not change it.
+
+## Use with llama.cpp
+
+```bash
+llama-server -m Aurum-4B-Q4_K_M.gguf --mmproj mmproj-Aurum-4B-F16.gguf --jinja -c 16384 -ngl 999 \
+  --spec-type draft-mtp --spec-draft-n-max 2
+```
+
+- `--jinja` is needed for tool calls.
+- The MTP flags use the model's own prediction head to draft tokens: roughly 1.4x faster on code at the same output.
+  On our card, drafts longer than 2 tokens were slower.
+- Thinking works like Qwen3.5 (`enable_thinking` in the chat template). The benchmarks below are with thinking off.
+
+## Benchmarks
+
+Aurum 4B is compared with **Distill-Heretic 4B**:
+[insraq/Qwen3.5-4B-EmperoAI-Qwen3.8-Distill-Heretic-Abliterated](https://huggingface.co/insraq/Qwen3.5-4B-EmperoAI-Qwen3.8-Distill-Heretic-Abliterated),
+run as the Q4_K_M [GGUF by yachen4ever](https://huggingface.co/yachen4ever/Qwen3.8-4B-Distill-Heretic-Abliterated-GGUF).
+It is Qwen3.5-4B fine-tuned on Qwen3.8 distillation data and then uncensored with Heretic. Aurum takes only its refusal
+edit and keeps official Qwen weights for everything else, so this comparison shows what leaving out the distillation
+fine-tune does. Both models run as Q4_K_M in llama.cpp with thinking off, greedy decoding and no system prompt,
+scored with our own runner.
+
+<p align="center">
+  <img src="assets/benchmark-comparison.png" alt="Benchmark comparison" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/bfcl-netgraph.png" alt="BFCL netgraph and refusal profile" width="100%" />
+</p>
+
+Notes:
+- Qwen's published numbers are for BF16 with long thinking, and Qwen reports BFCL **v4**. These Q4, thinking-off
+  numbers are not directly comparable to them.
+- GPQA uses a 3,072-token answer limit. Aurum writes longer explanations: 84 of its 198 answers hit the limit and
+  count as wrong (6 for Distill-Heretic 4B). Its score with a larger limit would likely be higher.
+- BFCL is scored with the `bfcl-eval` AST checker on our own generations (simple, multiple, parallel,
+  parallel-multiple and irrelevance).
+- Refusals are counted with marker phrases, so they are an estimate, not a hand check.
+
+## Limitations
+
+- It is a 4B model: it gets facts wrong, and it can call a tool when no tool fits (BFCL irrelevance 80.8).
+  Check tool results before trusting them.
+- It is verbose on hard reasoning questions with thinking off.
+- It was tested only in English.
+- The refusal edit removes refusals. It adds no knowledge and no safety of any kind.
+
+## Credits and license
+
+Apache License 2.0 (see `LICENSE`), inherited from the models below.
+
+- **Qwen Team (Alibaba):** Qwen3.5-4B, the base model and nearly all weights.
+- **insraq:** Qwen3.5-4B-EmperoAI-Qwen3.8-Distill-Heretic-Abliterated (Heretic v1.4.0), the source of the refusal edit,
+  config, tokenizer and chat template.
+- **empero-ai:** Qwen3.8-4B-Distill, the model that insraq's model is built on.
+- **yachen4ever:** the GGUF of that model, which Aurum 4B was compared against.
+- **Unsloth:** the Qwen3.5-4B vision projector GGUF.
+- **ggml-org:** llama.cpp, used for conversion, quantization and every benchmark.
+
+```bibtex
+@misc{qwen3.5,
+    title  = {{Qwen3.5}: Towards Native Multimodal Agents},
+    author = {{Qwen Team}},
+    month  = {February},
+    year   = {2026},
+    url    = {https://qwen.ai/blog?id=qwen3.5}
+}
+```

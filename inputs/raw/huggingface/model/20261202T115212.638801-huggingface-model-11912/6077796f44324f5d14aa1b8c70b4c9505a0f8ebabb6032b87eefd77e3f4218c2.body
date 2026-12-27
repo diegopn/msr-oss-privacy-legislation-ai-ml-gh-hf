@@ -1,0 +1,66 @@
+---
+license: apache-2.0
+base_model: StrandsAgents/strands-decider-26B-A4B-gemma4-v2-2611
+base_model_relation: quantized
+tags:
+- strands-decider
+- decision
+- gemma4
+- bitsandbytes
+- nf4
+- 4-bit
+---
+
+# Strands Decider v2 26B-A4B, 4-bit (NF4)
+
+StrandsAgents' [Strands Decider v2 26B-A4B](https://huggingface.co/StrandsAgents/strands-decider-26B-A4B-gemma4-v2-2611)
+in 4-bit, so it runs in Strands' own package on one 24 GB GPU. The bf16 release is 52 GB.
+
+## What changed
+
+- Every linear layer except the output head and the router's projection is NF4 (bitsandbytes, double quantization,
+  bf16 compute), the settings of Strands' own 31B 4-bit package.
+- The routed experts are 4-bit too. transformers' bitsandbytes path quantizes linear layers only and would keep the
+  3D expert tensors in bf16, so `strands_nf4.py` splits each expert into gate-up and down layers and quantizes those.
+- Embeddings, norms, the router, the readout and the output head stay bf16 as Strands shipped them.
+- The weights take 14.5 GB on disk and 13.5 GiB on the GPU. `strands_nf4.py` loads them directly, with no bf16
+  copy. `tensors.sha256.json` lists every tensor's hash. Strands' config, tokenizer, readout, decision config, golden
+  vectors, licence and notice are here unchanged.
+
+## Measured
+
+On Strands' own golden vectors (150 requests, 300 questions), this checkpoint picks the same top answer as the bf16
+reference on 297 of 300 questions (99 %). The largest change in any option's probability averages 0.013 per question.
+
+With the Decision Index's own public kit and scorer, it scores 68.83 on a 3,000-row sample of the public set. The
+index's 0.4.1 board lists the bf16 model at 68.98 on the public set.
+
+On one RTX 3090, a decision takes 2.9, 3.4 and 3.7 s (median) on texts of about 265, 744 and 2,000 tokens, one at a
+time. The experts run as a loop over 4-bit layers, with no fused MoE kernel. Peak GPU memory is 17.0 GiB.
+
+## Running it
+
+```bash
+pip install "strands-decider==0.4.0" "transformers==5.21.0" "bitsandbytes==0.50.2" accelerate
+hf download Broadnet/strands-decider-26B-A4B-gemma4-v2-2611-bnb-4bit --local-dir strands-26b-nf4
+python strands-26b-nf4/strands_nf4.py serve strands-26b-nf4 --port 8030
+```
+
+Then send System One requests to `http://127.0.0.1:8030/v1/systemone`, as with Strands' own server. It runs smaller
+batches than Strands' default, so a long text with many questions fits 24 GB, and the answers stay the same.
+`SD_MAX_BATCH`, `SD_MAX_BATCH_TOKENS` and `SD_REUSE_MAX_STATE` set the sizes. The server also takes images, but every
+number above comes from text.
+
+`python strands_nf4.py save <bf16 release> <out>` rebuilds this checkpoint, and `check <out> tensors.sha256.json`
+compares a reload with it tensor by tensor.
+
+## Credits
+
+- Strands Decider v2 26B-A4B and the `strands-decider` package by StrandsAgents, built on Gemma 4 26B-A4B by Google.
+- Quantized with bitsandbytes.
+- Quantized and measured by BroadNet.
+
+## Licence
+
+Apache-2.0, the same as Strands' release. `LICENSE` and `NOTICE` are theirs. Our changes are the 4-bit weights and the
+files `strands_nf4.py`, `tensors.sha256.json`, `SHA256SUMS` and this card.

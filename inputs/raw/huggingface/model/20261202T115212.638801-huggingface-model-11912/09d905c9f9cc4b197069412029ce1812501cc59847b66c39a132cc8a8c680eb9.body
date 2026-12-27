@@ -1,0 +1,94 @@
+---
+license: apache-2.0
+base_model:
+  - OpenUncensored/Inkling-2-Mini-Uncensored
+  - thinkingmachines/Inkling-2-Mini
+base_model_relation: quantized
+tags:
+  - basalt
+  - inkling2
+  - inkling-2-mini
+  - uncensored
+  - abliterated
+  - nvfp4
+  - mxfp8
+  - dflash2
+  - moe
+---
+
+# Inkling 2 Mini Uncensored: Basalt pack (NVFP4-MX8 + DFlash 2)
+
+A [Basalt](https://github.com/jesdga95/basalt) pack of [OpenUncensored's Inkling 2 Mini Uncensored](https://huggingface.co/OpenUncensored/Inkling-2-Mini-Uncensored)
+(Thinking Machines' [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) with refusals removed by
+abliteration), with the [DFlash 2 drafter](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2) inside. It is laid out
+like the stock `Inkling-2-Mini-NVFP4-MX8` pack, so it runs anywhere that pack runs, including one 16 GB RTX 50-series card
+with 64 GB of RAM.
+
+| file | size |
+|---|---|
+| `Inkling-2-Mini-Uncensored-NVFP4-MX8-DFlash2.basalt` | 19.6 GB |
+
+## What changed against the stock pack
+
+OpenUncensored's edit touches only the 20 attention output projections (layers 4 to 23). Compared tensor by tensor with
+the stock `NVFP4-MX8` + DFlash 2 pack built by the same converter:
+
+- **different:** the 20 `blk.4-23.attn_output` tensors (Q8_0, as in the stock pack);
+- **byte for byte the same:** every routed expert (the release's own NVFP4 and MXFP8 bits), every other tensor, the
+  tokenizer and chat template, and the DFlash 2 drafter;
+- the vision encoder's tensors are the same.
+
+## How it was built
+
+1. The edit comes from [OpenUncensored/Inkling-2-Mini-Uncensored-LoRA](https://huggingface.co/OpenUncensored/Inkling-2-Mini-Uncensored-LoRA)
+   (rank 2, alpha 2). It was merged into the official BF16 attention weights (`W + (alpha/r)·B·A`, rounded to BF16 with
+   round-to-nearest-even). Checked against OpenUncensored's published model tensor by tensor: the LoRA merge reproduces
+   8 of the 20 bit for bit; for the loop-core layers 6-17 (edit strength 2.5) it differs in 21-34 near-zero values per tensor,
+   so the pack uses their published tensors there. All 20 edited tensors are therefore bit for bit OpenUncensored's.
+2. Basalt's converter (upstream `tools/convert/convert.py`) then built the pack, with the DFlash 2 drafter:
+
+```
+python3 tools/convert/convert.py --checkpoint <merged checkpoint> --dflash2 <Inkling-2-Mini-DFlash2> \
+    --out Inkling-2-Mini-Uncensored-NVFP4-MX8-DFlash2.basalt --name "Inkling 2 Mini Uncensored (DFlash 2)"
+```
+
+## Run it
+
+Basalt 0.6.0 or later (the first release that reads DFlash 2 from a pack). Download the pack, then point a config at it:
+
+```
+hf download ykarout/Inkling-2-Mini-Uncensored-Basalt Inkling-2-Mini-Uncensored-NVFP4-MX8-DFlash2.basalt --local-dir models
+```
+
+```json
+{
+  "version": 2,
+  "models": [{"model": "models/Inkling-2-Mini-Uncensored-NVFP4-MX8-DFlash2.basalt", "gpu": "0", "kv": "int8",
+              "max-context": 262144, "fit-max-tokens": true}],
+  "engine": {"spec": 8},
+  "server": {"host": "127.0.0.1", "port": 8080}
+}
+```
+
+```
+bin/basalt serve --config basalt_config.json
+```
+
+Speed should match the stock pack: the bytes the engine reads per token are the same. Thinking effort works as on the
+original: the chat template defaults to 0.9, and requests can set `reasoning_effort` (`none` to `max`, or 1-100).
+
+## Quality and behaviour
+
+Refusal and MMLU results for this edit are OpenUncensored's (see their model card); this pack adds only the Q8_0 rounding
+of the attention, gate, short-conv and output projections that every Basalt `NVFP4-MX8` pack carries. Long agent tasks are
+not measured.
+
+## Responsibility
+
+This model follows instructions the original refuses, including harmful ones. You are responsible for how you use it and
+for complying with the law where you are.
+
+## Credits and license
+
+Apache 2.0, as all three sources: the model is Thinking Machines' Inkling 2 Mini; the abliteration is OpenUncensored's;
+the DFlash 2 drafter is incoai's; the engine and converter are Basalt (jesdga95). This repo only repackages them.

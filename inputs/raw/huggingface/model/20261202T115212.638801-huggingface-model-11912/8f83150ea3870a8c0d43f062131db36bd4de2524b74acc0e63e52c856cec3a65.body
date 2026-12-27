@@ -1,0 +1,132 @@
+---
+license: apache-2.0
+language:
+- en
+- zh
+- ja
+- ko
+tags:
+- tts
+- kokoro
+- multilingual
+- code-switching
+- tensorrt
+---
+
+# Unified EN + CJK One-Voice Multilingual Kokoro-82M
+
+## Goal
+
+Deliver a drop-in native 24 kHz **Kokoro-82M** checkpoint (`n_token = 178`, exact 5 native submodules `bert`, `bert_encoder`, `text_encoder`, `predictor`, `decoder`, zero adapter or wrapper layers, stock `af_heart.pt` voice pack) that speaks **English (EN), Mandarin Chinese (ZH), Japanese (JA), and Korean (KO)** in one consistent voice (`af_heart`) while preserving deterministic raw-G2P synthesis, monotonic non-autoregressive alignment, and native TensorRT 11 FP16 compilation.
+
+### Architectural Invariants
+
+1. **Deterministic Raw-G2P + Monotonic Duration**: Synthesis is strictly driven by an explicit grapheme-to-phoneme frontend feeding a non-autoregressive monotonic-duration acoustic model (`KokoroModel`). Arbitrary text, URLs, identifiers, or symbol strings degrade deterministically at the G2P/vocabulary boundary instead of hallucinating speech.
+2. **Single Voice Across Four Languages**: One speaker identity (`af_heart`) speaks EN, ZH, JA, and KO with native lexical tones, pitch accent, and laryngeal contrasts rather than switching voices per language or leaking heavy L1 accent.
+3. **Explicit CJK Phonological Representation**: Mandarin lexical tones (T1–T5), Japanese pitch accent (rise/downstep) and moraic geminates, and Korean three-way stop contrasts (lenis / aspirated / fortis) plus unreleased coda stops are represented directly inside Kokoro's 178-token table.
+4. **Drop-In Runtime & TensorRT 11 FP16 Compatibility**: Checkpoints retain exact stock parameter layouts so `KokoroModelLoader` loads them with `strict=True` and `kokoro.compile.compile_artifact` compiles them directly into the TensorRT 11 FP16 + CUDA-graph runtime with zero root dependency additions.
+
+## Frozen 126/178 Unified Token Contract (`kokoro/multilingual.py`)
+
+Stock `hexgrad/Kokoro-82M` v1.0 uses `n_token = 178` with 114 active tokens and 63 unused IDs. All 114 stock token IDs are preserved verbatim. Twelve unused IDs are assigned to single-codepoint tokens compatible with `TextFrontend.phonemes_to_ids`'s character-by-character tokenizer:
+
+| Token ID | Symbol | Role | Warm-Init Source ID(s) |
+| --- | --- | --- | --- |
+| `149` | `Ⓐ` | English language-span tag | Mean of EN rows (`43, 47, 51, 57, 63`) |
+| `150` | `Ⓩ` | Mandarin language-span tag | Mean of ZH rows (`77, 130, 126, 140`) |
+| `151` | `Ⓙ` | Japanese language-span tag | Mean of JA rows (`110, 125, 115, 77`) |
+| `152` | `Ⓚ` | Korean language-span tag | Mean of KO rows (`110, 138, 125, 53`) |
+| `154` | `ꜜ` | Japanese pitch downstep (H -> L, distinct from ZH T3 `169:'↓'`) | `169` (`↓`) |
+| `159` | `ㅃ` | Korean fortis `/p͈/` | `58` (`p`) |
+| `160` | `ㄸ` | Korean fortis `/t͈/` | `62` (`t`) |
+| `161` | `ㄲ` | Korean fortis `/k͈/` | `53` (`k`) |
+| `163` | `ㅆ` | Korean fortis `/s͈/` | `61` (`s`) |
+| `165` | `ㅉ` | Korean fortis `/t͈ɕ/` | `21` (`ʨ`) |
+| `166` | `̚` | Korean unreleased coda stop (`p̚`, `t̚`, `k̚`, word/utterance-final only) | Mean of `53, 58, 62` (`k, p, t`) |
+| `170` | `˧` | Mandarin Tone 5 (neutral tone) | Mean of `169, 171, 172, 173` (`↓ → ↗ ↘`) |
+
+Key contract rules:
+- Printable circled letters (`Ⓐ Ⓩ Ⓙ Ⓚ`) keep phoneme streams legible in logs, manifests, and traces.
+- Japanese moraic geminates (*sokuon* `っ`) reuse stock `148` (`ʔ`).
+- Language-span tags are emitted on script transitions; `TextFrontend.split_phonemes_to_context` (`kokoro/pipeline.py`) prevents stranding a tag at the end of a context chunk and re-emits the active tag at the start of continuation chunks.
+- Training applies 50% `Ⓐ` tag dropout on English utterances so both untagged stock English and explicitly tagged mixed-script English are supported seamlessly.
+
+## Native-IPA Frontend (`kokoro/g2p.py`, `kokoro/pipeline.py`)
+
+`kokoro/g2p.py` implements `NativeMultilingualG2P` directly over the 126/178 vocabulary (`tools/synth/g2p_native.py` re-exports from `kokoro.g2p`), and `TextFrontend` (`kokoro/pipeline.py`) activates it automatically whenever `is_multilingual_vocab(vocab)` is true (while preserving stock `misaki.MultilingualG2P` for 114/178 artifacts):
+- **English**: `misaki` EN G2P (`espeak` fallback), with alphanumeric and post-English numeric binding (`FP16`, `RTX 3080`, `PyTorch 2.6`, `Python 3.12`, `HTTP 404`) kept in English spans while CJK-unit numerals (`50毫秒`, `2026年`, `3시`) stay in CJK spans.
+- **Mandarin**: `pypinyin` + `jieba` IPA with Arabic numeral expansion (`cn2an` with a safe fallback), explicit T1–T5 tone tokens (`→ ↗ ↓ ↘ ˧`), and curated lexical disambiguation overrides (`_ZH_PHRASE_OVERRIDES`).
+- **Japanese**: `pyopenjtalk` IPA with explicit downstep `ꜜ` pitch-accent markers, moraic geminates (`ʔ`), post-foreign leading 1-mora particle downstep cleanup, and clause-local Han+Kana script resolution (`kokoro/multilingual.py`).
+- **Korean**: NFC Jamo composition, decimal and standalone-digit expansion, sentence-context `g2pkk` phonological assimilation (`descriptive=True, group_vowels=False`), explicit fortis tokens (`ㅃ ㄸ ㄲ ㅆ ㅉ`), word/utterance-final unreleased coda `̚`, and cross-space liquidization (`l + ɾ -> l`).
+- **Mid-Utterance Language Switching**: Script transitions emit a single-space boundary before the target tag (`Ⓐ Ⓩ Ⓙ Ⓚ`) so language switches remain acoustically silent and clean across EN/ZH/JA/KO boundaries.
+
+## Parallel-Speaker Corpus & Alignment (`tools/synth/`, `training/`)
+
+To prevent speaker-identity and language-accent entanglement from multi-speaker monolingual corpora, training combines a ~60,000-clip single-speaker `af_heart` 24 kHz mono monolingual corpus with a 972-clip parallel `af_heart` code-switching corpus (`corpus_v9_cs`, generated by `tools/synth/cs_prompts.py` and `tools/synth/synth_cs_corpus.py`), all normalized to -23 LUFS:
+- **English**: Synthesized from stock `hexgrad/Kokoro-82M` (`af_heart`).
+- **CJK (ZH / JA / KO)**: Synthesized with `Qwen/Qwen3-TTS-12Hz-1.7B-Base` (`tools/synth/qwen3_fast.py`) conditioned on native-accent `af_heart` anchors per language, filtered through `tools/synth/filter_gates.py` (ASR CER, UTMOS, Silero VAD trim, duration/RMS/peak bounds, `tail_rms_ratio >= 0.35`, and zero-dropped 126/178 G2P agreement).
+- **Code-Switching (`corpus_v9_cs`)**: Covers five code-switching patterns (`zh_en`, `ja_en`, `ko_en`, `en_cjk`, `multi_way`) targeting cross-language stop aspiration (`p/t/k` in English words embedded inside CJK sentences) and short 1-frame (`25 ms`) silent mid-utterance language-tag transitions (`insert_mid_tag_durations`).
+- **Forced Alignment**: Word/morpheme spans from `Qwen/Qwen3-ForcedAligner-0.6B` (`training/forced_align.py`) refined via acoustic CTC+MAS alignment (`training/train_aligner.py`, `training/aligner.py`) into exact integer frame durations (`durations_v8_train.pt`, `durations_cs_train.pt`), paired with StyleTTS 2 `JDCNet` F0 and `log_norm` energy targets (`training/stts2_features.py`).
+
+## StyleTTS 2 Full-Model Training & Vocoder Precision (`training/train_stts2.py`, `kokoro/istftnet.py`)
+
+`training/train_stts2.py` trains all 5 native Kokoro-82M submodules end-to-end under the authentic StyleTTS 2 GAN + WavLM objective while keeping stock `af_heart.pt` (`[510, 1, 256]`) verbatim:
+- **Adversarial & Perceptual Losses (`training/stts2_losses.py`)**: Multi-Period Discriminator (`MPD`) + Multi-Resolution Spectrogram Discriminator (`MRD`) with LSGAN, feature matching, and relativistic TPRLS; paired 13-layer `microsoft/wavlm-base-plus` SLM feature matching; multi-resolution mel reconstruction (`MultiResolutionSTFTLoss`) + L1 mel stabilizer; `JDCNet` F0, `log_norm` energy, and duration L1/BCE losses; plus a lightweight frozen stock-Kokoro latent anchor on English batches.
+- **Frozen-Generator Timbre Lock (`--freeze-generator`)**: Fine-tuning `bert`, `bert_encoder`, `text_encoder`, `predictor`, and `decoder.encode`/`decoder.decode` while keeping `decoder.generator` locked to stock `af_heart` preserves studio high-frequency air (8–12 kHz) and speaker identity while allowing full CJK articulation, tones, pitch accent, and Korean stop-laryngeal prosody.
+- **Rare-Token & Korean Fortis Optimization**: Dual-table embedding warm-start (`training/warm_start.py`) paired with `--new-token-lr` / `--new-token-te-lr` (matching `text_encoder.embedding`'s ~24x larger row norm relative to `bert`), orthogonal symmetry breaking (`--perturb-stuck-tokens`), and within-Korean word-initial fortis upsampling (`--fortis-boost`) that preserves the overall KO language mix.
+- **cuDNN TF32 Buzz Guard (`kokoro/istftnet.py`)**: On Ampere+ GPUs, 10-bit cuDNN TF32 precision in `Decoder.decode_features`, `Generator.compute_source_pyramid`, and `Generator.forward_with_source_pyramid` introduces periodic 4.8 kHz / 9.6 kHz stride artifacts. `_fp32_cudnn_context` enforces IEEE FP32 cuDNN convolutions in both eager CUDA execution and CUDA graph capture (using a thread-safe reference count that preserves `cudnn.enabled` and restores the caller's `allow_tf32` state on exit) while staying transparent to `torch.onnx.export(dynamo=True)` and `torch.compile`.
+- **Training-Time `SineGen` Excitation (`kokoro/istftnet.py`)**: `SineGen` randomizes initial overtone phases and adds voiced/unvoiced excitation noise during `.train()` while keeping `.eval()` deterministic.
+
+## Evaluation Stack (`training/eval_sota.py`, `training/eval_code_switching.py`)
+
+Checkpoints are evaluated on four suites — held-out `val64` (16 clips/language), out-of-domain `stress36` (`training/stress_suite.jsonl`, 9 clips/language covering conversational, short, long-form, and numeric prompts), anti-LM `minimal_pairs` (`training/minimal_pairs.jsonl`, 29 clips testing EN voicing/sibilants, ZH tones & polyphones, JA geminates & vowel length, and KO 3-way stop contrasts in neutral carriers), and the 48-clip mixed-script `code_switching` suite (`training/code_switching_suite.jsonl` across `zh_en`, `ja_en`, `ko_en`, `en_cjk`, and `multi_way`):
+
+- **ASR & Zero-LM Acoustic CTC**: `Qwen/Qwen3-ASR-1.7B-hf` (auto-LID, numeral-normalized CER, forced-KO CER, mean/p10 token log-probs), `ibm-granite/granite-speech-5.0-470m-turboctc` (EN+JA NAR-CTC), `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` ONNX (zero-LM SAN-M CTC across all 4 languages), plus language-specific zero-LM phoneme/letter CTC on minimal pairs (`slplab/wav2vec2-xls-r-300m_phone-mfa_korean`, `prj-beatrice/japanese-hubert-base-phoneme-ctc-v4`, `facebook/wav2vec2-large-960h-lv60-self`).
+- **Speaker Similarity & Cross-Language Consistency**: `PalabraAI/redimnet2` (`B6`) and `lab260/redimnet2-plus` (`R2+` LMFT) measured against `af_heart` reference audio, plus within-utterance EN<->CJK span speaker cosine on code-switched clips.
+- **Perceptual Quality, Artifacts & Prosody**: `tarepan/SpeechMOS:v1.2.0` (`utmos22_strong`), Meta `audiobox_aesthetics` (`AES-CE`, `AES-PQ`), `upskyy/komos` (PyTorch CUDA KO MOS), Microsoft 48 kHz `SIGMOS` ONNX (`COL`, `DISC`, `SIG`, `OVRL`), Welch PSD iSTFTNet stride-buzz detector (`istft_buzz_db`, `hf_energy_ratio_8_12k_db`), `tail_rms_ratio`, mid-utterance language-tag frame duration telemetry, and `SwiftF0` ref-free + Sakoe-Chiba banded speaker-centered DTW F0 parity (`f0_corr`, `f0_centered_rmse_st`, `f0_slope_corr`).
+- **Interactive Listening Grid (`eval_sota.py grid`)**: Generates a self-contained side-by-side HTML audio comparison page across checkpoints and minimal pairs.
+
+## Release Checkpoint Benchmark Summary (`v8_cs`, 800-step code-switching continuation)
+
+Published in `8q0sb/kokoro-multilingual-one-voice` (`kokoro-v1_0.pth`, `voices/af_heart.pt`, `config.json`), continuing from `v7_fortis_champ` with `--cs-weight 0.20`, `--fortis-boost 6.0`, `--freeze-generator`, and warm-started MPD/MRD discriminators:
+
+### Held-Out `val64` (16 clips/language)
+
+| Lang | `Q3-CER` (med) | `LID` | `SV-CTC` (0-LM) | `SIM B6` / `R2+` | `UTMOS` | `SIGMOS OVRL` | `KOMOS` | `Buzz (dB)` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **EN** | `1.1%` (`0.0%`) | `100%` | `2.1%` | `0.849` / `0.803` | `4.522` | `3.56` | — | `-0.59` |
+| **ZH** | `0.5%` (`0.0%`) | `100%` | `0.5%` | `0.486` / `0.560` | `4.263` | `3.39` | — | `+1.47` |
+| **JA** | `7.6%` (`2.8%`) | `100%` | `6.1%` | `0.521` / `0.572` | `4.280` | `3.33` | — | `+0.82` |
+| **KO** | `0.0%` (`0.0%`) | `100%` | `0.8%` | `0.461` / `0.516` | `4.377` | `3.39` | `4.348` | `+0.85` |
+
+### Out-of-Domain `stress36` (20/20 hard gates passed) & `minimal_pairs` (29 clips)
+
+| Lang | `stress36` `Q3-CER` (med) | `stress36` `SV-CTC` / `Granite` | `stress36` `SIM B6` / `R2+` | `stress36` `UTMOS` / `SIGMOS` | `stress36` `Buzz` | `minimal_pairs` Hit Rate |
+| --- | --- | --- | --- | --- | --- | --- |
+| **EN** | `0.2%` (`0.0%`) | `1.6%` / `0.2%` | `0.820` / `0.786` | `4.509` / `3.47` | `-0.58 dB` | `100%` Q3 / `100%` SV / `83%` Phone |
+| **ZH** | `0.4%` (`0.0%`) | `1.5%` / — | `0.514` / `0.570` | `4.312` / `3.50` | `+1.25 dB` | `100%` Q3 (`8/8`) / `75%` SV |
+| **JA** | `6.4%` (`3.8%`) | `2.9%` / `1.7%` | `0.516` / `0.571` | `4.338` / `3.35` | `+1.22 dB` | `100%` Phone (`6/6`) / `83%` SV |
+| **KO** | `8.0%` (`1.1%`) | `11.5%` / — | `0.502` / `0.580` | `4.357` / `3.38` (`KOMOS 4.183`) | `+0.56 dB` | `100%` Phone (`9/9`) / `78%` Q3 / `78%` SV |
+
+### 48-Clip Code-Switching Stress Suite (`training/code_switching_suite.jsonl`, default `mid_tags`)
+
+| Variant | `Q3-CER` (`zh_en`) | `SV-CTC` (0-LM) | `SV EN-rec` | `UTMOS` | `SIGMOS OVRL / DISC` | `B6` / `R2+` (`EN<->CJK`) | `Mid-Tag Dur` (max) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `v7_fortis_champ` (pre-frontend fixes) | `27.1%` (`18.2%`) | `38.6%` | `52.9%` | `4.407` | `3.48 / 4.26` | `0.657` / — (`0.531` / —) | `57.8 ms` (`175 ms`) |
+| `v7_fortis_champ` + frontend fixes | `23.5%` (`12.4%`) | `41.0%` | `58.5%` | `4.411` | `3.48 / 4.30` | `0.675` / `0.708` (`0.529` / `0.544`) | `52.0 ms` (`150 ms`) |
+| **`v8_cs` (frontend + acoustic)** | **`23.7%` (`9.2%`)** | **`35.4%`** | **`60.8%`** | **`4.440`** | **`3.49 / 4.25`** | **`0.655` / `0.688` (`0.518` / `0.525`)** | **`29.5 ms` (`100 ms`)** |
+
+- **Native TensorRT 11 FP16 Verification**: Compiled cleanly via `kokoro.compile.compile_artifact` (`5` `ConvTranspose1d` modules rewritten to `StaticPhaseConvTranspose1d`, `torch.onnx.export(..., dynamo=True)` opset 18). End-to-end synthesis passes live EN/ZH/JA/KO and mixed-script code-switching inference with `100%` finite outputs and FP32/FP16 parity verified via `training/check_fp16_safety.py --run-trt`.
+- **FP16 Weight Safety Audit (`training/check_fp16_safety.py`)**: `0` failures, `0` warnings across all `548` exported tensors (`global_max_abs = 12.23`, `p99.9 = 11.97`).
+
+## Monorepo Layout & Dependency Isolation
+
+Root `pyproject.toml` and `uv.lock` remain strictly inference-only:
+
+- `kokoro/multilingual.py` — Zero-extra-dependency 126/178 vocabulary contract, config builder/validator, clause-local Han+Kana and alphanumeric script segmenter, and garbage-input sanitizer.
+- `kokoro/g2p.py` — Canonical native EN/ZH/JA/KO 126/178 G2P (`NativeMultilingualG2P`).
+- `kokoro/pipeline.py` — Automatic `NativeMultilingualG2P` activation for 126/178 multilingual checkpoints and language-tag preservation across `TextFrontend.split_phonemes_to_context` chunk boundaries.
+- `kokoro/istftnet.py` — Training-time `SineGen` phase/noise excitation and eager CUDA cuDNN FP32 precision guard (`_fp32_cudnn_context`).
+- `kokoro/__init__.py` — Lazy `compile_artifact`/`KokoroTRT` exports so training/tooling modules can import `kokoro.multilingual` without `tensorrt` installed.
+- `tools/synth/` — Standalone offline synthetic data generation, code-switching corpus builder (`cs_prompts.py`, `synth_cs_corpus.py`), and corpus filtering (`tools/synth/pyproject.toml`).
+- `training/` — Standalone StyleTTS 2 GAN+WavLM trainer (`train_stts2.py`), acoustic aligner (`train_aligner.py`, `forced_align.py`, `aligner.py`), warm-start/exporter (`warm_start.py`), FP16 safety auditor (`check_fp16_safety.py`), and 2026 SOTA + code-switching evaluation suite (`eval_sota.py`, `eval_code_switching.py`, `stress_suite.jsonl`, `minimal_pairs.jsonl`, `code_switching_suite.jsonl`).

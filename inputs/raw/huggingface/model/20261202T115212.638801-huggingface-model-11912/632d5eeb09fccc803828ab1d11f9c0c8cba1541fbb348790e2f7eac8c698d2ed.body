@@ -1,0 +1,130 @@
+---
+license: apache-2.0
+base_model: thinkingmachines/Inkling-2-Mini
+base_model_relation: finetune
+pipeline_tag: image-text-to-text
+language:
+- en
+tags:
+- inkling2_loop
+- moe
+- tool-calling
+- agent
+- code
+- web
+- quantized
+- apple-silicon
+---
+
+<h1 align="center">lokal-n1-18B-A3B</h1>
+
+<p align="center"><b>A 6.5 GB model for tool calls, code, web work and agents.</b><br>
+Runs on one NVIDIA GPU with lokal or vLLM, or on a 16 GB Apple silicon Mac.</p>
+
+---
+
+## Where it comes from
+
+lokal-n1 is built from [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) by Thinking
+Machines Lab (Apache 2.0). It follows the same loop design: 24 layers, the middle 12 of them run three times per
+token, 8 experts per token, context up to 1M tokens. Its experts, bit widths and file layout are its own, so it
+runs with its own model code (`lokal_n1`), not with Inkling 2's.
+
+Part of [lokal](https://github.com/AssetsArt/lokal). Not affiliated with or endorsed by Thinking Machines Lab.
+
+## How it was made
+
+![How it was made: 2,105 of 3,072 experts kept, experts in 3 or 2 bits and the rest in 4 bits, then distilled from the original model on tool-use, agent and code data. 19.5 GB becomes 6.5 GB.](https://huggingface.co/assetsart/lokal-n1-18B-A3B/resolve/main/assets/how.png)
+
+- **Fewer experts.** The experts that matter least are removed: 2,105 of 3,072 are kept, a few of them newly trained.
+- **Fewer bits.** Experts are stored in 3 or 2 bits, attention, token tables and the vision encoder in 4 bits.
+- **Retrained by distillation.** At every position the model learns the original model's next-token distribution,
+  on public tool-use, agent and code data (Rust, TypeScript, Python, HTML, CSS, JavaScript), on multi-agent
+  transcripts written by the original model, and on web work: React + TypeScript + Tailwind apps, HTML/CSS and
+  frontend questions, Tailwind pages and components, and Three.js scenes.
+- **Skills built in.** For the web data the original model had three skills in its context, and lokal-n1 learned its
+  answers without them: [karpathy-guidelines](https://github.com/multica-ai/andrej-karpathy-skills) (state
+  assumptions, simplest code, surgical changes), [vibe-arch](https://github.com/AssetsArt/vibe-arch) (new projects:
+  requirements first, then stack and folders) and `bun` (TypeScript on the latest Bun, not Node/npm). The skill files
+  are in [`skills/`](skills) for agents that load skills.
+
+## Size
+
+| | |
+|---|---|
+| parameters | 18.4B in total, about 2.6B used per token |
+| file | 6.5 GB |
+| memory | about 7 GB on a GPU plus the context, 7.1 GB on a Mac (MLX) |
+
+## Recommended Settings
+
+lokal-n1 thinks before it answers. The thinking effort is 0.9 (`high`) by default; for shorter thinking, lower it
+with `reasoning_effort`: a number from 0 to 0.99, or `none` (0), `minimal` (0.1), `low` (0.2), `medium` (0.7),
+`high` (0.9), `max` (0.99).
+
+| Parameter | Value |
+|---|---|
+| `temperature` | 1.0 (0.6-1.0; avoid 0: long greedy answers can loop) |
+| `top_p` | 1.0 |
+| `top_k` | 0 (off) |
+| `min_p` | 0.0 |
+| `presence_penalty` | 0.0 |
+| `repetition_penalty` | 1.0 |
+
+These are the settings the model was measured with. `generation_config.json` sets the temperature; the rest are the
+defaults of lokal and vLLM. Set the effort per request with `"chat_template_kwargs": {"reasoning_effort": 0.5}`
+(vLLM and lokal), or `"reasoning_effort": "low"` (lokal).
+
+## Speed
+
+Tokens written per second, all requests together:
+
+| runtime | hardware | 1 request | 8 requests | 32 requests |
+|---|---|---|---|---|
+| lokal | RTX PRO 6000 Blackwell | 200 | 1,159 | 2,804 |
+| vLLM (fork) | RTX PRO 6000 Blackwell | 179 | 999 | 2,775 |
+
+lokal reads a prompt at about 4,400 tokens/s (1K-token prompt). Measured through each server with the same
+client after warm-up, 256 tokens per request, the average of three runs.
+
+## Use
+
+**lokal** (NVIDIA GPU): one binary with its own CUDA kernels for this model, an OpenAI-compatible
+server (tool calls, reasoning, images, streaming) and a terminal chat. It downloads the model itself.
+([AssetsArt/lokal](https://github.com/AssetsArt/lokal))
+
+```sh
+git clone https://github.com/AssetsArt/lokal && cd lokal
+cargo build --release
+./target/release/lokal serve -m assetsart/lokal-n1-18B-A3B --port 8000   # OpenAI API on http://127.0.0.1:8000/v1
+./target/release/lokal chat  -m assetsart/lokal-n1-18B-A3B               # or chat in the terminal
+```
+
+For **vLLM** and the **Mac**, download the folder first (the file is not a Transformers checkpoint):
+
+```sh
+hf download assetsart/lokal-n1-18B-A3B --local-dir lokal-n1
+cd lokal-n1
+```
+
+**vLLM** (NVIDIA GPU), with the fork that adds the model ([AssetsArt/vllm `lokal-n1`](https://github.com/AssetsArt/vllm/tree/lokal-n1)):
+
+```sh
+bash vllm/install_fork.sh
+vllm serve . --served-model-name lokal-n1 \
+  --enable-auto-tool-choice \
+  --tool-call-parser inkling \
+  --reasoning-parser inkling
+```
+
+**Mac** (Apple silicon, MLX):
+
+```sh
+pip install -r mlx/requirements.txt
+python mlx/chat.py            # chat
+python mlx/chat.py --bash     # with a bash tool (asks before every command)
+```
+
+## License
+
+Apache 2.0, as the original model. See `LICENSE` and `NOTICE`.

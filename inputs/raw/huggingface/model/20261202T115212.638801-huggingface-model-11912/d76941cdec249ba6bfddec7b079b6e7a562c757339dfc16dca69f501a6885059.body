@@ -1,0 +1,148 @@
+---
+license: apache-2.0
+base_model: sabicap/sabi-noema
+base_model_relation: quantized
+library_name: mlx
+pipeline_tag: image-text-to-text
+tags:
+  - mlx
+  - omlx
+  - oq
+  - oqe
+  - 8-bit
+  - qwen3.8
+  - sabi-noema
+  - apple-silicon
+  - vision
+  - tool-calling
+---
+
+# sabi-noema-oQ8e (MLX)
+
+An 8-bit MLX build of [sabicap/sabi-noema](https://huggingface.co/sabicap/sabi-noema), made with oMLX's oQ quantizer with imatrix calibration (oQe), for Apple Silicon.
+
+Sabi-Noema is an agentic fine-tune of Qwen3.8-27B trained with open-source RL environments. Its upstream card reports better tool use and agentic performance than the base model, a lower hallucination rate, and much shorter outputs. Those are sabicap's own figures; see the upstream card for details.
+
+This build aims to be **faithful to the original, not small**. It's uniform 8-bit (about 8.6 bits per weight), so it needs roughly 28 GB for the weights and fits comfortably on a 64 GB Mac with long context.
+
+## Quick facts
+
+| | |
+|---|---|
+| Source | `sabicap/sabi-noema` @ `2908c2d59081522a6cbfdb60ef0f848508295667` |
+| Base model | `Qwen/Qwen3.8-27B` (27B dense, hybrid Gated DeltaNet + full attention) |
+| Format | Standard MLX safetensors (mlx-lm compatible) |
+| Quantization | oQ8e: affine 8-bit, group size 64, no per-module overrides |
+| Effective size | ~8.6 bpw, ~27.5 GB on disk |
+| Unquantized tensors | bfloat16 |
+| Vision tower | Included (not quantized) |
+| MTP head | None: the source model ships without one (`mtp_num_hidden_layers: 0`) |
+| Context | 262,144 tokens (native) |
+| Chat template | sabicap's original template, unchanged (embedded in `tokenizer_config.json`) |
+| Built with | oMLX 0.8.3 on a Mac Studio M5 Ultra (96 GB) |
+
+## How it was built
+
+- **Quantizer:** oMLX 0.8.3, oQ level **oQ8e**.
+- **Sensitivity analysis:** measured on the full-precision BF16 source model, not on a quantized proxy.
+- **Imatrix calibration (oQe):** freshly collected from this model, not reused from a cache. Dataset `oqe_code_multilingual`, 128 samples × 512 tokens.
+  - **Coverage:** 496 of 496 language-model linear layers. The only tensor without imatrix data was `lm_head`, which fell back to standard oQ.
+  - **Refinement:** 496 tensors refined, with an 8.6% reduction in Hessian-weighted error.
+- **Options off:** rotated codes (oQh), so the build needs no special kernels and loads in any MLX runtime; strict imatrix coverage; text-only.
+- **Build time:** about 12 minutes.
+
+The calibration report (`oq_imatrix_report.json`) is included in this repo.
+
+## Usage
+
+### oMLX (tested)
+
+1. Download this repo into your oMLX model directory.
+2. Refresh the model list and load `sabi-noema-oQ8e`.
+3. The chat template is sabicap's original, embedded in `tokenizer_config.json`. Every test and benchmark below used it, and it handled tool calling in Hermes Agent without problems.
+
+### Other MLX runtimes (not tested)
+
+The output is standard mlx-lm / mlx-vlm safetensors, so it should load in other MLX runtimes. I've only tested it in oMLX.
+
+### Reasoning effort
+
+sabicap's template supports `reasoning_effort` (`xhigh` (the default), `medium` or `low`) along with `enable_thinking` and `preserve_thinking`. On oMLX, pass these in `chat_template_kwargs` in the request body. A top-level `reasoning_effort` field doesn't appear to reach the template, so unless you pass it there, you get **xhigh**:
+
+```json
+{
+  "model": "sabi-noema-oQ8e",
+  "messages": [{"role": "user", "content": "..."}],
+  "chat_template_kwargs": {"reasoning_effort": "medium"}
+}
+```
+
+### Sampling
+
+The included `generation_config.json` carries upstream's defaults: temperature 1.0, top_p 0.95, top_k 20.
+
+### Memory
+
+Weights take about 28 GB. The context cache costs about 64 KiB per token (only the 16 full-attention layers keep a cache). That's roughly 8 GiB at 128K context, or 16 GiB at the full 256K.
+
+## Benchmarks
+
+All runs used oMLX's built-in benchmark suite on a Mac Studio M5 Ultra and were uploaded to the oMLX community board.
+
+**Thinking on vs. off matters enormously.** oMLX's benchmark runs with thinking **off** by default. On MathQA, the same 100 questions scored 29% with thinking off and 94% with thinking on. Thinking-off scores are useful for comparing quantizations of the same model, but they understate how the model performs in real use.
+
+### Thinking on
+
+| Benchmark | Score | Samples | Token budget |
+|---|---|---|---|
+| MathQA | 94.0% | 100 | 8K |
+| LiveCodeBench | 81.6 | full set | 16K |
+
+<!-- TODO: add the other full-run results here -->
+
+### Thinking off (100 samples each)
+
+| Benchmark | Score |
+|---|---|
+| HumanEval | 98% |
+| BBQ | 92% |
+| TruthfulQA | 90% |
+| MMLU | 86% |
+| MBPP | 85% |
+| WinoGrande | 79% |
+| MMLU-Pro | 74% |
+| MathQA | 29% (see note above) |
+
+With 100 questions, any score can be several points off from the true value. Don't read much into small differences.
+
+## A real-world agentic test (anecdotal)
+
+This is one personal test, not a benchmark, but it's the kind of task this model is built for.
+
+**Setup:** Hermes Agent with web extraction tools, sabicap's original template at its default reasoning effort (most likely xhigh, since the client's effort setting doesn't appear to reach the template), fresh session.
+
+**Task:** find the 4 most recent staff-written articles on a live sports news site; report each one's title, author, timestamp and link; summarize each article; then summarize the common themes.
+
+- **This build:** completed correctly in 4 inference cycles, about 3.5 minutes, with about 36K tokens of peak context. It batched its page fetches, distinguished staff articles from other content, and produced details that were internally consistent and traceable to the fetched pages.
+- **For comparison:** a Qwen3.8-27B oQ8e build with MTP, on the same harness and prompt (using froggeric's fixed Qwen template), invented a tool that didn't exist and called real tools with wrong arguments. It wrote made-up tool results (fictional authors, articles and URLs) into its own output, then acted on them. Its reasoning described the current date as a "fictional future."
+
+One run proves nothing statistically, but it matches sabi-noema's claimed reduction in hallucination. The reduction in over-thinking "noise" is also very apparent.
+
+## Limitations and notes
+
+- **No MTP head.** Speculative decoding via MTP isn't available out of the box, so expect plain autoregressive decode speed. In practice, much of that is offset by sabi-noema's shorter outputs.
+- **Thinking replay.** The template replays earlier turns' reasoning unless `preserve_thinking` is set to `false`. Sabicap's own evaluations used `preserve_thinking: false`. Set it in `chat_template_kwargs` if you want to match upstream evaluation conditions or save context in long sessions.
+- **Other templates.** froggeric's Qwen-Fixed-Chat-Templates should also work with this model, but it was not used for any of the results here.
+- **Testing scope.** Tested only on oMLX, macOS 27, M5 Ultra.
+- **Upstream caveats apply.** See the [sabi-noema card](https://huggingface.co/sabicap/sabi-noema).
+- **Personal Note.** This model has proven very pleasant to use as a "daily driver" on my 96GB M5U, from coding in Swift to web scraping and analysis. A truly significant change from Qwen3.8-27B.
+
+## Credits
+
+- **[sabicap](https://huggingface.co/sabicap/sabi-noema):** Sabi-Noema.
+- **[Qwen team](https://huggingface.co/Qwen/Qwen3.8-27B):** Qwen3.8-27B.
+- **[Jundot / oMLX](https://github.com/jundot/omlx):** the oQ quantizer and runtime.
+
+## License
+
+Apache 2.0, inherited from sabi-noema and Qwen3.8-27B.

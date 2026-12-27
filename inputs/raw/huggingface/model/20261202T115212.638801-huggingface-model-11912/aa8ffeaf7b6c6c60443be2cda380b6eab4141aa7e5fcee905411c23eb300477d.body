@@ -1,0 +1,53 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+library_name: mlx
+pipeline_tag: image-text-to-text
+base_model: thinkingmachines/Inkling-2-Mini
+base_model_relation: quantized
+tags:
+- mlx
+- apple-silicon
+- m1
+- m2
+- m3
+- fp16
+- moe
+- g13
+- inkling2
+---
+
+# Inkling-2-Mini-g13-q4-fp16
+
+**FP16-tuned 4-bit MLX checkpoint of [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) built for Apple Silicon M1 / M2 / M3 (pre-NAX) GPUs and the `g13` inference engine.**
+
+## Why FP16 instead of BF16?
+
+On Apple M1 and M2 GPUs (G13 / G14 architectures), `bfloat16` incurs a **~28 % prefill throughput penalty** compared to native `float16`. Standard MLX conversions keep norms, short convolutions, message gates, scales, and biases in `bfloat16`.
+
+This checkpoint keeps all quantized weights intact while casting every non-quantized tensor and affine scale/bias to `float16` (verified finite, zero overflow):
+- **Routed experts**: original Thinking Machines quantization (NVFP4 layers 0–19, MXFP8 layers 20–23)
+- **Dense projections (attention, embeddings, `lm_head`)**: 4-bit affine (`group_size=64`) with `float16` scales/biases
+- **Norms, short convolutions, message gates, vision tower**: `float16`
+- **Size on disk**: ~17.3 GB (recommended for **24 GB / 32 GB / 64 GB / 128 GB** Macs)
+
+## Measured performance on Apple M1 Max 64 GB (24-core GPU) with `g13`
+
+| Context | Prefill (chunk 2048) | Decode | Q8 KV Cache Footprint |
+|---:|---:|---:|---:|
+| 4k | **420 t/s** | **25.1 t/s** | 72 MB |
+| 60k | **~285 t/s** | **~20 t/s** | 1.1 GB |
+| 120k (live agent) | **214 t/s** (`~200 t/s` net) | **17.3 t/s** | **2.2 GB** |
+| 150k | **~190 t/s** | **~16 t/s** | 2.7 GB |
+
+## Quickstart with `g13`
+
+```bash
+g13 pull q4
+g13 serve
+```
+
+## License & Attribution
+
+- Base model: [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (Apache 2.0)
+- Initial MLX 4-bit conversion reference: [mlx-community/Inkling-2-Mini-4bit](https://huggingface.co/mlx-community/Inkling-2-Mini-4bit) (`ml-explore/mlx-lm#2086`)

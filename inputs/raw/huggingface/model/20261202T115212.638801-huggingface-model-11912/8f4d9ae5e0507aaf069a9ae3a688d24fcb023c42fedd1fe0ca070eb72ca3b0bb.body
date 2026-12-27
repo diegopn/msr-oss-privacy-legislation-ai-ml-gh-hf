@@ -1,0 +1,325 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+base_model: thinkingmachines/Inkling-2-Mini
+base_model_relation: quantized
+quantized_by: drofn
+pipeline_tag: image-text-to-text
+language: [en]
+tags:
+- gguf
+- llama.cpp
+- imatrix
+- conversational
+- image-text-to-text
+- moe
+- mtp
+- speculative-decoding
+- 8gb-vram
+---
+
+# Inkling-2-Mini GGUF for 8 GB GPUs
+
+**32K, 48K or 64K context with all layers on the GPU of an 8 GB card, measured on a real one.** Mixed-precision GGUF quantizations of [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini), one file per context target. Each file was sized so that all layers and the context fit in 8 GB of VRAM (llama.cpp keeps the token embedding table in system RAM), and each was tested on an RTX 4060 8 GB: VRAM breakdown, speed, and a long-prompt retrieval check.
+
+<p align="center">
+  <img src="assets/vram_budget.png" alt="VRAM breakdown of the three files at their target context on an 8 GB card" width="820">
+</p>
+
+**Model details**
+
+- Original model: [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini), a 26.4B-parameter mixture-of-experts model (3.4B active) whose middle 12 layers run three times
+- Input: text, and images with an mmproj file kept on the CPU ([details](#image-input))
+- MTP / speculative decoding: supported with the model's own MTP draft head; on 8 GB it was faster only at 8K context, on a code prompt ([details](#speculative-decoding-with-the-mtp-draft-head))
+- Runs with: stock llama.cpp; tested on the official **b12622** release ([details](#llamacpp-version))
+- imatrix: yes, our own, the same file as in the [16 GB repo](https://huggingface.co/drofn/Inkling-2-Mini-16GB-GGUF)
+- Everything on this card was measured on the same rig; the raw numbers are in [`measurements/`](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/tree/main/measurements)
+
+At about 2 bits per weight the loss is real: these files agree with the original model's top token 88.6-90.6% of the time. This card also documents why a stock `llama-quantize` build does much worse at this size, and what fixes it: [llama.cpp's Q2_0 encoder doubles the error of the expert `down` tensors](#finding-1-the-stock-q2_0-encoder-doubles-the-error). And it says plainly that unsloth's files are better for their size, but the smallest of them did not fit this 8 GB card at 32K context ([comparison](#comparison-with-other-publishers-files)).
+
+## Files
+
+| File | Size | Weights on GPU | KLD | Top-1 | Context on 8 GB | Notes |
+|---|---|---|---|---|---|---|
+| [Inkling-2-Mini-8GB-32K.gguf](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/blob/main/Inkling-2-Mini-8GB-32K.gguf) | 7.32 GB | 6,739 MiB | 0.0859 | 90.6% | 32K | Highest quality here. |
+| [Inkling-2-Mini-8GB-48K.gguf](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/blob/main/Inkling-2-Mini-8GB-48K.gguf) | 6.96 GB | 6,395 MiB | 0.1035 | 89.8% | 48K | |
+| [Inkling-2-Mini-8GB-64K.gguf](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/blob/main/Inkling-2-Mini-8GB-64K.gguf) | 6.62 GB | 6,071 MiB | 0.1303 | 88.6% | 64K | Longest context; lowest quality. |
+| [mmproj-Inkling-2-Mini-Q8_0.gguf](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/blob/main/mmproj-Inkling-2-Mini-Q8_0.gguf) | 0.35 GB | | | | | Vision projector for image input. |
+| [mmproj-Inkling-2-Mini-F16.gguf](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/blob/main/mmproj-Inkling-2-Mini-F16.gguf) | 0.64 GB | | | | | Vision projector, F16. |
+| [dspark-Inkling-2-Mini-Q8_0.gguf](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/blob/main/dspark-Inkling-2-Mini-Q8_0.gguf) | 0.40 GB | | | | | MTP draft head for speculative decoding. |
+| [dspark-Inkling-2-Mini-F16.gguf](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/blob/main/dspark-Inkling-2-Mini-F16.gguf) | 0.65 GB | | | | | MTP draft head, F16. |
+
+- **KLD and top-1** compare each file with the original model: mean KL divergence, and how often the file picks the same top token (512-token chunks, four text sets). On this model the *original*, run with a different batch size, already scores about 0.0085 against itself ([Finding 1 of the 16 GB card](https://huggingface.co/drofn/Inkling-2-Mini-16GB-GGUF#finding-1-this-model-has-a-kld-floor-of-00085)); the values here are about 10 to 15 times that floor.
+- The files average 2.25, 2.14 and 2.03 bits per weight (file size in bits over the 26.07 billion weights counted from the tensor shapes).
+- The projector and draft-head files are the same files as in the 16 GB repo.
+- Also in this repo: the importance matrix ([`imatrix/`](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/tree/main/imatrix)), the per-tensor type list of each file and how to rebuild it ([`recipes/`](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/tree/main/recipes)), all raw measurements ([`measurements/`](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/tree/main/measurements)), and the Q2_0 encoder and the draft-head converter ([`tools/`](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/tree/main/tools)).
+
+## Which file should I choose?
+
+- **You want the best quality and 32K is enough:** the 32K file.
+- **You need more context:** the 48K file, then the 64K file. Each step costs quality; the KLD column shows how much.
+- **Your 8 GB card also drives the display, or other apps use VRAM:** the numbers below are from a card with nothing else on it (7,956 MiB free). With less free memory, lower `-c`: on the 32K file, going from 32K to 24K context freed 186 MiB. If that is not enough, take the next smaller file.
+
+Tested operating points on an RTX 4060 8 GB that does not drive a display (7,956 MiB free at idle), q8_0 KV cache:
+
+| File | Context | `-ub` | Free VRAM after loading | Process memory after a long prompt | Generation | Prompt processing |
+|---|---|---|---|---|---|---|
+| 32K | 32,768 | 32 | 238 MiB | 7,907 MiB | 50 tok/s | 213 tok/s (26K-token prompt) |
+| 32K | 32,768 | 16 | 290 MiB | not measured | 49 tok/s | not measured |
+| 32K | 24,576 | 32 | 424 MiB | not measured | 50 tok/s | not measured |
+| 48K | 49,152 | 32 | 210 MiB | 7,935 MiB | 52 tok/s | 191 tok/s (38K-token prompt) |
+| 48K | 49,152 | 16 | 284 MiB | 7,851 MiB | 52 tok/s | 151 tok/s (38K-token prompt) |
+| 64K | 65,536 | 16 | 258 MiB | 7,877 MiB | 52 tok/s | 136 tok/s (49K-token prompt) |
+| 64K | 65,536 | 32 | 164 MiB | not measured | 53 tok/s | not measured |
+
+- The rows with a prompt-processing speed also passed a retrieval check: a code hidden in a long prompt (26,334, 37,894 and 49,105 tokens) was returned correctly. Memory use grows by 150-190 MiB while a long prompt is processed, so "free after loading" is not the margin you end up with.
+- **Use `-ub 16` for the 48K file.** At `-ub 32` it passed with 21 MiB to spare (7,935 of 7,956 MiB); at `-ub 16` with 105 MiB (7,851 MiB).
+- **Use `-ub 16` for the 64K file.** At `-ub 32` it has 94 MiB less after loading, and we did not run a long prompt that way.
+- The largest context we got to work on this card at all: 72K with a smaller test file (all expert `gate_up` tensors at the lowest type), with 27 MiB left after a long prompt. At 80K (no long prompt run) the same file showed 142-152 MiB of shared memory and generated at 47 instead of 53 tok/s. We publish 64K as the top step because 72K leaves no margin.
+- Generation speeds were taken while other jobs were using the CPU of the test machine; treat differences of a few tok/s as noise.
+
+## How to run
+
+Download a file:
+
+```bash
+pip install -U "huggingface_hub[cli]"
+hf download drofn/Inkling-2-Mini-8GB-GGUF Inkling-2-Mini-8GB-32K.gguf --local-dir .
+```
+
+Start `llama-server` with the flags of the tested operating points above (we also passed device, host, port and log options). For the 48K file both `-ub 32` and `-ub 16` passed the long-prompt check; the command uses `-ub 16`, which leaves more room.
+
+```bash
+# 32K context
+llama-server -m Inkling-2-Mini-8GB-32K.gguf -ngl 99 -fit off -fa on -ctk q8_0 -ctv q8_0 \
+  -c 32768 -ub 32 -b 2048 -np 1 --jinja --cache-ram 0
+
+# 48K context
+llama-server -m Inkling-2-Mini-8GB-48K.gguf -ngl 99 -fit off -fa on -ctk q8_0 -ctv q8_0 \
+  -c 49152 -ub 16 -b 2048 -np 1 --jinja --cache-ram 0
+
+# 64K context
+llama-server -m Inkling-2-Mini-8GB-64K.gguf -ngl 99 -fit off -fa on -ctk q8_0 -ctv q8_0 \
+  -c 65536 -ub 16 -b 2048 -np 1 --jinja --cache-ram 0
+```
+
+`llama-server` serves a chat web UI at http://localhost:8080 and an OpenAI-compatible API. The two flags that matter most for fitting are `-ctk q8_0 -ctv q8_0` (a smaller KV cache) and `-ub` (a smaller compute buffer; [Finding 2 of the 16 GB card](https://huggingface.co/drofn/Inkling-2-Mini-16GB-GGUF#finding-2-vram-goes-to-the-compute-buffer-which-scales-with--ub--context) explains it). The token embedding table stays in system RAM, which is why "Weights on GPU" is smaller than the file.
+
+### llama.cpp version
+
+Use the official **b12622** release or newer. No custom build is needed: all three files were checked on b12622, where KLD on one text set agreed with our own build (master `e412c6f` + PR #32704) to 6 decimal places. The Q2_0 type these files use is a standard llama.cpp type; only the way we choose its values differs ([Finding 1](#finding-1-the-stock-q2_0-encoder-doubles-the-error)). We did not test older builds. Treat **b12611** as the minimum, as for the 16 GB repo: these files contain no NVFP4 weight tensors, but they keep the 40 per-expert scale tensors of the original NVFP4 experts, and b12611 is the first release with the fix for how those are applied in the looped layers ([PR #32704](https://github.com/ggml-org/llama.cpp/pull/32704)). Apps that bundle their own llama.cpp (LM Studio, Ollama and others) were not tested either.
+
+### Thinking effort, sampling and prompt format
+
+The model is the same as in the 16 GB repo, and so is this part (the numbers in the first bullet were measured on the 16 GB files).
+
+- **Thinking effort** is set through the chat template: pass `"chat_template_kwargs": {"reasoning_effort": "low"}` on `/v1/chat/completions` (values: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`). The reasoning comes back in `reasoning_content`, the answer in `content`. In our test `none` still produced a short reasoning (100-130 characters; the whole reply was 45-50 tokens).
+- **Sampling:** the vendor's `generation_config.json` sets temperature 1.0.
+- **Prompt format**, as rendered by the embedded template (use `--jinja`):
+
+```
+<|message_system|><|content_text|>{system_prompt}<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>{prompt}<|end_message|>
+```
+
+### Check for silent overflow
+
+On Windows, when the allocation does not fit, the driver moves part of it to shared system memory instead of failing, and generation gets slower without any error. On an 8 GB card the margins are small, so check it. On the test card, the published files at the settings above showed 82-92 MiB of shared GPU memory for the server process, also after a long prompt. Borderline configurations of our test files showed 124-152 MiB, some at full speed and some a few tok/s slower. Clear overflows (other publishers' files at contexts too large for them) showed 250 MiB or more and generated at 12-43 tok/s, or 30 tok/s after a long prompt in one case. Look at "Shared GPU memory" for the process in Task Manager after a long prompt, and compare against your own baseline.
+
+## Image input
+
+The model takes images through a vision projector (mmproj). Two are provided, converted from the original checkpoint with the stock b12622 converter: Q8_0 (0.35 GB) and F16 (0.64 GB).
+
+```bash
+llama-server -m Inkling-2-Mini-8GB-32K.gguf --mmproj mmproj-Inkling-2-Mini-Q8_0.gguf --no-mmproj-offload \
+  -ngl 99 -fit off -fa on -ctk q8_0 -ctv q8_0 -c 32768 -ub 32 -b 2048 -np 1 --jinja --cache-ram 0
+```
+
+- **Keep the projector on the CPU with `--no-mmproj-offload`.** The files fill the card, so we did not try the projector on the GPU. In the configuration we tested, the projector on the CPU cost no VRAM: with the Q8_0 projector loaded this way, the 32K file at 32K context used the same VRAM after loading as without it (238 MiB free), shared memory stayed at 86 MiB after the image, and text generation ran at 51 tok/s.
+- **What was tested:** one synthetic image (left half red, right half blue), asked which colors it shows and which is on the left, with the Q8_0 projector and the 32K file. The answer was correct. This shows the image path works; it is not a vision benchmark. The F16 projector, the other two files, and the projector on the GPU were not tested on this card.
+
+## Speculative decoding with the MTP draft head
+
+The original checkpoint ships a multi-token prediction (MTP) head. It proposes a few tokens at a time and the main model verifies them. llama.cpp calls this kind of head a DSpark drafter, which is why the files are named `dspark-*` and the flag is `--spec-type draft-dspark`. The [16 GB card](https://huggingface.co/drofn/Inkling-2-Mini-16GB-GGUF#speculative-decoding-with-the-mtp-draft-head) describes the head and where the files come from.
+
+**It needs a llama.cpp build that contains [PR #32218](https://github.com/ggml-org/llama.cpp/pull/32218), which is still a draft.** Stock llama.cpp cannot use the head yet. Every number in this section comes from b12622 plus that PR's single commit (`0a9105de`).
+
+```bash
+llama-server -m Inkling-2-Mini-8GB-32K.gguf \
+  --model-draft dspark-Inkling-2-Mini-Q8_0.gguf --spec-type draft-dspark --spec-draft-n-max 2 --n-gpu-layers-draft 99 \
+  -ngl 99 -fit off -fa on -ctk q8_0 -ctv q8_0 -c 8192 -ub 32 -b 2048 -np 1 --jinja --cache-ram 0
+```
+
+**On this 8 GB card the head was faster only at 8K context, and only on code.** 32K file, Q8_0 head, `-ub 32`; code is the mean of two runs of one prompt (400 tokens), prose is one run of one prompt (about 600 tokens):
+
+| Context | Head | `--spec-draft-n-max` | Code | Prose | Shared memory after | Result |
+|---|---|---|---|---|---|---|
+| 8,192 | none | | 51.4 tok/s | 51.5 tok/s | 82 MiB | fits |
+| 8,192 | on GPU | 2 | 60.5 tok/s | 46.8 tok/s | 106 MiB | fits |
+| 8,192 | on GPU | 3 | 58.3 tok/s | 43.9 tok/s | 106 MiB | fits |
+| 16,384 | on GPU | 2 | 48.7 tok/s | 37.5 tok/s | 148 MiB | fits, no gain |
+| 16,384 | on GPU | 3 | 47.0 tok/s | 35.0 tok/s | 150 MiB | fits, no gain |
+| 24,576 | on GPU | 2 | 44.0 tok/s | 33.8 tok/s | 368 MiB | does not fit |
+| 32,768 | none | | 49.3 tok/s | 49.9 tok/s | 86 MiB | fits |
+| 32,768 | on CPU | 2 | 26.5 tok/s | 20.2 tok/s | 252 MiB | does not fit |
+| 32,768 | on CPU | 3 | 29.0 tok/s | 20.0 tok/s | 256 MiB | does not fit |
+
+- **At 8K context with the head on the GPU, code generation went from 51 to 60 tok/s** with `--spec-draft-n-max 2`. Prose got slower (51.5 to 46.8 tok/s). On the code prompt 68% of the drafted tokens were accepted at 2 and 57% at 3; on the prose prompt 39% and 34%.
+- **At 16K the head fits but was not faster** (72 MiB free after loading; code 48.7 tok/s, against 51.4 and 49.3 tok/s without the head at 8K and 32K; 16K without the head was not measured). At 24K it does not fit.
+- **On the CPU (`--n-gpu-layers-draft 0`), tested at 32K only, generation ran at about half speed.** The head still took about 150 MiB of VRAM there (7,867 MiB used after loading instead of 7,719), which pushed that configuration into shared memory, so the slowdown is both effects together. We did not test the CPU head at a shorter context. On the 16 GB card, where it fit, the CPU head cost 18% (56.4 to 46.5 tok/s).
+- So at the contexts these files are built for, run them without the head. If you work at 8K context on code, the head is worth trying. These are single prompts, not a benchmark.
+- **The head and the image projector work together.** With the Q8_0 projector on the CPU and the Q8_0 head on the GPU at 8K context, the image question was answered correctly before and after two code generations, code ran at 63 tok/s (52 tok/s in the same setup without the head), and VRAM use was the same as with the head alone (290 MiB free after loading). At 16K the combination also worked, without a speed gain (44-47 tok/s).
+- Only the 32K file and the Q8_0 head were tested here.
+
+## Finding 1: the stock Q2_0 encoder doubles the error
+
+**Why Q2_0.** The expert `ffn_down_exps` tensors (31% of the weights) are 1152 wide, so the K and IQ types, which need 256-wide blocks, cannot be used for them; in our runs `llama-quantize` replaced them with IQ4_NL (4.5 bpw). At low bit-widths that leaves Q2_0 (2.25 bpw, 64-wide blocks). unsloth's and AtomicChat's low-bit files of this model use it too (read from the file headers).
+
+**What the stock encoder does.** llama.cpp's `quantize_row_q2_0_ref` (`ggml-quants.c`) sets the block scale `d` to the largest absolute value in the block and rounds each weight to one of {-d, 0, +d, +2d}. With that scale no weight can reach +2d, so one of the four levels is never used. The importance matrix is not used.
+
+**What we saw.** We rebuilt unsloth's UD-IQ2_XXS recipe with stock `llama-quantize` and our imatrix (same type for all 744 tensors): KLD 0.1325, against 0.0480 for unsloth's own file. To find where the gap comes from, we moved one tensor group at a time from unsloth's file into our rebuild:
+
+| Tensor group taken from unsloth's file | KLD | Same first token |
+|---|---|---|
+| none (our rebuild, stock encoder) | 0.1325 | 88.37% |
+| expert `down` only | 0.0601 | 92.10% |
+| expert `gate_up` only | 0.1171 | 88.85% |
+| attention only | 0.1254 | 88.50% |
+| token_embd + output only | 0.1329 | 88.30% |
+| all of it (unsloth's own file) | 0.0480 | 92.84% |
+
+Most of the gap is in the `down` tensors, the Q2_0 ones. Their error against the reference (RMS error / RMS value; unsloth's file was checked on blocks 0 and 12, the other rows are the range over all tensors we re-encoded, 17 to 24 per file):
+
+| Q2_0 values chosen by | Relative error of `down` |
+|---|---|
+| llama.cpp stock | 0.72-0.73 |
+| unsloth's file | 0.37 |
+| our encoder, unweighted | 0.35-0.36 |
+| our encoder, imatrix weighted | 0.36-0.40 |
+
+**Our encoder** ([`tools/q2_0_encode.py`](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/blob/main/tools/q2_0_encode.py)). For each 64-weight block it tries signed scales (|d| from 0.20 to 1.00 times the largest absolute value, both signs, so the +2d level can sit on either side), refines each candidate with two rounds of least squares, measures the error with the scale rounded to fp16, and keeps the best. The file format does not change, so the result opens in stock llama.cpp. As a check of the byte layout, the same code run with the stock rule reproduces `llama-quantize`'s bytes exactly (first 4,096 blocks of a tensor).
+
+**Same recipe, same file size (8,093 MiB), different encoder for the `down` tensors:**
+
+| `down` tensors encoded by | KLD | Same first token |
+|---|---|---|
+| llama.cpp stock | 0.1325 | 88.37% |
+| our encoder, unweighted | 0.0617 | 91.88% |
+| our encoder, imatrix weighted | 0.0610 | 92.00% |
+| unsloth's own `down` tensors (transplant) | 0.0601 | 92.10% |
+
+The files in this repo use the imatrix-weighted mode.
+
+**What we do not know.** A gap to unsloth's whole file remains (0.061 against 0.048). In the transplant table, taking only their `gate_up` or only their attention tensors also lowered KLD (to 0.1171 and 0.1254), so part of their advantage is there; we did not measure those transplants on top of the corrected encoder. On the six `gate_up` and attention tensors we spot-checked (blocks 0, 10 and 20) their raw error is not lower than ours, which points at the importance matrix. They do not publish it, and we did not verify this. We could not close the gap.
+
+## Finding 2: once Q2_0 is encoded well, the bits belong in the late `gate_up` blocks
+
+With the stock encoder the 2-bit `down` tensors are the weak point of a low-bit file. With the corrected one they are not: moving `down` tensors from Q2_0 back to 4.5 bits buys little, and the same memory does more in the expert `gate_up` tensors of the later blocks. From a scan around a base recipe at this size (one change at a time, KLD change per 81-91 MiB):
+
+| Change | KLD change per 81-91 MiB |
+|---|---|
+| `gate_up` of blocks 15-23, IQ1_S to IQ2_XXS | -0.006 to -0.007 |
+| `gate_up` of blocks 9-14, IQ1_S to IQ2_XXS | -0.004 to -0.005 |
+| `down` of blocks 16-23, Q2_0 to 4.5 bits | about -0.002 to -0.003 |
+| `gate_up` of blocks 4-8, IQ1_S to IQ2_XXS | about -0.002 |
+| `down` of blocks 0-8, Q2_0 to NVFP4 | about -0.001 or less |
+| `gate_up` of blocks 0-3, IQ1_S to IQ2_XXS | about -0.001 or less |
+
+So all three files keep every `down` tensor in Q2_0, keep the early `gate_up` blocks at the lowest type, and spend what the card allows on the later `gate_up` blocks. The probes do not add up exactly; the final recipes were picked by measuring whole candidates. All 22 probes and 10 candidates are in [`measurements/`](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/tree/main/measurements).
+
+Two things that did not work:
+
+- **1 bit.** Q1_0 (1.125 bpw) fits the `down` tensors. With all experts at 1 bit (`gate_up` IQ1_S, `down` Q1_0; 5,102 MiB) the file scored KLD 1.04 and 61.7% same top token on the one text set we ran. Moving only the `down` tensors of blocks 0-4 from Q2_0 to Q1_0 (both stock-encoded) saved 228 MiB and raised KLD from 0.1325 to 0.1419.
+- **IQ1_M in our pipeline.** A 32K candidate with `gate_up` of blocks 6-8 in IQ1_M scored 0.1331, against 0.0859-0.0879 for the four candidates without it. We did not investigate and did not use the type.
+
+## Comparison with other publishers' files
+
+All files were measured on the same rig, with the same reference and the same method ([Setup and method](#setup-and-method)), and the fit columns come from the same RTX 4060 8 GB. Sorted by size. The unsloth files are the `Mainline_Support/` versions.
+
+<p align="center">
+  <img src="assets/size_vs_kld.png" alt="File size against KLD for the files in this repo and other publishers' files" width="760">
+</p>
+
+| File | File size (MiB) | bpw | KLD | Same first token | 32K on 8 GB | 48K | 64K |
+|---|---|---|---|---|---|---|---|
+| **Inkling-2-Mini-8GB-64K** | 6,317 | 2.03 | 0.1303 | 88.60% | | | fits |
+| AtomicChat AD-IQ1_S | 6,563 | 2.11 | 0.1390 | 88.26% | fits | fits | does not fit |
+| **Inkling-2-Mini-8GB-48K** | 6,641 | 2.14 | 0.1035 | 89.80% | | fits | |
+| AtomicChat AD-IQ1_M | 6,927 | 2.23 | 0.1229 | 88.86% | fits | not tested | not tested |
+| **Inkling-2-Mini-8GB-32K** | 6,985 | 2.25 | 0.0859 | 90.64% | fits | | |
+| unsloth UD-IQ1_S | 7,405 | 2.38 | 0.0618 | 92.10% | does not fit | | |
+| unsloth UD-IQ1_M | 7,653 | 2.46 | 0.0536 | 92.54% | not tested | | |
+| unsloth UD-IQ2_XXS | 8,093 | 2.60 | 0.0480 | 92.84% | not tested | | |
+
+"Fits" means the server started and shared GPU memory stayed under 100 MiB after a long prompt; "does not fit" means it rose above 250 MiB (for UD-IQ1_S already after a short generation; no long prompt was run). Empty cells were not tested. All with q8_0 KV cache, on the one test card.
+
+Reading it fairly:
+
+- **unsloth's files are better for their size.** The three we measured are 6-16% larger than our 32K file and score a lower KLD. At equal size the only comparison we have is our rebuild of one of their recipes: with the corrected encoder it stops at 0.0610 where their file reaches 0.0480 ([Finding 1](#finding-1-the-stock-q2_0-encoder-doubles-the-error)).
+- **But their smallest file, UD-IQ1_S, did not fit this 8 GB card at 32K.** It puts 7,159 MiB of weights on the GPU. At 32K context it went into shared memory with `-ub 32` and with `-ub 16`, and generated at 12-13 tok/s. At 16K it fit (46 tok/s). The two larger files were not tested on the card.
+- **At 32K, among the files we tested that fit, ours has the lowest KLD:** 0.0859 against 0.1229 (AD-IQ1_M) and 0.1390 (AD-IQ1_S).
+- **At 48K,** AD-IQ1_S also fits (0.1390 against our 0.1035).
+- **At 64K,** AD-IQ1_S did not fit (`-ub 16`): 252 MiB of shared memory after the long prompt, and generation dropped from 43 to 30 tok/s. Our 64K file fit, with a KLD (0.1303) in the same range as that file.
+- We tested only the files in this table. Other files may exist that fit.
+
+## How it was built
+
+**Reference.** The exact GGUF representation of the original weights (NVFP4 experts in blocks 0-19, BF16 elsewhere), as in the 16 GB repo.
+
+**Recipes.** In all three files every expert `down` tensor is Q2_0, encoded with our encoder in imatrix-weighted mode; the main attention matrices are Q4_K (the small conv and sink projections stay BF16); output and token embedding are IQ4_XS. Only the expert `gate_up` tensors differ:
+
+| File | `gate_up` IQ1_S (1.56 bpw) | IQ2_XXS (2.06 bpw) | IQ2_XS (2.31 bpw) |
+|---|---|---|---|
+| 32K | blocks 0-8 | blocks 9-14 | blocks 15-23 |
+| 48K | blocks 0-12 | blocks 13-23 | |
+| 64K | blocks 0-14, 17, 18, 20-23 | blocks 15, 16, 19 | |
+
+**Two steps.** `llama-quantize` with the per-tensor type list, then `tools/q2_0_encode.py` to re-encode the Q2_0 tensors in place. [`recipes/`](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/tree/main/recipes) has the lists and the commands.
+
+**Reproduction check.** The published files were assembled by copying tensors between pre-quantized files. We then rebuilt the 32K file from scratch with the two steps above, using the encoder file published here, and compared: all 744 tensors are byte-identical. The 48K and 64K files were assembled the same way and were not rebuilt separately.
+
+**How the recipes were chosen.** A scan of 22 one-change probes around a base recipe at the 32K budget ([Finding 2](#finding-2-once-q2_0-is-encoded-well-the-bits-belong-in-the-late-gate_up-blocks)), then five whole candidates at that budget (0.0859 to 0.0879 without IQ1_M; the best is published), three at the 48K budget (0.1035 to 0.1102) and two at the 64K budget (0.1303 and 0.1315).
+
+**Calibration.** Our own importance matrix, the file in [`imatrix/`](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/tree/main/imatrix); it is the same file as in the 16 GB repo.
+
+## Setup and method
+
+- **KLD and top-1:** RTX 5060 Ti 16 GB, `llama-perplexity --kl-divergence` against logits of the reference, 512-token chunks × 40 on four text sets (two prose, two code), f16 KV cache; KLD is the geometric mean over the sets. The published files were also measured with q8_0 KV cache, which changed KLD by 0.0005 at most, and with 4,096-token chunks on two of the four sets. On those two sets KLD was 0.023 to 0.036 lower with 4,096-token chunks than with 512-token chunks, so the two chunk sizes are not interchangeable; all KLD values on this card are the 512-token, four-set ones. Everything is in `measurements/`.
+- **Fit, speed, image and draft-head tests:** RTX 4060 8 GB, Windows, display connected to another GPU; `llama-server` with the flags shown; buffers from the server log, VRAM from `nvidia-smi`, shared memory from the Windows performance counters.
+- **llama.cpp:** master `e412c6f` + PR #32704 for building and measuring; the published files and four test files were re-measured on stock b12622 (one text set, equal to 6 decimal places); b12622 + PR #32218 for the draft head.
+
+## Limitations
+
+- **About 2 bits per weight is a lot of loss.** These files pick a different top token than the original 9-11% of the time. If the card allows a larger file at the context you need, use one.
+- **KLD and top-1 are not task benchmarks.** No task evaluations (reasoning, coding accuracy) were run. The retrieval check shows that a long prompt is still read correctly. As a sanity check we also read one code and one prose reply from each file (700 tokens each, in [`measurements/sample_replies/`](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF/tree/main/measurements/sample_replies)): all six were coherent and on topic. With thinking set to `none` the model still reasoned first, and on the code prompt the 48K and 64K files used all 700 tokens on reasoning before the final answer. That is six replies, not an evaluation.
+- **One card, one OS, no display on the card.** The fit numbers come from one RTX 4060 8 GB on Windows with 7,956 MiB free. The margins are 49 to 105 MiB after a long prompt at the recommended settings, so a card with less free memory needs a smaller context.
+- **unsloth's files are better for their size.** See the comparison.
+- **The image path and the draft head were tested with one file and one variant each** (32K file; Q8_0 projector on the CPU; Q8_0 head), separately and together.
+- **Speeds are from one run each (two for the draft-head code speeds), on a machine that was busy.** Differences of a few tok/s between files are not meaningful.
+- **`tools/q2_0_encode.py` rewrites the target file in place.** Work on a copy.
+
+## Credits
+
+- [thinkingmachines](https://huggingface.co/thinkingmachines) for Inkling-2-Mini.
+- The llama.cpp and ggml contributors.
+- Xylolabs, whose NVFP4 GGUF was used as the lossless reference.
+- unsloth and AtomicChat, whose files were measured for the comparison. unsloth's UD-IQ2_XXS file is what showed us that the stock Q2_0 encoder was the problem; AtomicChat's card documented the `chat_template_kwargs` way of setting thinking effort.
+
+<!-- drofn-more:start -->
+## More from drofn
+
+GGUF quants sized for one GPU, each with KLD, VRAM and speed measured on the same rig.
+
+| GPU | Model | Repo |
+|---|---|---|
+| 16 GB | Inkling-2-Mini, 64K / 96K / 128K context | [drofn/Inkling-2-Mini-16GB-GGUF](https://huggingface.co/drofn/Inkling-2-Mini-16GB-GGUF) |
+| 8 GB | Inkling-2-Mini, 32K / 48K / 64K context | [drofn/Inkling-2-Mini-8GB-GGUF](https://huggingface.co/drofn/Inkling-2-Mini-8GB-GGUF) |
+| 8 GB | SenseNova-Loop-9B, recommended build | [drofn/SenseNova-Loop-9B-8GB-v3-GGUF](https://huggingface.co/drofn/SenseNova-Loop-9B-8GB-v3-GGUF) |
+| 6 GB | SenseNova-Loop-9B, 32K context | [drofn/SenseNova-Loop-9B-6GB-GGUF](https://huggingface.co/drofn/SenseNova-Loop-9B-6GB-GGUF) |
+| any | SenseNova-Loop-9B, full ladder in the upstream llama.cpp layout | [drofn/SenseNova-Loop-9B-GGUF](https://huggingface.co/drofn/SenseNova-Loop-9B-GGUF) |
+
+Earlier 8 GB builds, kept for reference: [v2](https://huggingface.co/drofn/SenseNova-Loop-9B-8GB-v2-GGUF) and [v1](https://huggingface.co/drofn/SenseNova-Loop-9B-8GB-GGUF).
+<!-- drofn-more:end -->
+
+## License
+
+Apache-2.0, the same as the base model.

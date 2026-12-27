@@ -1,0 +1,61 @@
+---
+library_name: mlx
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+base_model: thinkingmachines/Inkling-2-Mini
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+tags:
+- mlx
+- oq
+- quantized
+- inkling2
+- inkling2_loop
+- mtp
+- dspark
+- image-text-to-text
+---
+
+# Inkling-2-Mini-oQ6e-mtp
+
+This model was quantized using [oQ](https://github.com/jundot/omlx) (oMLX v0.8.1) mixed-precision quantization with oQe imatrix calibration (`128 samples x 512 tokens`).
+
+A mixed-precision MLX checkpoint of [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini), a looped multimodal mixture-of-experts model with 26.4B total and 3.4B active parameters (5.4B effective active across its 3-pass middle loop). It includes the language model, the vision encoder, and the original bundled DSpark speculative decoding draft in `mtp.safetensors` for oMLX Lightning MTP.
+
+Requires oMLX 0.8.1 or later.
+
+The effective average is 5.352 bits/weight for the language model and vision encoder, or 5.477 bits/weight including the DSpark draft.
+
+## Quantization and Bit Distribution
+
+oQ6e keeps the routed experts of layers 0 to 19 in their source NVFP4 format, quantizes the MXFP8 experts of layers 20 to 23 to affine 6-bit, and boosts 58 sensitive non-expert tensors (embeddings, vocabulary head, and key attention projections) to affine 8-bit using oQe imatrix calibration. The vision encoder and the DSpark draft keep BF16, and the router and loop controllers keep FP32.
+
+| Storage format | Logical weights | Share of total | Tensor storage | Effective bits/weight |
+|---|---|---|---|---|
+| NVFP4, group 16 | 20.384B | 76.327% | 10.679 GiB | 4.50 |
+| Affine 6-bit, group 64 | 4.077B | 15.265% | 3.085 GiB | 6.50 |
+| Affine 8-bit, group 64 | 1.572B | 5.887% | 1.556 GiB | 8.50 |
+| BF16 | 0.637B | 2.387% | 1.187 GiB | 16.00 |
+| FP32 | 0.036B | 0.133% | 0.133 GiB | 32.00 |
+| **Total** | **26.707B** | **100%** | **16.640 GiB** | **5.352** |
+
+## Storage Breakdown
+
+| Component | Logical weights | Storage |
+|---|---|---|
+| Language model | 26.388B | 17.230 GB / 16.047 GiB |
+| Vision | 0.318B | 0.637 GB / 0.593 GiB |
+| DSpark draft (MTP) | 0.318B | 0.636 GB / 0.592 GiB |
+| **Total** | **27.024B** | **18.502 GB / 17.232 GiB** |
+
+## Evaluation Summary (Apple M3 Max 128 GB, oMLX 0.8.1, DSpark MTP enabled)
+
+| Benchmark | Result |
+|---|---|
+| 210-question Intelligence Suite (`ARC-C`, `CMMLU`, `GSM8K`, `MMLU-Pro`, `TruthfulQA`) | 168/210 (80.00%) |
+| Peak memory (1K / 16K context) | 19.18 / 23.22 GiB |
+| Single-stream pp1024 / pp4096 decode | 24.6 / 27.0 tok/s |
+
+## License
+
+Apache 2.0, following the source model.

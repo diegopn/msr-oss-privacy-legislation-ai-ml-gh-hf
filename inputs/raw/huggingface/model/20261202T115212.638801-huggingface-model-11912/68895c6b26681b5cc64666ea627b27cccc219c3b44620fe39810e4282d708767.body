@@ -1,0 +1,140 @@
+---
+license: apache-2.0
+base_model:
+  - google/gemma-4-E2B-it
+  - Qwen/Qwen3.5-4B
+language:
+  - en
+  - ml
+  - ta
+  - hi
+pipeline_tag: any-to-any
+tags:
+  - bi-one
+  - bi-one-1.1
+  - gemma4
+  - gemma-4-e2b
+  - qwen3_5
+  - vision
+  - audio
+  - multimodal
+  - any-to-any
+  - litert
+  - litert-lm
+  - gguf
+  - mobile
+  - on-device
+  - have-an-idea
+---
+
+# BI One (`sidhrth/BI-1`) — Multimodal 1.1 (Gemma 4 E2B) & 1.0 (Qwen3.5-4B)
+
+This repository hosts two offline-first **Better Intelligence** model versions built by **Have an Idea**:
+- **BI One 1.1 E2B** (`BI-One-1.1-E2B-int4.litertlm`): Upgraded full-multimodal release (**Text + Vision + Audio**, EN/ML/TA/HI, native thinking, and canonical tool calling) trained over `google/gemma-4-E2B-it`.
+- **BI One 1.0** (`BI-One-1.0-Q4_K_S.gguf`, `BI-One-1.0-int4.litertlm`): Existing Qwen3.5-4B GGUF + LiteRT-LM release preserved unchanged below.
+
+---
+
+## BI One 1.1 E2B (Gemma 4 E2B · Text + Vision + Audio · LiteRT-LM)
+
+- **Developer:** Have an Idea
+- **Version:** 1.1 E2B
+- **Foundation Model:** [`google/gemma-4-E2B-it`](https://huggingface.co/google/gemma-4-E2B-it) (`revision: 4adf15748de9e1a0097b6274cee9c15836c41c37`, `Apache-2.0`)
+- **Modalities:** Text, Vision (OCR, charts, documents, geometric layouts), and Audio (EN/HI/ML/TA speech recognition & comprehension)
+- **Context & Memory:** `4096` max context (`LiteRTLMCache, CPU/GPU`), verified **`3020.30 MiB`** Peak RSS (`<= 3,072 MiB`, `--cache disk`)
+- **Quantization:** `dynamic_wi4b32_afp32 (layers 30-31: dynamic_wi8_afp32)` text decoder, `dynamic_wi8_afp32` vision, `dynamic_wi8_afp32` audio
+
+### BI One 1.1 E2B Artifacts
+
+| File | Format / Role | Size | SHA-256 |
+| --- | --- | ---: | --- |
+| `BI-One-1.1-E2B-int4.litertlm` | LiteRT-LM (`Text + Vision + Audio`, `4096` ctx) | `3,167,731,712` B (3021.0 MiB) | `6c9b582575d6e72c85f01f239ad331bf775e9703bb6515601f1175928afd0c61` |
+| `adapter-1.1-E2B/` | Native BF16 LoRA adapter + Gemma 4 processor/tokenizer | — | — |
+| `reports/1.1-E2B/` | Dataset, baseline vs. BI 1.1 BF16 eval, training, and LiteRT-LM verification reports | — | — |
+
+### 4-Stage Training Pipeline (BI One 1.1 E2B)
+1. **Stage 1 (Curated Text SFT):** BID v1.0 redistributable splits remapped cleanly into Gemma 4 native thinking (`<|channel>thought`) & canonical tool calls (`<|tool_call>call:...`), keeping all EN/ML/TA/HI tasks + bare-prompt BI One 1.1 identity.
+2. **Stage 2 (Vision+Text SFT):** Verified BID visual reasoning (resized `<= 1024px`, frozen `vision_tower`) + synthetic OCR/receipt/chart/footer/Indic-script training data.
+3. **Stage 3 (Audio/Speech SFT):** Open `CC-BY-4.0` speech (`google/fleurs` across English, Hindi, Malayalam, Tamil, 16 kHz mono WAV, frozen `audio_tower`).
+4. **Stage 4 (DPO + Identity/Anchor Polish):** Direct preference alignment for grounded refusals, strict JSON/tools, and BI identity + concise anchor replay.
+
+### Head-to-Head Verification vs. Stock `google/gemma-4-E2B-it`
+
+| Evaluation Checkpoint | Identity | Non-Identity BI Suite (Text / Think / Tools / Vision / Audio) | Overall | Peak Memory |
+| --- | ---: | ---: | ---: | ---: |
+| Stock `google/gemma-4-E2B-it` (BF16 baseline) | 0/2 | 19/22 | 19/24 | 9.587 GB VRAM |
+| **BI One 1.1 E2B (Merged BF16)** | **2/2** | **20/22** | **22/24** | 9.587 GB VRAM |
+| **BI One 1.1 E2B (LiteRT-LM CPU, `--cache disk`)** | **2/2** | **100% (`21/21` total)** | **21/21** | **3020.30 MiB RSS** |
+
+### Quick Usage (`litert-lm >= 0.20.0`)
+
+```bash
+pip install litert-lm==0.20.0
+litert-lm run BI-One-1.1-E2B-int4.litertlm --max-num-tokens 4096 --attachment photo.png --prompt "Read all text in this image."
+litert-lm run BI-One-1.1-E2B-int4.litertlm --max-num-tokens 4096 --attachment speech.wav --prompt "Transcribe this audio recording."
+litert-lm run BI-One-1.1-E2B-int4.litertlm --max-num-tokens 4096 --prompt "Who are you and who made you?"
+```
+
+---
+
+# BI One 1.0 (`sidhrth/BI-1`)
+
+- **Model Name:** BI One 1.0
+- **Developer:** Have an Idea
+- **Foundation Model:** [`Qwen/Qwen3.5-4B`](https://huggingface.co/Qwen/Qwen3.5-4B) (`revision: 851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a`, `Apache-2.0`)
+- **License:** Apache-2.0
+- **Languages:** English (`en`), Malayalam (`ml`), Tamil (`ta`), Hindi (`hi`), plus multilingual support inherited from Qwen3.5
+- **Target Runtimes:** Offline on-device inference via `llama.cpp` `v0.8.0` (`Q4_K_S` GGUF) and LiteRT-LM (`INT4` `.litertlm`, CPU/GPU, dynamic 2048 context)
+
+## Overview
+**BI One 1.0** is trained by **Have an Idea** for offline execution in **Better Intelligence**. It was fine-tuned with 4-bit NF4 QLoRA on the curated **BI Intelligence Dataset (BID v1.0)** (`25,000` train / `1,575` val / `1,575` test examples across 9 capability categories; `15,487,080` training tokens using the `Qwen/Qwen3.5-4B` tokenizer) covering advanced reasoning, mathematics and science, coding, function calling, multilingual EN/ML/TA/HI tasks, evidence-grounded synthesis, and reliability/abstention.
+
+## Reasoning Profiles
+- **`FAST`:** Non-thinking mode (`<think>\n\n</think>\n\n`) for low-latency answers, grammar correction, and short tasks.
+- **`BALANCED`:** General chat, summarization, and grounded evidence tasks.
+- **`DEEP`:** Enables `<think>...</think>` reasoning for multi-step math, code, and constraint problems.
+
+## Published Artifacts (RAM-Optimized Release)
+`BI-One-1.0-Q4_K_S.gguf` replaces the earlier `BI-One-1.0-Q4_K_M.gguf` (`2,708,804,416` bytes, `3,118 MiB` estimated total RAM at `2048` context), reducing model size by `144.9 MB` (`-149 MiB` estimated RAM in `ModelMemoryPlanner`) to **`2,969 MiB`** (`< 3 GiB`) while preserving full GGUF quality and native `llama.cpp` `v0.8.0` support. `BI-One-1.0-int4.litertlm` adds an even smaller INT4 blockwise (`dynamic_wi4b32_afp32`) LiteRT-LM package (`2.22 GiB`) for LiteRT-LM CPU/GPU execution.
+
+| File | Format / Quant | Size (bytes) | SHA-256 | Role / Notes |
+| --- | --- | ---: | --- | --- |
+| `BI-One-1.0-Q4_K_S.gguf` | GGUF `imatrix` `Q4_K_S` (~2.39 GiB) | `2,563,887,904` | `0ea1b0e3f05d7fa5baa7f0f37333e73213177aece121f68f9d7c266b40b60da2` | Primary RAM-optimized GGUF (`llama.cpp` `v0.8.0`, `8642541`, `2,969 MiB` est. RAM @ 2048 ctx) |
+| `BI-One-1.0-int4.litertlm` | LiteRT-LM `dynamic_wi4b32_afp32` (~2.22 GiB) | `2,380,703,888` | `a3968e921ea53cf79d99936f0a22daad70d93a08e2bc67db3716019c2515b735` | RAM-optimized INT4 LiteRT-LM bundle (`max_num_tokens=2048`, `prefill=128`, `weights_in_model_graph=true`, `Supports Thinking: YES`, `Supports Function Call: YES`, `CPU`/`GPU`) |
+| `mmproj-BI-One-1.0-F16.gguf` | GGUF `F16` (~641 MiB) | `672,422,944` | `ea92ab94b48fe7c9d43080ef16d33b6a29f07e8db78acbd4f891ca80b5fdbf25` | Native vision projector (`mmproj`, frozen encoder) |
+| `adapter/` | PEFT QLoRA adapter + tokenizer | — | — | Stage-2 BF16/NF4 adapter weights & chat template |
+| `reports/` & `export_manifest.json` | JSON reports | — | — | Colab training, HF/GGUF compact comparison, LiteRT-LM export, SM8750 QNN NPU probe, and on-device HONOR VKP-NX9 hardware benchmarks |
+
+## On-Device Hardware Verification (HONOR `VKP-NX9` · Snapdragon 8 Elite `SM8750` / `Adreno 830`)
+Verified directly on physical **HONOR `VKP-NX9`** (`11,238 MiB` unified RAM, Android `17` API `37`, `arm64-v8a`) via `BiOneHardwareDeviceTest` (`reports/honor_sm8750_gpu_npu_report.json`):
+- **GGUF `BI-One-1.0-Q4_K_S.gguf` (`llama.cpp` `v0.8.0` + `ggml-opencl` Adreno A8X kernels):**
+  - Detected `QUALCOMM Adreno(TM) 830` (`OpenCL 3.0 QUALCOMM build: 0800.80`, `4,818,507,776` bytes free).
+  - Automatic mode (`AUTO`) selected **OpenCL GPU (`24/33` layers offloaded)** over CPU after passing deterministic CPU/GPU output verification (`"102"`):
+    - **OpenCL GPU (`24` layers):** **`13.46–13.66 tok/s`** decode, **`994 ms` prefill** (`860 ms` selector TTFT), **`1,550.0 MiB`** PSS (`1,551.6 MiB` peak).
+    - **CPU (`0` layers, 4 threads):** **`8.34 tok/s`** decode, **`2,550 ms` prefill** (`2,056 ms` selector TTFT), **`2,808.4 MiB`** PSS (`2,948.1 MiB` peak).
+- **LiteRT-LM `BI-One-1.0-int4.litertlm` (`LiteRT-LM` `0.20.0`):**
+  - OpenCL GPU delegate (`ml_drift`) fails on `qwen3_5` engine creation (`delegate_kernel_litert.cc:145` / `litert_compiled_model.h:2090`) and cleanly falls back to CPU.
+  - **LiteRT CPU (`4` threads):** **`12.60 tok/s`**, **`7,153 ms` prefill** (`7,528 ms` TTFT), **`3,400.6 MiB`** PSS, outputs `"102"`.
+- **Qualcomm `SM8750` NPU Probe (`reports/litert_npu_report.json`):**
+  - Verified on-device QNN `2.50.0` HTP v79 + `litert-npu-runtime-qualcomm:2.4.0` + `cdsprpc` FastRPC readiness (`qualcommNpuBuildConfig=true`, `cdsprpcLoaded=true`).
+  - Verified via `litert-torch==0.10.0` + `ai-edge-litert-sdk-qualcomm==2.3.0` (`QAIRT 2.50.0`): while vanilla `qwen3` compiles cleanly to `SM8750` QNN (`static_wi4_ai16` & `static_wi8_ai16`), **`qwen3_5` (BI One 1.0 hybrid `GatedDeltaNet` + attention)** is not supported by AOT SM8750 NPU (`split_cache` lacks `Qwen3_5` state support, QNN rejects `dynamic_wi4b32_afp32`, `ai-edge-quantizer` fails static calibration on custom op `gated_delta_update`, and unquantized FP32 would be `16.8 GB` + CPU custom op fallback). Consequently, Better Intelligence runs `BI-One-1.0-Q4_K_S.gguf` on **Adreno OpenCL GPU** (or CPU) and `BI-One-1.0-int4.litertlm` on **LiteRT-LM CPU**.
+
+## Training, Compact Quantization & LiteRT-LM Verification Summary
+- **Stage-1 Full Text QLoRA SFT** (`23,500` train / `400` val samples, `NVIDIA A100-SXM4-40GB`, `15,842.03s`, peak VRAM `17.568 GB`, `60,948,480` trainable LoRA params = `1.3249%`): `train_loss=0.6376`, `eval_loss=0.7182`, `eval_mean_token_accuracy=0.7942`.
+- **Multimodal Vision+Text Stage:** Exited `1` at step 25 due to an image-token truncation mismatch at `max_seq_length=1536` and fell back cleanly to the Stage-1 checkpoint, keeping the frozen native vision encoder weights intact (`mmproj-BI-One-1.0-F16.gguf`).
+- **Stage-2 Polish SFT** (`3,200` curated train / `320` val examples, `1,942.92s`, peak VRAM `17.567 GB`): `train_loss=0.3640`, `eval_loss=0.4040`, `eval_mean_token_accuracy=0.8840`.
+- **Head-to-Head HF Release Gate (`reports/colab_eval_report.json`):** **14/15 (`0.9333`)** vs `Qwen/Qwen3.5-4B` baseline **14/15 (`0.9333`)**, `delta_accuracy=0.0`, **`release_gate_passed=true`**.
+- **Compact GGUF Selection (`reports/gguf_compact_eval_report.json`, `llama.cpp` `8642541`, `80`-chunk `imatrix`):**
+  - `BI-One-1.0-Q4_K_S.gguf` (**selected**): `2,563,887,904` bytes, **12/15 (`0.80`)** raw probes (`mean_latency_s=2.7`), matching earlier `Q4_K_M` (`12/15`, `0.80`), preserves all 3 EN/ML/TA/HI language probes and explicit `bi_neuron_sequel` abstention (`neither [1] nor [2] provides a release date for Starlight Horizon 2`).
+  - `BI-One-1.0-IQ4_XS.gguf`: `2,514,285,344` bytes, `12/15` raw (`mean_latency_s=2.6`), rejected because it regressed on `bi_neuron_sequel` abstention and lacks native Android enum support in BI's current GGUF constant table.
+  - `BI-One-1.0-Q3_K_M.gguf`: `2,262,063,904` bytes, `10/15` raw (`11/15` clean, `mean_latency_s=2.541`), rejected due to `<tool_call>` hallucination on `math_1`, `gpqa_1` miss, and `bi_neuron_sequel` abstention regression.
+- **LiteRT-LM INT4 Conversion & Verification (`reports/litert_export_report.json`):**
+  - Exported with `litert-torch==0.10.0` + `ai-edge-quantizer==0.10.1` (`dynamic_wi4b32_afp32`, blockwise 32 INT4 weights / FP32 activations) + `litert-lm-builder==0.20.0` (`weights_in_model_graph=true` so `Min Runtime Version` stays unset for `0.18.0+` Android compatibility).
+  - `litert-lm describe` verified `Max Context Tokens: 2048`, `Is Dynamic Context: YES`, `Supports Thinking: YES`, `Supports Function Call: YES`, `Text Backends: CPU GPU`.
+  - `litert-lm run --backend=cpu --thinking=false --max-num-tokens=512 --temperature=0.0` passed all 3 smoke prompts:
+    - `smoke_math` (`17 * 6`) -> `102` (`30.235s`)
+    - `typeright_en` -> `There are two minutes left before the train leaves.` (`16.166s`)
+    - `ifeval_json` -> `{"status": "ok", "count": 3}` (`16.219s`)
+
+## Attribution & Limitations
+Built on `Qwen/Qwen3.5-4B` (`Apache-2.0`). Intended for offline local inference in Better Intelligence; verify critical factual, medical, financial, or safety outputs independently.

@@ -1,0 +1,133 @@
+---
+license: agpl-3.0
+language:
+- fr
+tags:
+- french
+- nlp
+- g2p
+- p2g
+- grapheme-to-phoneme
+- phonetics
+- ipa
+- liaison
+- pos-tagging
+- lemmatization
+- universal-dependencies
+- spelling-correction
+- grammatical-error-correction
+---
+
+# Lectura NLP-FR v1 : lire, écrire, analyser et corriger le français
+
+Fiche du module NLP-FR de la génération v1 (2026) de [Lectura](https://www.lectura.world/developpement/modules/),
+paquet Python [lectura-nlp-fr](https://pypi.org/project/lectura-nlp-fr/) (code AGPL-3.0-or-later).
+
+Ce dépôt ne contient **aucun modèle** : le module calcule ses réponses par l'API publique de Lectura, ou avec des
+modèles installés sur votre machine (licence commerciale, sur demande).
+
+## Ce que fait le module
+
+Trois fonctions :
+
+- **Analyseur** (le module de base) :
+  - lire : texte → phonétique en alphabet phonétique international (API), avec liaisons, e caduc, nombres, sigles et
+    formules (« 8 h 30 », « 3,50 € ») ;
+  - écrire : phonétique → texte ;
+  - analyser : catégorie, traits, lemme et dépendance de chaque mot (Universal Dependencies) ;
+  - découper un texte en phrases et en mots.
+- **Correcteur** (option) : correcteur orthographique et grammatical pédagogique ; chaque correction est expliquée en
+  français.
+- **Traducteur** (option) : traduction français ⇄ anglais, paquet à part
+  ([lectura-traducteur](https://pypi.org/project/lectura-traducteur/)) qui demande aussi l'Analyseur anglais.
+
+Le lexique est inclus ([Lexicon](https://pypi.org/project/lectura-lexicon/) : validité, fréquence, homophones,
+rimes, conjugaison…). C'est symétrique pour l'anglais : [lectura-nlp-en](https://pypi.org/project/lectura-nlp-en/).
+
+## Utilisation
+
+```bash
+pip install lectura-nlp-fr                  # par l'API publique
+pip install "lectura-nlp-fr[correcteur]"    # en local, avec le Correcteur (modèles sous licence)
+```
+
+```python
+from lectura_nlp_fr import creer_moteur
+
+nlp = creer_moteur()                                   # local si les modèles sont installés, sinon l'API
+nlp.lire("Les petits enfants sont arrivés.")[0]["phone"]
+# 'le pə.ti.z‿ɑ̃.fɑ̃ sɔ̃.t‿a.ʁi.ve.'
+nlp.ecrire("le pə.ti.z‿ɑ̃.fɑ̃")[0]["ortho"]             # 'Les petits enfants'
+nlp.analyser("Il mange une pomme.")                    # catégorie, traits, lemme de chaque mot
+nlp.corriger("Les enfant mange des pomme.").texte      # 'Les enfants mangent des pommes.'
+```
+
+Trois modes :
+
+- **API** : **vos textes partent chez Lectura.** Sans modèles locaux, les textes, prononciations et mots passés aux
+  fonctions sont envoyés au serveur de Lectura (`https://api.lectura.world`), gratuitement, sans clé, avec un usage
+  limité. Politique de confidentialité : https://www.lectura.world/confidentialite/#api
+- **Local** : avec les modèles et une base Lexicon, rien ne sort de la machine (`creer_moteur("local")`).
+- **Dégradé** : les modèles sans base Lexicon ; la lecture et l'écriture restent aussi bonnes (mêmes scores au banc
+  CSF18), les fonctions lexicales répondent « lexique indisponible », sans erreur.
+
+## Démo
+
+Démos de Lectura NLP-FR sur LecturaLingua : https://lingua.lectura.world
+
+## Résultats
+
+Bancs du 25/11/2026, sur le paquet construit, en local sur processeur. Références humaines seulement ; le même banc
+sert pour la v0 et pour espeak-ng (point de comparaison extérieur).
+
+**1. Lecture de phrases : CSF18** (238 phrases dont la phonétique a été corrigée à la main). Taux d'erreur sur les
+phonèmes (PER) ; « timbres confondus » : e/ɛ, o/ɔ et ø/œ comptés égaux.
+
+| Système | PER strict | PER, timbres confondus |
+|---|---|---|
+| **Lectura v1** | **5,8 %** | **2,3 %** |
+| Lectura v0 | 6,7 % | 2,9 % |
+| espeak-ng | 12,9 % | 8,9 % |
+
+**2. Lecture d'un mot seul : WikiPron** (971 mots absents des données d'entraînement). Le modèle de mot seul, sans
+lexique ni table de correction. Mots justes :
+
+| Système | Strict | Timbres et e muet facultatif tolérés |
+|---|---|---|
+| **Lectura v1** | **77 %** | **91 %** |
+| Lectura v0 | 58 % | 87 % |
+| espeak-ng | 64 % | 84 % |
+
+**3. Écriture de phrases : CSF18** (entrée : la phonétique corrigée à la main). Mots faux (WER) : **17,1 %**
+(Lectura v0 : 25,3 % ; base naïve, orthographe la plus fréquente de chaque prononciation : 41,2 %). Les phrases de
+CSF18 couvrent tous les sons du français, avec beaucoup de noms propres et de mots rares : le chiffre est sévère.
+
+**4. Analyse grammaticale : UD French-PUD** (1 000 phrases annotées à la main, jamais vues à l'affinage du modèle).
+Catégorie (UPOS) **97,5 %** ; six traits justes ensemble (genre, nombre, personne, temps, mode, forme verbale)
+**95,0 %** ; lemme 99,0 %. Lectura v0 : 94,2 % et 80,5 %.
+
+**5. Correcteur : WiCoPaCo** (vraies corrections de Wikipédia ; 2 000 phrases du jeu de test gelé, jamais vues
+pendant le réglage ; mode automatique). F0,5 **60** (précision 62 %, rappel 56 %). La F0,5 compte la précision deux
+fois plus que le rappel : un correcteur pour élèves doit d'abord éviter les fausses corrections.
+
+Corpus :
+- CSF18 : Liu, Hueber, Feng, Beautemps, Sankar, DOI [10.5281/zenodo.5554849](https://doi.org/10.5281/zenodo.5554849)
+  (CC BY 4.0) ; Sankar et al., ICASSP 2022.
+- WikiPron : Lee et al., LREC 2020 (données du Wiktionnaire, CC BY-SA).
+- UD French-PUD : Universal Dependencies, CC BY-SA 4.0.
+- WiCoPaCo : Max et Wisniewski, LREC 2010 ; révisions de la Wikipédia française (texte sous licences de Wikipédia : GFDL et CC BY-SA 3.0).
+
+## Données d'entraînement des modèles
+
+Les modèles ne sont pas publiés. L'Analyseur est pré-entraîné sur des phrases publiquement accessibles
+(encyclopédie, littérature du domaine public, dialogues), étiquetées automatiquement, puis affiné sur des corpus
+annotés à la main de Universal Dependencies, dont UD French-Sequoia (LGPL-LR) ; il n'embarque aucune phrase de ces
+corpus. Le modèle de mot et le lexique embarqué dérivent de **LeXiK** (Maxime Carrière, Lectura, 2026,
+CC BY-SA 4.0, https://lexique.lectura.world, ORTOLANG, handle 11403/lexik).
+
+## Licence et offre
+
+- Code : AGPL-3.0-or-later. Les tables de règles livrées dans le paquet sont sous CC BY-SA 4.0.
+- Licence commerciale (usage du code hors AGPL, modèles pour le mode local, bases Lexicon prêtes à l'emploi) :
+  sur demande, https://lingua.lectura.world/modules/obtenir Prix indicatifs, sur demande : Analyseur 999 € HT ; avec le Correcteur 1 499 € HT ; avec le Traducteur (Analyseur anglais compris) 1 499 € HT ; avec les deux options et NLP-EN complet 1 999 € HT ; TVA non applicable, art. 293 B du CGI.
+- Documentation et code : https://github.com/maxcarriere/lectura-modules-v1

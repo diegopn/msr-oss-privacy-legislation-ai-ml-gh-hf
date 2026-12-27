@@ -1,0 +1,98 @@
+---
+license: apache-2.0
+language:
+  - en
+library_name: gguf
+pipeline_tag: image-text-to-text
+base_model: josie-labs/JOSIE-3-0.8B-OSS
+base_model_relation: quantized
+tags:
+  - gguf
+  - llama.cpp
+  - qwen3.5
+  - vision-language
+  - quantized
+---
+
+# JOSIE-3-0.8B-OSS GGUF
+
+GGUF conversions of [josie-labs/JOSIE-3-0.8B-OSS](https://huggingface.co/josie-labs/JOSIE-3-0.8B-OSS), the Qwen3.5-based vision-language model by Gökdeniz Gülmez. Each GGUF retains the upstream chat template. Load the shared F16 vision projector alongside any of the language-model files for image prompts.
+
+## Files
+
+| File | Size | Use |
+| --- | ---: | --- |
+| [JOSIE-3-0.8B-OSS-Q4_K_M.gguf](https://huggingface.co/treesoft-si/josie-3-0.8b-gguf/resolve/main/JOSIE-3-0.8B-OSS-Q4_K_M.gguf) | 547.3 MB | Smallest language-model download |
+| [JOSIE-3-0.8B-OSS-Q5_K_M.gguf](https://huggingface.co/treesoft-si/josie-3-0.8b-gguf/resolve/main/JOSIE-3-0.8B-OSS-Q5_K_M.gguf) | 595.4 MB | Middle ground for download size and weight precision |
+| [JOSIE-3-0.8B-OSS-Q6_K.gguf](https://huggingface.co/treesoft-si/josie-3-0.8b-gguf/resolve/main/JOSIE-3-0.8B-OSS-Q6_K.gguf) | 646.5 MB | Higher weight precision than Q5_K_M in a smaller file than Q8_0 |
+| [JOSIE-3-0.8B-OSS-Q8_0.gguf](https://huggingface.co/treesoft-si/josie-3-0.8b-gguf/resolve/main/JOSIE-3-0.8B-OSS-Q8_0.gguf) | 833.6 MB | Highest weight precision of the four integer quants |
+| [JOSIE-3-0.8B-OSS-BF16.gguf](https://huggingface.co/treesoft-si/josie-3-0.8b-gguf/resolve/main/JOSIE-3-0.8B-OSS-BF16.gguf) | 1557.7 MB | Reference conversion in the source checkpoint's weight precision |
+| [mmproj-JOSIE-3-0.8B-OSS-F16.gguf](https://huggingface.co/treesoft-si/josie-3-0.8b-gguf/resolve/main/mmproj-JOSIE-3-0.8B-OSS-F16.gguf) | 205.0 MB | Shared vision encoder and projector for image prompts |
+
+Sizes are on disk. Runtime memory also depends on context size and the workload.
+
+## Quickstart with llama.cpp
+
+Use a [llama.cpp build with Qwen3.5 support](https://github.com/ggml-org/llama.cpp/releases/tag/b12870).
+
+```bash
+hf download treesoft-si/josie-3-0.8b-gguf JOSIE-3-0.8B-OSS-Q5_K_M.gguf --local-dir ./josie-gguf
+llama-cli -m ./josie-gguf/JOSIE-3-0.8B-OSS-Q5_K_M.gguf -c 4096 -ngl all --jinja --reasoning off
+```
+
+Set `-ngl 0` for CPU inference. For text-only chat, the language-model file is sufficient.
+
+### Image prompts
+
+Download the projector and start the local server. Send image prompts to `/v1/chat/completions` with an `image_url` content part followed by your text prompt. The API accepts a base64-encoded image data URL. [llama.cpp multimodal API documentation](https://github.com/ggml-org/llama.cpp/blob/b12870/docs/multimodal.md)
+
+```bash
+hf download treesoft-si/josie-3-0.8b-gguf mmproj-JOSIE-3-0.8B-OSS-F16.gguf --local-dir ./josie-gguf
+llama-server -m ./josie-gguf/JOSIE-3-0.8B-OSS-Q5_K_M.gguf --mmproj ./josie-gguf/mmproj-JOSIE-3-0.8B-OSS-F16.gguf --host 127.0.0.1 --port 8080 -c 4096 -ngl all --jinja
+```
+
+```python
+import base64
+import json
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+image = base64.b64encode(Path("image.jpg").read_bytes()).decode("ascii")
+payload = {
+    "messages": [{"role": "user", "content": [
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image}"}},
+        {"type": "text", "text": "Describe this image in one sentence."},
+    ]}],
+    "chat_template_kwargs": {"enable_thinking": False},
+    "max_tokens": 96,
+}
+request = Request(
+    "http://127.0.0.1:8080/v1/chat/completions",
+    data=json.dumps(payload).encode("utf-8"),
+    headers={"Content-Type": "application/json"},
+)
+with urlopen(request) as response:
+    print(json.load(response)["choices"][0]["message"]["content"])
+```
+
+## Conversion and validation
+
+- **Source revision:** [`ee2d7c138173914a38c8a19822737c34dd22d1fa`](https://huggingface.co/josie-labs/JOSIE-3-0.8B-OSS/tree/ee2d7c138173914a38c8a19822737c34dd22d1fa).
+- **Conversion:** llama.cpp `b12870` converted the source checkpoint to the BF16 GGUF in this repo. All four integer quants were generated directly from that BF16 file using `llama-quantize`. The projector was exported separately in F16.
+- **CUDA smoke tests:** llama.cpp `b12870` on an RTX 5060 Ti with a 4,096-token context. All five language-model builds generated a short text reply and identified the color in a synthetic image. The runtime confirmed full language-model layer offload and CUDA use by the projector.
+
+### Sample output
+
+**Prompt** · In one sentence, explain why the Moon has phases.
+
+**Q5_K_M response**
+
+> The Moon’s changing appearance is caused by its orbit around Earth and the changing angle between Earth, Moon, and Sun.
+
+Generated locally with CUDA, temperature 0, and thinking disabled.
+
+## Limitations and license
+
+The upstream model is a compact checkpoint and can give incorrect or incomplete responses. In one local check at temperature 0 with thinking disabled, Q5_K_M answered `2` to `2 + 2`. Image understanding and output quality vary by input and quantization. Consult the [upstream model card](https://huggingface.co/josie-labs/JOSIE-3-0.8B-OSS) for training details, evaluations, limitations, and citation.
+
+Distributed under the [Apache License 2.0](https://huggingface.co/treesoft-si/josie-3-0.8b-gguf/blob/main/LICENSE). Model weights were converted and quantized from the source checkpoint credited above.

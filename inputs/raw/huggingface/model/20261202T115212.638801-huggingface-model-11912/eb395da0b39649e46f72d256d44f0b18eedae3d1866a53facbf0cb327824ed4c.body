@@ -1,0 +1,208 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+base_model: nokeepai/Inkling-2-Mini-Prime
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+library_name: gguf
+tags:
+- gguf
+- llama.cpp
+- inkling2
+- nvfp4
+- reasoning
+---
+
+# Inkling-2-Mini-Prime-NVFP4-GGUF
+
+[nokeepai/Inkling-2-Mini-Prime](https://huggingface.co/nokeepai/Inkling-2-Mini-Prime) as a GGUF file that keeps Prime's
+**4-bit NVFP4 expert weights exactly as released**. Everything else in the file is laid out the same way as Unsloth's
+[`Inkling-2-Mini-UD-Q4_K_XL.gguf`](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF). So you can swap this file in for
+that one with no other changes: same size, same memory use, same speed, same chat template.
+
+| File | Size | SHA-256 |
+|---|---:|---|
+| [`Inkling-2-Mini-Prime-NVFP4-Q8_0.gguf`](https://huggingface.co/km6slf/Inkling-2-Mini-Prime-NVFP4-GGUF/blob/main/Inkling-2-Mini-Prime-NVFP4-Q8_0.gguf) | 17.63 GB | `0769130b79b823aff32f58dcfc3b7c5258f231d1487e0a8f70be97719e56c048` |
+| [`mmproj-F16.gguf`](https://huggingface.co/km6slf/Inkling-2-Mini-Prime-NVFP4-GGUF/blob/main/mmproj-F16.gguf) (vision projector) | 0.64 GB | `3bff75ffeb2d6e0371ba7bd42e30d26a7d98aea681fa44b03b5a20891cfa2c5f` |
+
+**Vision projector.** You need it only to send images. Prime did not change the vision encoder, so the original
+model's projector is the right one. `mmproj-F16.gguf` here is an unchanged copy of Unsloth's
+[`unsloth/Inkling-2-Mini-GGUF/mmproj-F16.gguf`](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/blob/main/mmproj-F16.gguf);
+the checksum is the same.
+
+## Credits
+
+- **[Thinking Machines Lab](https://huggingface.co/thinkingmachines/Inkling-2-Mini)** made Inkling 2 Mini, the base
+  model, and released it with NVFP4 expert weights. Apache 2.0.
+- **[nokeep](https://huggingface.co/nokeepai/Inkling-2-Mini-Prime)** made Inkling-2-Mini-Prime. They trained a LoRA
+  adapter that makes the model think less and finish multi-step work, then merged it into the released quantised
+  weights. Apache 2.0. Their own GGUF quants are at
+  [nokeepai/Inkling-2-Mini-Prime-GGUF](https://huggingface.co/nokeepai/Inkling-2-Mini-Prime-GGUF), and the claims about
+  Prime's behaviour are theirs. See their card.
+- **[Unsloth](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF)** designed the UD-Q4_K_XL layout this file copies,
+  and made the vision projector included here.
+- **[llama.cpp](https://github.com/ggml-org/llama.cpp)** wrote the Inkling 2 converter and quantiser used to build it.
+
+This repo adds no training and no weight changes. It only repackages Prime.
+
+## Why this file
+
+nokeep's GGUF quants (Q4_K_M and the others) are made from a BF16 file. That BF16 file comes from expanding Prime's
+4-bit expert weights, which are then rounded again into a new format. This file skips that round trip:
+
+- **Experts** (most of the model): Prime's NVFP4 weights and scales, copied byte for byte from
+  [nokeepai/Inkling-2-Mini-Prime](https://huggingface.co/nokeepai/Inkling-2-Mini-Prime). The 4 layers released in MXFP8
+  are stored as Q8_0.
+- **Everything else**: the type Unsloth used for that tensor, which is Q8_0 for attention, embeddings and output, and
+  BF16 for the small sink and conv projections. Norms and scales stay F32.
+
+**Check of the method.** The same steps on Thinking Machines' original checkpoint give a file whose 744 tensors are
+**byte-identical** to Unsloth's `Inkling-2-Mini-UD-Q4_K_XL.gguf`. Only labels differ, such as the model name. Comparing
+Prime's file with that one, 552 tensors are identical. The 192 that differ are attention and expert weights, which is
+where nokeep says the Prime adapter was merged.
+
+## How to run it
+
+You need a llama.cpp build with Inkling 2 support that includes the loop fix (llama.cpp PR #32704). nokeep note that
+tagged releases up to b12608 do not have it. Tested with Unsloth's prebuilt llama.cpp
+[`b12651-mix-c7059d6`](https://github.com/unslothai/llama.cpp/releases/tag/b12651-mix-c7059d6) (ROCm gfx1151 and Vulkan).
+
+```bash
+hf download km6slf/Inkling-2-Mini-Prime-NVFP4-GGUF --local-dir models
+llama-server -m models/Inkling-2-Mini-Prime-NVFP4-Q8_0.gguf --mmproj models/mmproj-F16.gguf \
+  --jinja -ngl 99 -fa on -ctk q8_0 -ctv q8_0 -c 32768 --temp 0.6 --top-p 1.0 --top-k 0 --min-p 0.0
+```
+
+nokeep recommend temperature 0.6, top_p 1.0 and reasoning effort 0.9. Reasoning effort 0.9 is the chat template's
+default. To change it, pass `"chat_template_kwargs": {"reasoning_effort": 0.9}` with a request. llama-server also
+accepts the named levels `none`, `low`, `medium` and `high` as a top-level `reasoning_effort` string.
+
+## Measured on AMD Strix Halo
+
+Hardware: AMD Ryzen AI Max+ 395 (Radeon 8060S iGPU, gfx1151), running in a VM with 99 GB of RAM. Software: Unsloth llama.cpp
+b12651 ROCm build, flash attention on, q8_0 KV cache. Each model was tested back to back with the same settings. The
+original is Unsloth's `UD-Q4_K_XL`.
+
+| | Original (UD-Q4_K_XL) | Prime (this file) |
+|---|---:|---|
+| Prompt processing, 512 / 2048 tokens (tok/s) | 458 / 316 | 423 / 319 |
+| Generation, empty context (tok/s) | 27.7 | 28.3 |
+| Generation, 16K tokens in (tok/s) | 25.1 | 26.2 |
+| 4 users at once, 512 tokens each: total / per user (tok/s) | 51–54 / 13.2–13.7 | 47–52 / 12.1–13.3 |
+
+Speed is the same within run-to-run noise, as expected for an identical layout.
+
+**Thinking.** 10 prompts, one at a time, reasoning effort 0.9, each model at its publisher's temperature (original 1.0,
+Prime 0.6). Six had checkable answers: arithmetic, probability, letter counting, time zones and a median. The other
+four were everyday tasks: code, an email, an explanation and a summary.
+
+| | Original | Prime |
+|---|---:|---:|
+| Checkable answers correct | 6 / 6 | 6 / 6 |
+| Thinking tokens, all 10 prompts | 3,102 | 1,758 (−43%) |
+| Answer tokens, all 10 prompts | 1,783 | 1,664 |
+| Total time, all 10 prompts | 203 s | 148 s (−27%) |
+| Thinking tokens, the 4 everyday prompts | 1,342 | 479 (−64%) |
+
+This is a small sample, one run per prompt. It agrees with nokeep's finding that Prime thinks about half as much, but
+it is not a quality benchmark. For quality results, see nokeep's card.
+
+## Measured on NVIDIA and Intel GPUs
+
+Run 2026-11-29 on three more GPUs with the same tests as above, each model back to back on each GPU. Software: llama.cpp
+b12648 (CUDA build on the RTX 3090 Ti and V100, the official `full-vulkan-b12648` image on the Arc Pro B60). Settings:
+`-ngl 99`, flash attention on, q8_0 KV cache, `-c 32768`, top_p 1.0, top_k 0, min_p 0. Speed numbers are `llama-bench`,
+mean of 3 repetitions. The 4-user test is llama-server `-np 4` with 4 requests at once, 512 generated tokens each
+(ignore_eos, reasoning none), 3 rounds.
+
+None of these GPUs has hardware NVFP4 (only Blackwell does), so llama.cpp dequantises the NVFP4 experts on the fly.
+Compare original and Prime within each GPU, not across GPUs or against the Strix Halo numbers above.
+
+**Thinking prompts.** 10 new prompts in the same categories as above, one at a time, reasoning effort 0.9, original at
+temperature 1.0 and Prime at 0.6. Six are checkable (arithmetic, dice probability, letter count, time zones, median,
+travel time) and four are everyday (code, email, explanation, summary). Answers are checked by regex. One run per
+prompt, so treat token counts as indicative.
+
+### NVIDIA RTX 3090 Ti (CUDA)
+
+| | Original (UD-Q4_K_XL) | Prime (this file) |
+|---|---:|---:|
+| Prompt processing, 512 / 2048 tokens (tok/s) | 1506 / 1223 | 1466 / 1185 |
+| Generation, empty context (tok/s) | 59.3 | 59.0 |
+| Generation, 16K tokens in (tok/s) | 54.5 | 54.1 |
+| 4 users at once, 512 tokens each: total / per user (tok/s) | 105–106 / 27.0–27.2 | 104–105 / 26.6–26.9 |
+| Checkable answers correct | 6 / 6 | 6 / 6 |
+| Thinking tokens, all 10 prompts | 2,798 | 1,837 (−34%) |
+| Answer tokens, all 10 prompts | 1,520 | 967 |
+| Total time, all 10 prompts | 83 s | 55 s (−34%) |
+| Thinking tokens, the 4 everyday prompts | 1,374 | 710 (−48%) |
+
+### NVIDIA Tesla V100 32 GB (CUDA)
+
+| | Original (UD-Q4_K_XL) | Prime (this file) |
+|---|---:|---:|
+| Prompt processing, 512 / 2048 tokens (tok/s) | 598 / 586 | 599 / 587 |
+| Generation, empty context (tok/s) | 29.5 | 29.6 |
+| Generation, 16K tokens in (tok/s) | 28.6 | 28.6 |
+| 4 users at once, 512 tokens each: total / per user (tok/s) | 39–63 / 15.8–16.0 | 60–61 / 15.4–15.6 |
+| Checkable answers correct | 6 / 6 | 6 / 6 |
+| Thinking tokens, all 10 prompts | 2,943 | 1,488 (−49%) |
+| Answer tokens, all 10 prompts | 1,106 | 1,074 |
+| Total time, all 10 prompts | 150 s | 98 s (−35%) |
+| Thinking tokens, the 4 everyday prompts | 1,345 | 561 (−58%) |
+
+In the original's 4-user test, one of the 3 rounds measured 39 tok/s total because one request started late; per-user
+speed was 16 tok/s in every round, and the other two rounds were 62–63 tok/s.
+
+A precise re-run with only the benchmark on the GPU (`llama-bench -p 512 -n 256 -r 10`, same settings):
+
+| | Original (UD-Q4_K_XL) | Prime (this file) |
+|---|---:|---:|
+| Prompt processing, 512 tokens (tok/s) | 642 ± 37 | 643 ± 36 |
+| Generation, 256 tokens, empty context (tok/s) | 30.78 ± 0.07 | 30.78 ± 0.04 |
+
+Generation is very stable (±0.1). Short 512-token prompt runs vary ±6% from run to run on this card (GPU clock boost);
+the 2048-token figure above (586 ± 2) is the steadier prompt-speed number.
+
+### Intel Arc Pro B60 24 GB (Vulkan)
+
+| | Original (UD-Q4_K_XL) | Prime (this file) |
+|---|---:|---:|
+| Prompt processing, 512 / 2048 tokens (tok/s) | 369 / 328 | 371 / 327 |
+| Generation, empty context (tok/s) | 15.3 | 15.3 |
+| Generation, 16K tokens in (tok/s) | 10.0 | 9.9 |
+| 4 users at once, 512 tokens each: total / per user (tok/s) | 23–24 / 6.0–6.1 | 24 / 6.0–6.1 |
+| Checkable answers correct | 6 / 6 | 6 / 6 |
+| Thinking tokens, all 10 prompts | 3,207 | 2,611 (−19%) |
+| Answer tokens, all 10 prompts | 1,095 | 954 |
+| Total time, all 10 prompts | 313 s | 261 s (−17%) |
+| Thinking tokens, the 4 everyday prompts | 1,034 | 541 (−48%) |
+
+On every GPU, speed is the same within run-to-run noise and Prime thinks noticeably less, consistent with the Strix
+Halo results.
+
+## Rebuild it yourself
+
+`recipe/` contains the following:
+
+- `build.sh`: download, convert (`convert_hf_to_gguf.py --outtype auto` keeps the NVFP4 experts) and quantise with
+  `tensor_types.txt`.
+- `tensor_types.txt`: the per-tensor types read from Unsloth's UD-Q4_K_XL.
+- `gguf_compare.py`: the tensor-by-tensor byte comparison used for the check above.
+
+Built with llama.cpp converter commit `db1165480c21` and the `llama-quantize` from Unsloth's build `b12651-mix-c7059d6`.
+
+## Licence
+
+Apache 2.0, the same as Inkling 2 Mini (Thinking Machines Lab, Inc.) and Inkling-2-Mini-Prime (nokeep).
+
+If you use Prime, please cite nokeep:
+
+```bibtex
+@misc{prime_2026,
+  title  = {Inkling-2-Mini-Prime: Inkling 2 Mini that finishes instead of over-thinking},
+  author = {nokeep},
+  year   = {2026},
+  url    = {https://huggingface.co/nokeepai/Inkling-2-Mini-Prime}
+}
+```

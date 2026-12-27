@@ -1,0 +1,67 @@
+---
+license: agpl-3.0
+base_model: Xenova/yolov8n-pose
+pipeline_tag: keypoint-detection
+library_name: ultralytics
+tags:
+  - qai-hf-hackathon-2026
+  - pose-estimation
+  - yolov8
+  - physiotherapy
+  - onnx
+datasets:
+  - Voxel51/MPII_Human_Pose_Dataset
+---
+
+# Wathba YOLOv8n-pose (MPII exercise fine-tune)
+
+YOLOv8n-pose fine-tuned on real exercise photos for [Wathba](https://huggingface.co/spaces/JustViping/team-qh-005-wathba-app) ([project blog](https://huggingface.co/spaces/JustViping/wathba-blog)), a physiotherapy prototype built at the Qai × Hugging Face Hackathon in Doha, November 2026.
+
+In Wathba, this model finds and selects the person, and backs up MoveNet. MoveNet still does the continuous tracking. **Not a medical device. Not clinically validated.**
+
+## Results
+
+Tested on 328 photos of 436 people, from activity types held out of training: resistance training, calisthenics and mild stretching. Input and decoding match the Wathba browser: the whole frame stretched to 640×640, person threshold 0.5, NMS 0.5.
+
+| Measure | Current model | This model | Change |
+|---|---|---|---|
+| Hip, knee and ankle PCKh@0.5 | 51.1% | 55.9% | +4.9 pts (95% interval +2.1 to +7.7) |
+| People found | 88.3% | 90.8% | +2.5 pts |
+| App-usable leg joints (confidence ≥ 0.5) | 50.0% | 55.3% | +5.3 pts |
+| CPU time per image | 100 ms | 100 ms | no change |
+| People found, quantized model | 85.6% | 90.4% | +4.8 pts |
+
+The pass rule was written to `pass_rule.json` before training started, and this model passed it.
+
+**One measure got worse.** On predicted against true hip-to-ankle distance (301 people found by both models), average error improved from 0.44 to 0.42 head lengths, but R² fell from 0.793 to 0.755. The new model was closer for 166 of the 301 people, but it had 7 misses above three head lengths against 4 for the current model.
+
+## Tested on Wathba's own footage
+
+On 4 of the team's own squat videos (1,401 frames) in the app's real tracking engine, the person was tracked in 98.4% of frames with normal tracking, against 99.0% for the original model. With YOLO doing all tracking it was 95.9% against 98.9%. This is the model running in Wathba. The check measures whether the person was found, not joint accuracy.
+
+## Limits
+
+- The test photos are general exercise photos. They are not ACL patients or rehabilitation footage.
+- The test used one fixed split of 328 photos, so small differences may be noise.
+- MPII has no face labels. Face points came from confident predictions of the current model, so this card makes no claim about face accuracy.
+
+## Training
+
+- **Data:** 1,264 training and 150 validation photos from MPII's "conditioning exercise" category. Validation activities (home exercise, pilates) were also held out by type.
+- **Prep:** images stretched to 640×640 to match the app. Unlabelled people were masked out, using the current model to find them.
+- **Settings:** 50 epochs on `a10g-small`, AdamW, learning rate 0.0008, backbone frozen (`freeze=10`).
+
+## Files
+
+- `best.pt`: Ultralytics weights.
+- `model.onnx`, `model_quantized.onnx`: browser exports. Output `output0` has shape `[1, 56, 8400]`, the same as the model Wathba uses now.
+- `result.json`, `eval_before.json`, `eval_after.json`, `results.csv`, `split.json`, `pass_rule.json`: full results and the split.
+
+## Licence
+
+- **Weights:** AGPL-3.0, inherited from Ultralytics YOLOv8.
+- **Training data:** MPII Human Pose annotations are for research use, and commercial use is not allowed because the authors do not hold copyright on the images. Check these terms before any commercial use of this model.
+
+## Used in the Wathba demo
+
+This is the person-detection model in the [Wathba demo](https://huggingface.co/spaces/JustViping/team-qh-005-wathba-app). The app runs `onnx/model_quantized.onnx` for detection and `onnx/model.onnx` as the backup keypoint tracker, in the browser. On the team's own squat clips it tracked every frame and found all 20 repetitions. A later round scored higher on MPII photos but lost frames on those clips, so this version stayed in the demo. Staged clips, not a clinical test.

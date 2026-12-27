@@ -1,0 +1,213 @@
+---
+license: apache-2.0
+base_model:
+  - Qwen/Qwen3-VL-4B-Instruct
+  - Qwen/Qwen3-VL-2B-Instruct
+  - Qwen/Qwen3-VL-32B-Instruct
+tags:
+  - minimax-h3
+  - text-encoder
+  - platos-key
+  - ridge-regression
+  - qwen3-vl
+---
+
+# Plato's Key for MiniMax H3 from Qwen3-VL-2B / 4B (same tokenizer as H3's text encoder)
+
+MiniMax H3 conditions its video model on the hidden states after layer 50
+of **Qwen3-VL-32B-Instruct** (5120 wide). The keys here let an unchanged
+**Qwen3-VL-4B-Instruct** or **Qwen3-VL-2B-Instruct** stand in for that 32B
+text encoder, through one matrix fitted in closed form (ridge regression):
+Plato's Key, made for donors that share **the same vocabulary and tokenizer
+as the text encoder MiniMax H3 uses**. Qwen3-VL-2B, 4B and 32B have
+byte-identical tokenizer files, so every prompt — English or Japanese —
+cuts into the same tokens as in H3, row for row, and H3's `<d>…</d>`
+dialogue tags reach the donor as the same token IDs H3 uses.
+
+> **Videos were made and checked only in [H3cApp](https://junzokamahara.github.io/H3cApp/)**,
+> a Mac-only app (Apple silicon) with its own inference engine. In
+> **ComfyUI** (on a CUDA machine) only the text conditioning was checked,
+> not videos: with ComfyUI-H3-Text-Encoders' *Plato's Key Load Any HF Text
+> Encoder (H3)* and a donor folder whose `tokenizer_config.json` is replaced
+> by the one here, it gives the same rows as H3cApp but for the first row —
+> see [ComfyUI](#comfyui).
+
+## Files
+
+| File | Donor | Hidden states read | Size |
+|---|---|---|---|
+| `qwen3-vl/minimax_h3_32b_pk_ridge_qwen3vl_4b.safetensors` | Qwen/Qwen3-VL-4B-Instruct (36 layers, 2560 wide) | `hidden_states[28]` (the input of layer 28, no final norm) | 52 MB |
+| `qwen3-vl/minimax_h3_32b_pk_ridge_qwen3vl_2b.safetensors` | Qwen/Qwen3-VL-2B-Instruct (28 layers, 2048 wide) | `hidden_states[20]` | 42 MB |
+| `qwen3-vl/minimax_h3_32b_pk_ridge_4layer_qwen3vl_4b.safetensors` | Qwen/Qwen3-VL-4B-Instruct | `hidden_states[0, 16, 24, 36]` (the token embedding, the inputs of layers 16 and 24, the output after the final norm) | 210 MB |
+| `examples/encode_prompt.py` | | a reference implementation with transformers (1-layer and multi-layer keys) | |
+| `tokenizer/tokenizer_config.json` | | Qwen3-VL-2B/4B-Instruct's `tokenizer_config.json` with MiniMax H3's seven tokens added (for loaders that read the donor's tokenizer; see [ComfyUI](#comfyui)) | |
+| `SHA256SUMS` | | | |
+
+## Formula
+
+```
+h    = hidden_states[k] of the donor for each k in the key's layers, side by side
+rows = (h - donor_mean) @ R * scale + target_mean
+rows[0] = sink_out                     (the 32B's measured first row, the attention sink)
+```
+
+Tensors: `R` [layers x d_donor, 5120], `donor_mean` [layers x d_donor],
+`target_mean` [5120], `scale` [1] (= 1), `sink_out` [5120].
+
+Metadata: `donor_model`, `donor_num_layers`, and `donor_layer` (1-layer
+keys) or `donor_layers` (a JSON list, multi-layer keys). A layer number is
+an index into transformers' `hidden_states`: 0 is the token embedding, k
+the input of layer k, `donor_num_layers` the output after the final norm.
+`h3capp_tags: keep` says that H3's `<d>` and `</d>` (token IDs 151669,
+151670) were fed to the donor as those IDs when fitting.
+
+The donor reads the raw prompt: no chat template, no added special tokens.
+
+## Using several layers
+
+A multi-layer key concatenates the chosen hidden states per token; `R` and
+`donor_mean` hold one block per layer, in the order of `donor_layers`.
+Concatenating and multiplying once is the same as multiplying each layer's
+hidden state by its own block of `R` and adding the products, which lets
+an implementation add each layer's share as the forward pass reaches it
+instead of keeping the hidden states. The core of `examples/encode_prompt.py`:
+
+```python
+import json, torch
+from safetensors import safe_open
+from transformers import AutoTokenizer, Qwen3VLForConditionalGeneration
+
+prompt = "..."   # an H3 prompt, <d>[Japanese] …</d> lines included
+with safe_open("qwen3-vl/minimax_h3_32b_pk_ridge_4layer_qwen3vl_4b.safetensors", "pt") as f:
+    meta = f.metadata()
+    key = {name: f.get_tensor(name).float() for name in f.keys()}
+layers = json.loads(meta["donor_layers"]) if "donor_layers" in meta else [int(meta["donor_layer"])]
+
+tokenizer = AutoTokenizer.from_pretrained(meta["donor_model"])
+# MiniMax H3's own tokens, in H3's order: <d> becomes 151669, </d> 151670.
+tokenizer.add_special_tokens({"additional_special_tokens": [
+    "<d>", "</d>", "<|cutoff|>", "<|lyrics_start|>", "<|lyrics_end|>",
+    "<|caption_start|>", "<|caption_end|>"]})
+model = Qwen3VLForConditionalGeneration.from_pretrained(meta["donor_model"], dtype=torch.bfloat16).eval()
+
+ids = tokenizer.encode(prompt, add_special_tokens=False)       # raw prompt
+input_ids = torch.tensor([ids])
+with torch.no_grad():
+    out = model(input_ids=input_ids, attention_mask=torch.ones_like(input_ids),
+                use_cache=False, output_hidden_states=True, logits_to_keep=1)
+
+h = torch.cat([out.hidden_states[k][0].float() for k in layers], dim=-1)
+rows = (h - key["donor_mean"]) @ key["R"] * key["scale"] + key["target_mean"]
+rows[0] = key["sink_out"]
+# rows: [tokens, 5120], the text conditioning H3's DiT reads
+```
+
+The same script run on a prompt with a `<d>[Japanese] …</d>` line gives
+the same token IDs as H3cApp's engine and rows within a median row cosine
+of 0.99996 of it, for the 1-layer and the 4-layer 4B key.
+
+## How the keys were fitted
+
+- 1,996 prompts written for the purpose — English and Japanese, kanji and
+  kana, with and without `<d>` lines, in the shape of MiniMax H3's prompt
+  writing guide and as plain sentences — 276,368 token rows.
+- Target: the hidden states after layer 50 of Qwen3-VL-32B-Instruct (no
+  final norm) for those prompts, computed by H3cApp's engine from a Q4_K_M
+  GGUF of the 32B (checked against the BF16 release: median row cosine
+  0.9988).
+- Donor hidden states: transformers, BF16. Ridge regression in closed form,
+  per-channel standardization (folded into `R`), lambda chosen on held-out
+  prompts (one in ten). The first row of each prompt (the attention sink)
+  is left out of the fit and written as `sink_out`.
+- Held-out prompts, median row cosine to the 32B: 4B 0.960, 2B 0.953, 4B
+  with four layers 0.973.
+
+## What to expect (H3cApp, video and listening tests)
+
+- **Japanese dialogue written in kanji** was spoken more faithfully with
+  the 1-layer 4B key than with Qwen3.5-9B + projection + LoRA, and far
+  better than with the published Qwen3.5 ridge keys. Lines written in kana
+  were right with this key, as with the 32B and with Qwen3.5-9B +
+  projection + LoRA.
+- **English** prose and lines held.
+- **Japanese prose** (no dialogue) is weak — as it is with Qwen3-VL-32B
+  itself, at BF16 as at Q4_K_M; the keys copy the 32B. Writing the scene in
+  English and keeping only the spoken line in Japanese avoids it.
+- The 4-layer key is closer to the 32B by the numbers but has not yet been
+  through the video and listening tests.
+- Text only: rows for reference pictures are not covered.
+
+## ComfyUI
+
+Checked on a CUDA machine with [ComfyUI-H3-Text-Encoders](https://github.com/alisson-anjos/ComfyUI-H3-Text-Encoders)
+(commit `bc22f5b`), comparing the text rows each node gives with H3cApp's
+for five prompts. **Videos have not been made in ComfyUI yet.**
+
+**Use *Plato's Key Load Any HF Text Encoder (H3)*** with a local donor
+folder whose tokenizer knows MiniMax H3's tags:
+
+1. Make a local copy of Qwen/Qwen3-VL-4B-Instruct (or 2B); links to the
+   weight files are enough.
+2. Replace its `tokenizer_config.json` with `tokenizer/tokenizer_config.json`
+   from this repository. It is Qwen's own file with `<d>`, `</d>`,
+   `<|cutoff|>`, `<|lyrics_start|>`, `<|lyrics_end|>`, `<|caption_start|>`
+   and `<|caption_end|>` added to `additional_special_tokens`, in MiniMax
+   H3's order, so `<d>` becomes token 151669 as in H3 (`tokenizer.json` is
+   unchanged).
+3. Put the keys in `ComfyUI/models/clip_projections/` and give the folder's
+   path to the node's `hf_repo_id_override`.
+
+Results (rows ComfyUI vs H3cApp, median row cosine leaving out the first
+row; relative difference 1.0-1.3%):
+
+| Prompt | 4B, 1 layer | 4B, 4 layers |
+|---|---|---|
+| English prose | 39 vs 39, 0.99996 | 39 vs 39, 0.99994 |
+| English line in `<d>` | 175 vs 175, 0.99996 | 175 vs 175, 0.99996 |
+| Japanese line in `<d>` (kanji) | 177 vs 177, 0.99996 | 177 vs 177, 0.99996 |
+| Japanese line in `<d>` (kana) | 179 vs 179, 0.99995 | 179 vs 179, 0.99996 |
+
+- The node reads the layer(s) from the key (`donor_layer` 28 or 20, or
+  `donor_layers`) and applies no norm, as the keys expect.
+- **With Qwen's own `tokenizer_config.json`** the tokenizer cuts `<d>` and
+  `</d>` into characters: prompts with dialogue get one or two extra rows
+  and their rows drift (median cosine 0.77-0.85). Prompts without dialogue
+  are unaffected.
+- **The first row**: the node puts its own attention-sink row there
+  (`inject_token0_sink`), not the key's `sink_out`. With the 1-layer keys
+  it points the same way, with a norm of 16,021 where H3cApp's is 15,567.
+  With the 4-layer key it points the opposite way (cosine -0.95), with the
+  setting on or off. Whether this changes the videos has not been checked.
+- The 2B key behaved like the 4B key in the first run, without the
+  tokenizer fix; it was not run again with it. Qwen3-VL-2B's
+  `tokenizer_config.json` is the same file as 4B's, so the same fix applies.
+- *Plato's Key Patch CLIP (H3 Plug & Play)* (the CLIPLoader route) does not
+  load these keys (an unpacking error for the 1-layer keys, a size mismatch
+  for the 4-layer key). ComfyUI-ClipProj reads ClipProj's own layout
+  (`W`, `mean_in`, `std_in`, ...), not this one.
+
+## Use in H3cApp
+
+H3cApp (Mac, Apple silicon) reads these files directly, with the donor
+folder as Qwen publishes it (Qwen/Qwen3-VL-4B-Instruct or 2B). In-app
+download and selection are being prepared; for tests the engine takes
+`H3_TEXT_PROJECTION=<key>` and `H3_TEXT_PROJECTION_ENCODER=<Qwen3-VL folder>`.
+
+## License and notices
+
+Apache-2.0. The keys map hidden states of Qwen/Qwen3-VL-2B-Instruct and
+Qwen/Qwen3-VL-4B-Instruct to those of Qwen/Qwen3-VL-32B-Instruct — the
+text encoder MiniMax H3 ships is that release unchanged (the same
+safetensors files, by SHA-256); MiniMax adds `<d>` and other tokens to the
+tokenizer configuration only, and the keys use their token IDs. MiniMax
+H3's video model was used only to watch and listen to test videos; none of
+its outputs went into the keys. No Qwen or MiniMax weights are
+redistributed here.
+
+Not affiliated with or endorsed by Alibaba / Qwen or MiniMax. MiniMax H3
+itself is under its own license (the MiniMax H3 Community License); using
+these keys with it is subject to that license.
+
+The method follows Plato's Key (Hazy Research) and the Plato's Key files
+published for MiniMax H3 (Alissonerdx/TE-PK-Minimax-H3), whose layout these
+keys use.

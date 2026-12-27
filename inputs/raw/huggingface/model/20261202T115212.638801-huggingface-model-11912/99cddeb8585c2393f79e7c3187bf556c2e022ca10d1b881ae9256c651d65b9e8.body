@@ -1,0 +1,114 @@
+---
+license: apache-2.0
+base_model: thinkingmachines/Inkling-2-Mini
+tags:
+  - gguf
+  - inkling2
+  - moe
+  - looped-transformer
+  - cpu-inference
+  - monza-rs
+  - quantized
+  - verified-sandbox
+language:
+  - en
+  - it
+---
+
+# Inkling-2-Mini Monza-RS v3 (14.34 GiB / 15.40 GB — Apache 2.0 Standard GGUF)
+
+<p align="center">
+  <img src="assets/monza_rs_v3_cover.png" alt="Inkling-2-Mini Monza-RS v3 — 52 GB to 15 GB Standard GGUF and 2.4x CPU Prefill" width="460" />
+</p>
+
+> **We tested 5 purely zero-training weight edits on Inkling-2-Mini. All 5 failed a matched-norm placebo control — so we discarded them, ran a lightweight GPU behavioral pilot with anti-forgetting protection (zero full retraining), and shipped the verified result in 14.34 GiB.**
+>
+> - **100% Standard GGUF (`0` custom tensor formats):** Works drop-in on **stock upstream `llama.cpp`** (`b12604+` / `46eb1742d+`, build from source or standard release) using standard tensor types (`F32`, `Q8_0`, `IQ4_NL`, `MXFP4`) on CPU, CUDA, Metal, and Vulkan.
+> - **Base Model:** [`thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (**Apache 2.0**, `26.07B` physical parameters, looped MoE executing `48` logical layers across 3 recurrent passes).
+> - **Artifact (`Inkling-2-Mini-Monza-RS-v3-Ultimate.gguf`):** `15,398,405,888` bytes (`14.34 GiB` / `15.40 GB` — **`3.39x` smaller** than `48.64 GiB` BF16, `-21.1%` vs `19.53 GB` native NVFP4+MXFP8, `-44.6%` vs `Q8_0`).
+> - **Pinned SHA-256:** `5f1df36927b56d761ede5359c1212d8443cee8330269062c0a0a3c96ed616038`
+> - **Optional Open-Source CPU Accelerator (`llama-modchip v3.2.2`, Apache 2.0, build from source):** [`github.com/synchopate/llama-modchip`](https://github.com/synchopate/llama-modchip)
+> - **Full Cross-Architecture Field Report (26B–321B Weight Surgery):** [**Hugging Face Space**](https://huggingface.co/spaces/Synchopate/neural-surgery) · [**synchopate.github.io/surgery/**](https://synchopate.github.io/surgery/)
+
+---
+
+## Why This Model Exists (And Why We Disclose What Failed)
+
+Under real-world generation budgets (`4,096` tokens), the `48.64 GiB` (`52.23 GB`) BF16 `Inkling-2-Mini` frequently enters runaway internal thinking loops (`1,111` mean thinking tokens on complex tasks) and hits the token cap without emitting a final answer (`18.5%` truncation on our Enterprise suite, `17.2%` on IFEval, `9.1%` on HumanEval+).
+
+**Operational definition of "wasted thinking tokens":** mean token count generated inside `<think>...</think>` blocks on the exact same prompts before emitting the final answer. **Monza-RS v3** cuts mean thinking length by **`-57.5%`** (`1,111 -> 472` tokens) and reduces `4,096`-token truncations by **`41%–84%`** (`IFEval 93 -> 55`, `HumanEval+ 15 -> 5`, `Enterprise 37 -> 6`) and `2,048`-token `BFCL-v3` truncations by **`63%`** (`27 -> 10`).
+
+**Honest method boundary:**
+- We first tested **5 purely zero-training weight-surgery levers** on `Inkling-2-Mini` against matched-norm random placebos. **All 5 failed placebo** and were excluded fail-closed.
+- We therefore used **shielded behavioral surgery via a lightweight GPU pilot + anti-forgetting protection** (zero full retraining), then compressed the model in a single pass into a standard `14.34 GiB` GGUF runnable on CPU with zero GPU.
+- **No magic intelligence inflation:** All operational score gains come from eliminating thinking-loop truncations under practical token budgets. On jointly uncapped completions, **Monza-RS v3 matches the 48.64 GiB BF16 baseline** (`96.27% = 96.27%` Enterprise, `96.64% = 96.64%` HumanEval+, `-0.92 pp` n.s. IFEval, `-0.13 pp` IT-1500, `+0.50 pp` Chinese control) in **`3.39x` less memory**.
+
+---
+
+## Public Benchmark Scorecard vs. Original `48.64 GiB` BF16
+
+Deterministic scoring (`0` LLM-as-a-Judge), `T = 0.0`, `seed = 42`, `--dry-multiplier 0`, `max_tokens = 4096` (`IFEval`, `HumanEval+`) and `2048` (`BFCL-v3`, excluding broken `multi_turn_base` identically across all models, `n = 1,240`). Total public behavioral suite: **`n = 1,945`** (`1,240 + 541 + 164`), plus `IT-1500`, `Chinese Control 200`, and a separate `n = 563` public runtime eval.
+
+| Public Benchmark | Original BF16 (`48.64 GiB`) | Compression-Only (`14.34 GiB`) | **Monza-RS v3 (`14.34 GiB`)** | Statistical Verdict vs. BF16 |
+| :--- | :---: | :---: | :---: | :--- |
+| **Checkpoint Size** | `48.64 GiB` (`52.23 GB`) | `14.34 GiB` (`15.40 GB`) | **`14.34 GiB` (`15.40 GB`)** | **`-70.5%` (`3.39x` smaller)** |
+| **KLD (`102k` tok vs. BF16)** | `0.00000` | `0.01330` | **`0.02490`** (`0.01330` quant + `0.01160` surgery) | Anti-forgetting shield cuts surgical KLD drift `-53.4%` vs unprotected (`0.03818`) |
+| **IFEval Strict (`n = 541`)** | `74.86%` (`93` trunc) | `76.34%` | **`79.67%`** (`55` trunc) | **`+4.81 pp`** (raw `p = 0.0049`, `p_HB = 0.0243` for `m=6`*; uncapped `-0.92 pp` n.s.) |
+| **BFCL-v3 Clean (`n = 1,240`, `2K` cap)** | `81.69%` (`27` trunc) | `83.71%` | **`83.39%`** (`10` trunc) | `+1.69 pp` (`p = 0.059`, `p_HB = 0.238` n.s. = **parity**; uncapped `+0.41 pp` n.s.) |
+| **HumanEval+ (`n = 164`, sandbox)** | `87.80%` (`15` trunc) | `87.19%` (`15` trunc) | **`90.24%`** (`5` trunc) | `+2.44 pp` (`p = 0.289` n.s. = **parity**; uncapped `96.64% = 96.64%`) |
+| **IT-1500 General MCQA (`n = 1,500`)** | `77.73%` | `77.27%` | **`77.60%`** | `-0.13 pp` (`p = 0.906`, exact parity) |
+| **Chinese Control (`n = 200`)** | `68.50%` | `68.50%` | **`69.00%`** | `+0.50 pp` (`p = 1.0`, zero forgetting) |
+
+**Optional Runtime Evaluation (Separate from Model Weights):**
+- **`LoopCD` (Loop Contrastive Decoding, opt-in inference-time flag in `llama-modchip v3.2.2` — not a weight edit):** contrasts logits across early vs. final recurrent loop passes on looped transformers, adding **`+3.37 pp` micro** on `n = 563` public blind multiple-choice (nominal unadjusted `p = 0.0271`*).
+
+*\*Statistical note:* `IFEval` (`p_HB = 0.0243` within the `m=6` behavioral suite) and `LoopCD` (nominal unadjusted `p = 0.0271`) may not survive stricter cross-study family-wise Bonferroni correction when all behavioral and runtime suites are pooled together.  
+*\*Private internal suite footnote (not independently auditable, excluded from public headline tables):* On our internal `Italian Enterprise 200` task suite (`n = 200`, `4,096` cap), Monza-RS v3 moved `78.00%` (`37` trunc, `1,111` mean thinking tokens) to **`93.00%`** (`6` trunc, `472` mean thinking tokens, `+15.00 pp`, `p_HB = 3.62e-6`), with exact uncapped parity (`96.27% = 96.27%`).
+
+---
+
+## Real Zero-GPU CPU Throughput & Stock `llama.cpp` Compatibility
+
+Measured on an **`AMD Ryzen 9 9955HX`** (16-core Zen 5 AVX-512, dual-channel DDR5, `-ngl 0`, `-fa 1`, `llama-bench -p 512 -n 128 -r 3 -t 16`):
+
+| Runtime Configuration (`14.34 GiB` GGUF, `0` GPU) | Prefill (`pp512`, tok/s) | Decode (`tg128`, tok/s) | Notes |
+| :--- | :---: | :---: | :--- |
+| **Stock `llama.cpp` / Unfused Baseline** (`FUSE=0 NTA=0 TILE=0`, `-t 16`) | `92.98 ± 0.79` | `10.40 ± 0.13` | Standard drop-in `llama.cpp` (`b12604+`), zero patches required |
+| **`llama-modchip v3.2.1+` Fused AVX-512** (`-t 16`, build from source) | **`227.43 ± 1.08`** | **`13.29 ± 0.002`** | `+144.6%` (`2.45x`) prefill / `+27.8%` decode vs unfused |
+| **`llama-modchip v3.2.1+` Core-Pinned** (`-t 8 -lm none`, `MODCHIP_PIN_CORES=1`) | `227.06 ± 1.40` (`-tb 16`) | **`13.87 ± 0.07`** | `13.80 ± 0.07` `mmap`; `10.57` decode at `d=8192` (`-t 16`) |
+
+---
+
+## 60-Second Verification & Quick Start (Build From Source or Stock `llama.cpp`)
+
+```bash
+# 1. Verify exact SHA-256 before running anything
+echo "5f1df36927b56d761ede5359c1212d8443cee8330269062c0a0a3c96ed616038  Inkling-2-Mini-Monza-RS-v3-Ultimate.gguf" | sha256sum -c -
+
+# 2. Run directly on STOCK upstream llama.cpp (b12604+ / 46eb1742d+, zero custom binaries needed)
+llama-bench -m Inkling-2-Mini-Monza-RS-v3-Ultimate.gguf -p 512 -n 128 -r 3 -t 16 -ngl 0 -fa 1
+
+llama-cli -m Inkling-2-Mini-Monza-RS-v3-Ultimate.gguf \
+  -c 16384 -t 16 -fa on -ub 512 -ctk f16 -ctv f16 --temp 0.6 --top-p 0.95 --top-k 50 \
+  -p "Design a crash-safe POSIX atomic file replacement algorithm in C11."
+
+# 3. Optional: Build open-source llama-modchip v3.2.2 from source for Zen 5 fused AVX-512 acceleration (+LoopCD)
+git clone https://github.com/synchopate/llama-modchip.git && cd llama-modchip
+./modchip setup --preset monza && ./modchip bench
+```
+
+---
+
+## Related Private Lab Research (Unreleased Weights — Separate Track)
+
+On standard sparse MoE architectures (`30B` to `321B`), unlike the looped `26.07B` architecture above, **strictly zero-training, zero-GPU expert carving** on a single `128 GB` commodity workstation *did* hold in private lab studies. On `GLM-5.3-Flash 321B` carved `~2.9x` smaller to `~62.5 GiB` (`~2/3` of routed experts removed) plus offline post-carving calibration, `MMLU Biology` (out-of-domain) fell `94/100 -> 42/100` (`-52 pp`) while `MMLU Computer Security` held `89/100 -> 78/100` (`-11 pp`, `~88%` retained), `BFCL` (`n=30`) tied (`24/30` vs `23/30`), and `GSM8K` (`n=16`) paid a real `-3/16` math cost (`15/16 -> 12/16`).
+
+- **Important scope disclosures:** This is **domain specialization, not safety unlearning**. Those `30B–321B` lab checkpoints remain unreleased; the `321B` comparison is against a higher-precision hosted FP8/BF16 API, and both a local 4-bit uncarved accuracy baseline and a matched `~2/3` random-mask placebo on `321B` are still pending.
+- Full negative controls, failure cliffs, and limitations: **[synchopate.github.io/surgery/](https://synchopate.github.io/surgery/)**
+
+---
+
+## License & Contact
+
+- **Apache 2.0** applies strictly to `Inkling-2-Mini Monza-RS v3` (derived from Apache 2.0 [`thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini)) and [`llama-modchip v3.2.2`](https://github.com/synchopate/llama-modchip). Upstream third-party models runnable on `llama-modchip` (`Qwen3.8`, `DeepSeek-V4`, `Nemotron-30B`) retain their own upstream licenses.
+- Independent, non-commercial systems research: `Synchopate · synchopate@gmail.com`

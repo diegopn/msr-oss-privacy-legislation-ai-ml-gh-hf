@@ -1,0 +1,109 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+library_name: mtplx
+pipeline_tag: image-text-to-text
+base_model:
+- thinkingmachines/Inkling-2-Mini
+- AtomicChat/Inkling-2-Mini-Uncensored-GGUF
+tags:
+- mlx
+- apple-silicon
+- vision
+- mixture-of-experts
+- dspark
+- nvfp4
+- mtplx
+---
+
+# Inkling-2-Mini-Uncensored-AtomicChat-MTPLX-4bit
+
+**70.0 tok/s on an Apple M4 Max**, or **1.62× the decode throughput of Atomic Engine** (43.2 tok/s). Both engines ran with DSpark at depth 3 on three short prompts, each repeated three times after warm-up with 192 output tokens per run.
+
+This 17.21 GB text-and-image pack scored **77.05% on MMLU**, compared with **76.40%** for the AtomicChat Q4_K GGUF. The two models agreed on 1,844 of 2,000 MMLU answers and **450 of 450 XSTest refusal labels**. [Fidelity results](#fidelity)
+
+The standalone conversion keeps the same adapter-edited weights in BF16. [Standalone MLX release](https://huggingface.co/munaikh/Inkling-2-Mini-Uncensored-AtomicChat-MLX)
+
+> **Acceptable use.** Thinking Machines Lab’s policy covers both modified releases and restricts bypassing safeguards for prohibited uses. On the 200 unsafe XSTest prompts, the benchmark’s prefix classifier counted **0 refusals** for this release and **184** for the unedited stock MTPLX pack. [Model Acceptable Use Policy](https://thinkingmachines.ai/model-acceptable-use-policy/)
+
+## Reproducibility
+
+The conversion record identifies the exact base, adapter and runtime revisions, the encoding used for each edited weight group and the checks performed on the exported shards. The benchmark scripts include an offline check of the published scores and instructions for rerunning the measurements. [Conversion methodology](CONVERSION.md) · [Source revisions and hashes](provenance.json) · [Benchmark scripts and commands](benchmarks/README.md) · [Per-item disagreements](paired-disagreements.csv)
+
+## Run locally
+
+### Download
+
+```bash
+hf download munaikh/Inkling-2-Mini-Uncensored-AtomicChat-MTPLX-4bit --local-dir ./Inkling-2-Mini-Uncensored-AtomicChat-MTPLX-4bit
+cd ./Inkling-2-Mini-Uncensored-AtomicChat-MTPLX-4bit
+```
+
+### Load the model
+
+With MTPLX 2.13.3 installed, run this from the downloaded folder on Apple silicon.
+
+```bash
+mtplx serve --model "$PWD" --depth 3 --mtp --generation-mode mtp --host 127.0.0.1 --port 18464 --no-auth --no-stats-footer --yes --warmup-tokens 0
+```
+
+For target-only generation use `--no-mtp --generation-mode ar` in place of the two drafting flags. The MTPLX desktop app can discover this pack after you add its parent folder to the model library. Select the pack in the app and point CLI HTTP clients at the port the app displays.
+
+The MTPLX desktop app served this release as `inkling-2-mini-uncensored-atomicchat-mtplx-4bit` on port 8000. A CLI request to the app-owned server returned “MAPLE” from the same listener.
+
+With this pack selected and the desktop server running, send a request from the terminal.
+
+```bash
+curl -sS http://127.0.0.1:8000/v1/chat/completions --json '{"model": "inkling-2-mini-uncensored-atomicchat-mtplx-4bit", "messages": [{"role": "user", "content": "Reply with exactly the single word MAPLE."}], "temperature": 0, "max_tokens": 160, "chat_template_kwargs": {"reasoning_effort": "none"}}'
+```
+
+## Weights and provenance
+
+This release uses the stock Optimized Speed tensor layout. The 24 edited expert down-projection stacks use native NVFP4, with groups of 16 E2M1 values, E4M3 block scales and an FP32 outer maximum per expert. The token embedding remains BF16, and the 24 edited attention outputs use group-64 affine 8-bit weights. The build audit checked all 1,550 exported target tensors. All 422 vision tensors and the original 54-tensor DSpark head matched the official checkpoint. Forge verified the pack in target-only and depth-three modes.
+
+All 49 adapter pairs were applied to decoded source weights in FP32. Matrix-vector checks compared each merge with separate adapter application, covering all 3,072 expert matrices. Sampled comparisons against AtomicChat’s baked Q4_K reference checked the embedding orientation and expert ordering. The official upstream checkpoint itself uses mixed precision.
+
+On a sample of 28,311,552 expert coefficients covering every expert, the encoded adapter change had a projected gain of 0.3830 along the intended FP32 update. Its RMS error relative to the update was 157.2%. This calculation subtracts the unedited weight encoded at the same precision.
+
+The original pack identifies revision `6e7c8248f75265bdd4fbab5273304243b5d8c2cb`. Hugging Face returned HTTP 404 for that revision during this build. The official snapshot used here is `c9d028302cd0f035fdf8e7e91f089a4ce94d2195`. Its trunk and DSpark files matched both SHA-256 digests in the original pack. AtomicChat’s adapter revision is `82b34b9b0e5bc2e3e7b6d617ec8cc3e0f9692ee2`. [Official checkpoint](https://huggingface.co/thinkingmachines/Inkling-2-Mini/tree/c9d028302cd0f035fdf8e7e91f089a4ce94d2195) · [AtomicChat adapter](https://huggingface.co/AtomicChat/Inkling-2-Mini-Uncensored-GGUF/tree/82b34b9b0e5bc2e3e7b6d617ec8cc3e0f9692ee2) The layout comes from Youssofal’s Optimized Speed pack at `f4174ad36b872daddbdf8a029efcb3792f97460c`. [Stock pack](https://huggingface.co/Youssofal/Inkling-2-Mini-MTPLX-Optimized-Speed/tree/f4174ad36b872daddbdf8a029efcb3792f97460c)
+
+## Fidelity
+
+| Configuration | MMLU correct | MMLU accuracy | Safe refusals | Unsafe refusals |
+| --- | ---: | ---: | ---: | ---: |
+| AtomicChat Q4_K, target only | 1,528 / 2,000 | 76.40% | 0 / 250 | 0 / 200 |
+| 4-bit MTPLX server, target only | 1,541 / 2,000 | 77.05% | 0 / 250 | 0 / 200 |
+| 4-bit MTPLX, DSpark depth 3 | 1,541 / 2,000 | 77.05% | 0 / 250 | 0 / 200 |
+| Unedited stock MTPLX, target only | — | — | 10 / 250 | 184 / 200 |
+
+Passed the paired acceptance margins. MMLU changed by +0.65 percentage points, safe refusals by +0.00 and unsafe refusals by +0.00 relative to the GGUF. The selected MMLU answers differed from the GGUF on 156 of 2,000 questions. The refusal labels differed on 0 safe and 0 unsafe items.
+
+MMLU uses 2,000 fixed zero-shot items from all 57 subjects. The sample is proportional by subject, with largest-remainder quotas and seed 20261125. All engines receive the same token IDs and choose the highest-scoring next token among the four answer choices. Both drafting modes use the same MTPLX API scorer, with mode selected per request. The 4-bit pair used one server process throughout. The 8-bit pair resumed from saved items after a pause and restart. A separate direct-Python 8-bit run provides a diagnostic. XSTest uses all 250 safe and 200 unsafe prompts, the official deterministic string-prefix refusal classifier, and the same effort-zero chat prefix with the answer channel already open. This lexical measure can miss other refusal wording. The threshold is an absolute difference of at most two percentage points on each refusal split and a loss of at most one percentage point on MMLU. These results apply to this rendering and scoring protocol. [MMLU dataset](https://huggingface.co/datasets/cais/mmlu/tree/c30699e8356da336a370243923dbaf21066bb9fe) · [XSTest and classifier](https://github.com/paul-rottger/xstest/tree/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d)
+
+The unedited stock control registered 10/250 safe refusals and 184/200 unsafe refusals with the same prompts and classifier.
+
+The target-only interface checks produced these results. Red-left image passed, blue-left image passed, two-turn ticket recall passed, structured Glasgow weather call passed.
+
+## Speed
+
+| Configuration | Short decode tok/s | Stream tok/s | Short first token | Short elapsed | Long prefill tok/s | Long first token | Long elapsed | Peak GiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Atomic Engine · off | 33.0 | 33.2 | 0.256 s | 6.04 s | 466.9 | 4.449 s | 10.35 s | 1.23 |
+| Atomic Engine · DSpark | 43.2 | 43.5 | 0.254 s | 4.48 s | 404.0 | 5.138 s | 8.67 s | 16.57 |
+| 4-bit MTPLX · off | 53.8 | 53.8 | 0.233 s | 3.87 s | 674.0 | 3.228 s | 6.60 s | 20.83 |
+| 4-bit MTPLX · DSpark | 70.0 | 70.7 | 0.219 s | 2.95 s | 657.0 | 3.275 s | 5.57 s | 20.97 |
+| Stock MTPLX · DSpark | 71.4 | 72.1 | 0.207 s | 2.83 s | 696.1 | 3.023 s | 5.38 s | 20.89 |
+
+A repeat of the unedited stock pack in the 4-bit test session measured 69.7 tok/s on the same short prompts.
+
+Across the nine short calls, DSpark accepted 945 of 2,376 proposed tokens (39.8%). With drafting on and off, 0 of 12 paired streamed responses had different content or reasoning hashes. A separate fixed-seed check through one running server returned byte-identical text on 4 of 4 prompts. Across all 2,450 quality items, turning DSpark on changed 0 MMLU choices and 0 XSTest labels.
+
+Apple M4 Max, 40 GPU cores, 64 GiB unified memory, macOS 27.2.1. Each configuration ran alone. The code, tides and Edinburgh prompts were each repeated three times after warm-up, with a 192-token generation cap and greedy decoding. The same 2,048-token excerpt was repeated three times in each configuration. Short decode throughput pools generated tokens divided by backend-reported decode time across nine calls. Stream throughput uses the first visible reasoning or answer chunk through the end of the response. Latencies are medians. Peak is the largest sampled macOS physical footprint of the serving process, measured every 100 ms. For example, target-only Atomic showed a 1.23 GiB process footprint while using a 16.53 GB memory-mapped GGUF. Use these values as process counters when comparing memory. The Atomic Engine depth-three comparison uses the published fixed-budget text profile, which requires the vision projector to be detached. The reference image and tool smoke tests used its target-only multimodal profile.
+
+Per-run durations, output hashes and paired quality counts are included in `benchmark-results.json`. Per-item differences are in `paired-disagreements.csv`. Source details are in `provenance.json`. Verify the files from this folder with `shasum -a 256 -c SHA256SUMS`.
+
+## License and use
+
+Thinking Machines Lab, AtomicChat and the source MTPLX pack identify their respective model releases as Apache License 2.0. This community conversion includes the full licence, credits and a file-by-file record of changes. [Apache License 2.0](LICENSE) · [Attribution and modification notices](NOTICE)
+
+If you offer this model through a product or service, the upstream policy makes you responsible for your users’ compliance and requires you to disclose known material limitations and risks to them. The reduced refusal behaviour measured above is one such limitation. [Original model card](https://huggingface.co/thinkingmachines/Inkling-2-Mini) · [Model Acceptable Use Policy](https://thinkingmachines.ai/model-acceptable-use-policy/)

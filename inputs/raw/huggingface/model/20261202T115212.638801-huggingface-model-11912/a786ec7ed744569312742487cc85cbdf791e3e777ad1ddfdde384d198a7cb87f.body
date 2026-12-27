@@ -1,0 +1,201 @@
+---
+license: apache-2.0
+language:
+- zh
+- en
+pipeline_tag: audio-to-audio
+tags:
+- sophon-realtime
+- full-duplex
+- speech-to-speech
+- voice-agent
+- paralinguistics
+- expressive-speech
+- duplexjev
+library_name: vllm
+---
+> **No GPU?** [Talk to it in your browser on Hugging Face Spaces](https://huggingface.co/spaces/adventists-ai/Sophon-Realtime) (no sign-up), or use the hosted API: [sign up](https://api.adventists.ai/console/) and get 3 hours of free voice chat (OpenAI Realtime-compatible, [docs](https://api.adventists.ai/console/docs)).
+
+
+
+<p align="center"><img src="assets/banner_v1_en.png" alt="Sophon-Realtime v1" width="100%"></p>
+
+<h1 align="center">Sophon-Realtime v1</h1>
+
+<p align="center"><a href="README_CN.md">中文</a></p>
+
+**An open full-duplex voice model family that hears your tone and speaks with one.** Adventists AI · Apache-2.0 · **Recommended: [Tag](https://huggingface.co/adventists-ai/Sophon-Realtime-32B-Tag)** · [Flash](https://huggingface.co/adventists-ai/Sophon-Realtime-32B-Flash) · [Try it online](https://huggingface.co/spaces/adventists-ai/Sophon-Realtime) · [GitHub](https://github.com/adventists-ai/sophon-realtime)
+
+Talking to it feels like a phone call with a person: it listens the whole time you talk, picks up as soon as you stop, and stops the moment you cut in. It hears *how* you say things (hesitation, emphasis, sarcasm, laughter, sighs) and answers with tone of its own: it laughs, sighs and clears its throat when the conversation calls for it.
+
+This is the home page of the Sophon-Realtime v1 family. **Three builds share one brain** (the same 32B model listens, decides when to take the turn and writes the reply); they differ only in how the reply becomes sound. **Start with Tag: this repository holds the 32B-Tag weights** (byte-identical to [Sophon-Realtime-32B-Tag](https://huggingface.co/adventists-ai/Sophon-Realtime-32B-Tag)), so you can download and serve the recommended build straight from here.
+
+<p align="center"><img src="https://raw.githubusercontent.com/adventists-ai/sophon-realtime/main/docs/assets/bench/family_glance_en.png" width="100%" alt="Sophon-Realtime family at a glance"></p>
+
+## Three builds: which one?
+
+| | **[Tag](https://huggingface.co/adventists-ai/Sophon-Realtime-32B-Tag) (recommended)** | **[Flash](https://huggingface.co/adventists-ai/Sophon-Realtime-32B-Flash)** | **[E2E](https://huggingface.co/adventists-ai/Sophon-Realtime-32B-E2E)** |
+|---|---|---|---|
+| How it speaks | the brain writes the reply with sound tags; an expressive speech model performs them | the same tagged reply, spoken by a lighter, faster speech model | a compact talker (about 350M parameters) generates continuous voice vectors directly, no speech tokens |
+| Best for | expressive voice: companions, characters, demos | speed and scale: customer service, in-car, many users per GPU | expressive voice with the fastest first audio |
+| Non-verbal sounds (NVV-SuperBench, zh / en) | **0.86 / 0.80** | 0.77 / 0.63 | 0.85 / 0.75 |
+| First audio, one user | ~0.45 s | **0.22 s** | **~0.25 s** |
+| Users per 80 GB GPU (recommended) | 16 | **40** | 16 |
+| GPUs | **1** | **1** | **1** |
+| Serving | vLLM-Omni, one command | vLLM-Omni, one command | own engine or vLLM-Omni, one command |
+
+Pick **Tag** if you want the voice to act; pick **Flash** if users per GPU matter most; pick **E2E** for the fastest first audio with a voice that still laughs and sighs. Tag and Flash share the same APIs, so you can switch later; E2E runs on its own engine or, since 1.1.4, on vLLM-Omni with the same APIs as Tag and Flash.
+
+## Highlights
+
+- **VoiceBench 82.8 and Big Bench Audio 81.8%: the strongest brain among open full-duplex models.** #1 among open full-duplex models on both; level with GPT-4o-mini-Audio on VoiceBench. All three builds share this brain.
+- **Paralinguistic understanding 48.6, #1 overall: it hears your tone.** Ahead of Gemini 3.8 Flash (46.9) and Qwen3-Omni (44.6) on LISTEN, StressTest and MSPB. Its ears are DuplexJev, our open speech-decision model.
+- **NVV-SuperBench 0.86 (Chinese) and 0.80 (English) with the Tag build: it speaks with tone.** The model decides when to laugh, sigh, breathe or clear its throat, and the voice performs it instead of reading the tag aloud.
+- **Fast, and faster than at launch: first audio in about 0.22 s with Flash and 0.25 s with E2E.** It drafts its reply while you talk; when you cut in, it stops and answers your new question. 40 users on one GPU still get first audio in about 0.33 s (Flash).
+- **Full-Duplex-Bench v3 tool calling: Pass@1 48%, ahead of Grok (43%), with a 100% response rate: it gets work done.** [Live mode](https://github.com/adventists-ai/sophon-realtime/blob/main/live/README.md) is compatible with the OpenAI GPT-Live interface and lets it work with a larger backend model. Every reply comes with an auditable transcript.
+- **One 80 GB GPU for every build, one command.** Tag and Flash are served by vLLM-Omni; up to 16 (Tag, E2E) or 40 (Flash) concurrent users per GPU. Native support is being upstreamed into vLLM-Omni ([#11149](https://github.com/vllm-project/vllm-omni/pull/11149), in review); in our tests it is as fast or faster. Apache-2.0 code and weights, free for commercial use.
+
+## Quick start (Tag)
+
+Quickest:
+
+```bash
+pip install "sophon-realtime[trt]"   # Python 3.12, Linux, CUDA 13; keep [trt]: without TensorRT the voice is ~3x slower under load
+sophon-realtime serve           # downloads the Tag weights (~42 GB) on first run, then serves on port 8000
+```
+
+Or download the weights from this repository:
+
+```bash
+hf download adventists-ai/Sophon-Realtime-v1 --local-dir Sophon-Realtime-32B-Tag   # ~45 GB: thinker/, talker/, voices/, config.json
+```
+
+Or use the one-command scripts (isolated environment):
+
+```bash
+git clone https://github.com/adventists-ai/sophon-realtime && cd sophon-realtime/tag
+bash install.sh                 # venv + vLLM-Omni + plugin, and downloads the Tag weights (~42 GB)
+GPU=0 PORT=8000 bash start.sh   # first start 15–20 min, later 5–8 min
+python client_example.py --wav my_question.wav --lang en --voice ryan_en
+```
+
+- APIs: `ws://HOST:8000/v1/realtime` (full duplex: turn-taking, barge-in, back-channels) and `POST /v1/chat/completions` (audio in, text + audio out).
+- Flash works the same way; see the [Flash page](https://huggingface.co/adventists-ai/Sophon-Realtime-32B-Flash). To just try it, talk to it on [Hugging Face Spaces](https://huggingface.co/spaces/adventists-ai/Sophon-Realtime).
+
+## Live mode: a drop-in for OpenAI GPT-Live
+
+[`live/`](https://github.com/adventists-ai/sophon-realtime/blob/main/live/README.md) in the GitHub repository is a gateway that speaks the OpenAI GPT-Live protocol in front of a Tag or Flash engine: GPT-Live clients switch by changing the URL and key. Sophon keeps the voice; when a request needs a lookup or an action it says a short "Let me check that", hands the task to your backend and speaks the result in its own words. A larger model can also run the back office: with DeepSeek V4 Pro, Big Bench Audio rises from 81.2 to about 83.
+
+To start it, run one more command next to a Tag or Flash engine started with the one-command scripts:
+
+```bash
+cd sophon-realtime/live && BUILD=tag PORT=8000 LIVE_PORT=8780 bash start_live.sh   # GPT-Live clients: ws://HOST:8780/v1/live/sessions
+```
+
+## Benchmark details
+
+### Conversation: VoiceBench (official evaluators, gpt-4o-mini judge)
+
+| model | full-duplex | open weights | overall |
+|---|:-:|:-:|:-:|
+| GPT-4o-Audio | — | — | 86.8 |
+| **Sophon-Realtime v1** | ✅ | ✅ | **82.8** |
+| GPT-4o-mini-Audio | — | — | 82.8 |
+| MiniCPM-o 4.5 | ✅ | ✅ | 76.1 |
+| MiniCPM-o 2.6 | ✅ | ✅ | 71.2 |
+| Freeze-Omni | ✅ | ✅ | 55.2 |
+| NemotronLabs VoiceChat | ✅ | ✅ | 55.1 |
+| PersonaPlex | ✅ | ✅ | 30.6 |
+| Moshi | ✅ | ✅ | 29.5 |
+
+<sub>AlpacaEval uses the 199-question standard subset. Other scores come from the VoiceBench leaderboard and from Table 3 of the NemotronLabs VoiceChat paper (arXiv:2609.21967); the MiniCPM-o 4.5 score there is from an independent evaluation.</sub>
+
+### Spoken reasoning: Big Bench Audio
+
+1,000 spoken reasoning questions, graded on what the model actually says.
+
+| model | open weights | accuracy |
+|---|:-:|:-:|
+| GPT-Live-1 | — | 90% |
+| **Sophon-Realtime v1** | ✅ | **81.8%** |
+| Raon SpeechChat | ✅ | 58% |
+| Freeze-Omni | ✅ | 33% |
+| PersonaPlex | ✅ | 19% |
+| Moshi | ✅ | 4% |
+
+<sub>Sophon: self-run, with spoken answers transcribed and judged by gpt-4.1. Others: Artificial Analysis leaderboard.</sub>
+
+### Tool calling: Full-Duplex-Bench v3
+
+Disfluent real human speech with multi-step tool calls. 100 tasks, judged by GPT-4o.
+
+| model | open weights | Pass@1 ↑ | responds when it should ↑ |
+|---|:-:|:-:|:-:|
+| GPT-Realtime | — | 60% | 96% |
+| Gemini Live 3.1 | — | 54% | — |
+| **Sophon-Realtime** | ✅ | **48%** | **100%** |
+| cascaded pipeline | — | 45% | — |
+| Grok | — | 43% | — |
+| Ultravox v0.7 | ✅ | 41% | — |
+
+<sub>Sophon: best of several runs. Others: official Full-Duplex-Bench v3 results.</sub>
+
+### Hearing tone: paralinguistic understanding
+
+Sophon-Realtime listens with [DuplexJev](https://www.modelscope.cn/models/AdventistsAI/DuplexJev-32B-Para). These benchmarks test emotion, sarcasm, stress and intonation.
+
+| model | LISTEN (4 tasks) + StressTest + MSPB, combined |
+|---|:-:|
+| **DuplexJev (Sophon-Realtime's ears)** | **48.6** |
+| Gemini 3.8 Flash | 46.9 |
+| Qwen3-Omni | 44.6 |
+
+### Speaking with tone: NVV-SuperBench
+
+Checks whether the laughs, coughs, sighs and breaths a reply calls for actually show up in the audio. Official scripts, 50 items per category, judged by Gemini 3 Flash; higher F1 is better.
+
+| model | Chinese | English |
+|---|:-:|:-:|
+| Sophon-Realtime-32B-Tag | **0.86** | **0.80** |
+| Sophon-Realtime-32B-Flash | 0.77 | 0.63 |
+| Sophon-Realtime-32B-E2E | 0.85 | 0.75 |
+
+All three builds speak the same tagged reply texts; only the voice differs.
+
+## How it works
+
+- **Listens continuously.** At each pause, the same model decides in a single token whether you've finished, are still talking, are back-channeling or are thinking.
+- **Drafts early, speaks on time.** A reply is drafted from your first pause and released the moment the model decides it's its turn. If you keep talking, the draft is dropped before you hear it.
+- **Writes how to say it, not just what.** The brain marks where to laugh, sigh, breathe, cough or stress a word; All three builds perform these marks and never read them aloud.
+- **Text half a step ahead, voice in step.** Text and voice stream together, so every reply has a transcript for audits, tools and larger backend models.
+- **Remembers what you actually heard.** History keeps the real audio of both sides. When you interrupt, only the part you heard is kept.
+- **E2E: speech as continuous vectors.** In the E2E build a compact talker (about 350M parameters) reads the tagged reply while it is still being written and generates continuous voice vectors directly, with no speech tokens in between; a 2-step decoder turns them into sound. First audio comes in about 0.25 s on one GPU. See the [E2E page](https://huggingface.co/adventists-ai/Sophon-Realtime-32B-E2E).
+
+## Fine-tuning
+
+Fine-tune the thinker's LLM backbone with LoRA in ms-swift to change persona, tone, domain knowledge and tool use. The audio encoder and the voice stay as released, and turn-taking is not affected. Training continues the bundled tag LoRA (`adapters/tag`), so laughter, coughs and other sound tags are kept. One 80 GB GPU is enough.
+
+```bash
+pip install "ms-swift>=4.6"
+git clone https://github.com/adventists-ai/sophon-realtime && cd sophon-realtime/finetune
+modelscope download --model AdventistsAI/Sophon-Realtime-v1 --include 'base/*' 'adapters/*' --local_dir Sophon-Realtime-v1
+python -m sophon_swift.adapters to-swift Sophon-Realtime-v1/adapters/tag tag_swift
+swift sft --custom_register_path sophon_swift/swift_register.py \
+  --model Sophon-Realtime-v1 --adapters tag_swift --tuner_type lora \
+  --dataset my_data.jsonl --learning_rate 5e-5 --num_train_epochs 2 \
+  --gradient_accumulation_steps 8 --gradient_checkpointing true --output_dir output
+```
+
+Data format, multi-turn and tool calls, export, serving and regression checks: see [finetune/](https://github.com/adventists-ai/sophon-realtime/tree/main/finetune) in the GitHub repository.
+
+## Files
+
+This repository holds the **32B-Tag weights** (`thinker/`, `talker/`, `voices/`, `config.json`), byte-identical to [Sophon-Realtime-32B-Tag](https://huggingface.co/adventists-ai/Sophon-Realtime-32B-Tag). The thinker base (`base/`) and tag-writing LoRA (`adapters/`) used for fine-tuning, and the first E2E preview weights, are in the [ModelScope repository](https://www.modelscope.cn/models/AdventistsAI/Sophon-Realtime-v1). Flash and E2E have their own pages: [Tag](https://huggingface.co/adventists-ai/Sophon-Realtime-32B-Tag), [Flash](https://huggingface.co/adventists-ai/Sophon-Realtime-32B-Flash) or [E2E](https://huggingface.co/adventists-ai/Sophon-Realtime-32B-E2E) page.
+
+## License
+
+Code and weights are released under Apache-2.0. Third-party components keep their own licences; see NOTICE.
+
+## Contact
+
+Business enquiries: jiejin@adventists.ai

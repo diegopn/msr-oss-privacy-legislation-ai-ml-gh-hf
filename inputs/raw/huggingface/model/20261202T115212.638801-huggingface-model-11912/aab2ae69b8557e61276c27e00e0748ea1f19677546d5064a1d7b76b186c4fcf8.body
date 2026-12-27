@@ -1,0 +1,90 @@
+---
+base_model: caveman-so/caveling-2-mini
+base_model_relation: quantized
+license: apache-2.0
+tags:
+- basalt
+- moe
+library_name: basalt
+---
+
+![Basalt](assets/basalt-banner.png)
+
+# Caveling-2-Mini for Basalt
+
+Website: [basalt.jgulfo.com](https://basalt.jgulfo.com)
+
+Model file for [Basalt](https://github.com/jesdga95/basalt), a local inference engine for NVIDIA Blackwell GPUs (sm_120)
+with an OpenAI- and Anthropic-compatible API. Basalt runs this model on one Blackwell card, with the least used experts in
+system RAM only when a long context needs the card's room.
+
+One self-contained file: weights, the vision encoder, the tokenizer and chat template and the DSpark drafter, built from
+[Caveling-2-Mini](https://huggingface.co/caveman-so/caveling-2-mini) — a concise-reasoning fine-tune of
+[Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (26.4B MoE, 3.4B active, 1M context, text + vision).
+
+| file | size | Basalt | experts (layers 0-19 / 20-23) |
+|---|---:|---|---|
+| `Caveling-2-Mini-NVFP4-MX8.basalt` | 19.6 GB | 0.6.0 | NVFP4 / MXFP8, the checkpoint's bits |
+
+SHA-256: `1e7689ea795731faa5711173dfe1cf1b97bb40be685352fad4f32b67b333abf8`
+
+- **Vision:** images work with `--vision dynamic`, encoded inside the engine; a picture is read at its own size, one token per
+  40 x 40 pixel cell.
+- **Context:** up to 1,048,576 tokens (`--max-context`). `--kv fp8` halves the cache. When the asked context does not fit
+  beside every expert, the least routed experts move to RAM, just enough, and come back to the card while the cache leaves room.
+- **Drafter:** DSpark drafts by default. Drafted tokens are verified, so the output is the model's own. `--spec 1` turns it off.
+- **Thinking and tools:** the chat template's reasoning effort levels and tool calls work through the server.
+
+## What is in the file
+
+The routed experts are the checkpoint's own ModelOpt quantization, moved over without rounding again; the rest is rounded once.
+
+| part | format |
+|---|---|
+| Routed experts, layers 0-19 (128 per layer, top 8) | NVFP4 codes and scales, bit for bit from the checkpoint |
+| Routed experts, layers 20-23 | MXFP8 blocks, the checkpoint's bits |
+| Attention, gate and output projections, and the k and v short convolutions' weight projections | Q8_0 |
+| Output head | BF16 (the engine rounds it to Q8_0 at load) |
+| Token embedding | BF16 |
+| Norms, router, biases, short-convolution taps, loop's small tensors | F32 (loop controllers BF16) |
+| Vision encoder and projector | BF16 |
+| DSpark drafter | BF16 |
+
+## Conversion
+
+Built with Basalt's converter straight from the Hugging Face checkpoint:
+
+```sh
+git clone --depth 1 --branch v0.6.0 https://github.com/jesdga95/basalt.git
+python3 tools/convert/convert.py --checkpoint caveling-2-mini --out Caveling-2-Mini-NVFP4-MX8.basalt \
+    --name caveling-2-mini --workers 16
+```
+
+## Measured
+
+Single stream, one NVIDIA RTX 5090 Laptop GPU (24 GB) at a 100 W power limit, every expert on the card,
+`max-context 131072`, `kv int8`, `basalt serve`, OpenAI-compatible API.
+
+- Decode: ~100-190 tok/s depending on response length (DSpark drafting on).
+- Vision prompt of ~7.7K tokens processed without noticeable stall.
+- Pack loads in ~34 s; weights 17.0 GiB (16.0 GiB on card, 1.0 GiB in RAM).
+
+## Usage
+
+```json
+{
+  "version": 2,
+  "models": [{ "model": "Caveling-2-Mini-NVFP4-MX8.basalt", "gpu": "0", "max-context": 131072, "kv": "int8", "vision": "dynamic" }],
+  "server": { "host": "127.0.0.1", "port": 8080 }
+}
+```
+
+```sh
+bin/basalt serve --config basalt_config.json
+```
+
+Then `POST /v1/chat/completions` (OpenAI) or `/v1/messages` (Anthropic).
+
+## License
+
+Apache-2.0, same as the parent checkpoint.

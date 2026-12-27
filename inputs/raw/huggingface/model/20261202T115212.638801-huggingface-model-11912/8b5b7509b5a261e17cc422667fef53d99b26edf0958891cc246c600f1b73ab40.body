@@ -1,0 +1,164 @@
+---
+license: apache-2.0
+base_model:
+  - prism-ml/Ternary-Bonsai-2.5-27B-GGUF
+base_model_relation: quantized
+tags:
+  - ninfer
+  - ternary
+  - bonsai
+  - qwen3.8
+  - hadamard
+  - pq2_0
+  - rtx-3090
+  - rtx-4090
+  - rtx-5090
+  - rtx-pro-6000
+  - image-text-to-text
+---
+
+# Ternary Bonsai 2.5 27B PQ2_0, NInfer v3 artifact
+
+A [NInfer](https://github.com/Neroued/ninfer) **v3** artifact of PrismML's
+[Ternary Bonsai 2.5 27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF) in its PQ2_0
+form (2.125 bits per weight) for **NInfer-all**, the `master` branch of
+[iamwavecut/ninfer-all](https://github.com/iamwavecut/ninfer-all). Stock NInfer builds refuse this file: `t2_g128_fp16` and the `hadamard_signs` Use auxiliary exist only in that line.
+
+The same ternary values in the release's other form: [PTQ1_0](https://huggingface.co/WaveCut/Ternary-Bonsai-2.5-27B-PTQ1_0-NInfer-v3).
+PQ2_0 is faster with MTP, with several requests at once and on prompts; PTQ1_0 decodes one request faster without a drafter on every measured card and leaves room for longer windows.
+
+The numbers below come from `master` at [`312a964da6`](https://github.com/iamwavecut/ninfer-all/commit/312a964da666fbc9b4ea9c5fbdcb488116c4fe3e) (November 2026), each
+card running the device route profile built into it.
+
+## What is inside
+
+| component | representation |
+|---|---|
+| text projections (64 layers), output head and token table | `t2_g128_fp16`: the release's PQ2_0 ternary codes and their per-128 binary16 scales, imported without rounding; Hadamard-rotated as PrismML stores them, every projection's Use carrying the sign vector of its input width, and the engine restores each gathered token row with the hidden-width signs |
+| GDN A/B controls, norms, convolution, `A_log`, `dt_bias` | BF16 (the release's F32 GDN controls, each of which BF16 holds exactly) and FP32, restored from llama.cpp's exporter conventions (grouped value heads, `w` instead of `1 + w`, `A_log` from `-exp(A_log)`) |
+| MTP head | PrismML's, block 64 of the release's `-mtp` GGUF: one layer whose matrices are Q4_0 blocks, copied byte for byte; PrismML fine-tuned it from Bonsai 2's head |
+| proposal head | the output head's own rows for the 131,072 most frequent tokens of NInfer's token ranking, copied byte for byte with the head's rotation; MTP drafts through it unless `--full-draft-head` is given |
+| Vision tower | the release's `mmproj` (Qwen3.8-27B's tower), in the Q4/Q5/Q6/Q8 group formats of the official Qwen3.8-27B artifact |
+| chat template | NInfer's pinned `qwen3_8.jinja` (the release ships Qwen3.8-27B's template) |
+
+One `.ninfer` file of 7,916,473,344 bytes (7.37 GiB), next to its conversion report, `SHA256SUMS` and
+`NOTICE`. Bonsai 2.5 has no DFlash2 adapter.
+
+Conversion command, from the repository's tree (`--model` needs only the Qwen3.8-27B checkpoint's
+configuration and tokenizer files):
+
+```bash
+python3 -m tools.convert \
+  --model Qwen3.8-27B \
+  --recipe bonsai2_27b_ternary \
+  --source ternary=Ternary-Bonsai-2.5-27B-PQ2_0-mtp.gguf \
+  --source vision=Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf \
+  --components text,vision,mtp \
+  --resource chat_template.jinja=tools/chat_templates/qwen3_8.jinja \
+  --proposal \
+  --name bonsai2.5-27b \
+  --out Ternary-Bonsai-2.5-27B-PQ2_0-ninfer-v3.ninfer
+```
+
+## Running
+
+One request with MTP over the model's 262,144-token window, from the
+[Docker image](https://github.com/iamwavecut/ninfer-all#docker) (an NVIDIA driver of the CUDA 13 branch, 580 or newer, and the NVIDIA
+Container Toolkit):
+
+```bash
+hf download WaveCut/Ternary-Bonsai-2.5-27B-PQ2_0-NInfer-v3 Ternary-Bonsai-2.5-27B-PQ2_0-ninfer-v3.ninfer --local-dir models
+docker run --rm --gpus all -p 8080:8080 --ulimit memlock=-1 \
+  -v "$PWD/models:/models" -v ninfer-cache:/cache \
+  ghcr.io/iamwavecut/ninfer-all serve /models/Ternary-Bonsai-2.5-27B-PQ2_0-ninfer-v3.ninfer \
+  --model-id bonsai2.5-27b --max-context 262144 --kv-capacity 262144 --kv-dtype rk8v4 \
+  --gdn-state-fp16 --spec mtp --draft-tokens 3
+```
+
+The server answers OpenAI and Anthropic requests on `http://localhost:8080/v1`. A build of `master`
+([its README](https://github.com/iamwavecut/ninfer-all#building)) takes the same flags:
+
+```bash
+ninfer-serve models/Ternary-Bonsai-2.5-27B-PQ2_0-ninfer-v3.ninfer --model-id bonsai2.5-27b \
+  --max-context 262144 --kv-capacity 262144 --kv-dtype rk8v4 --gdn-state-fp16 \
+  --spec mtp --draft-tokens 3
+```
+
+- Without `--spec` the server decodes without a drafter and holds less device memory.
+- `--loop-adapter WaveCut/Looped-Qwen3.8-27B-Adapter-NInfer-v3` (release 2026-11-30.2 or newer) attaches Jason Titus's loop adapter, which runs layers 24-39 three times a token ([looped Qwen3.8-27B](https://github.com/iamwavecut/ninfer-all/blob/master/docs/looped-qwen.md)).
+- `--vision` adds images and video; `--vision-residency overlay` keeps the tower in pinned host
+  memory and borrows device memory for each encode.
+- `--kv-dtype rk4v4 --rope-yarn` with a larger `--max-context` and `--kv-capacity` reaches the
+  windows below.
+- Cards with a built-in device profile (the [GPU list](https://github.com/iamwavecut/ninfer-all/blob/master/docs/gpus.md)) start with it;
+  any other GPU is calibrated once at its first start and keeps the result, in the container on the
+  `ninfer-cache` volume.
+
+## Results
+
+November 2026, one request at a time, greedy, thinking off, `rk8v4` KV, a 262,144-token window, each
+card at its default power limit (RTX 3090 420 W, RTX 4090 450 W, RTX 5090 575 W, RTX PRO 6000
+Blackwell Workstation Edition 600 W). Short chat is the mean decode rate over five 512-token answers
+(an essay, a Python module, a word problem, a Russian explanation, a list); at depth, a ~400-word
+answer after a document of that length; MTP's acceptance and tokens per verify round in brackets.
+Eight requests at once run eight lanes of 16,384 tokens.
+
+| | RTX 3090 | RTX 4090 | RTX 5090 | RTX PRO 6000 |
+|---|---:|---:|---:|---:|
+| short chat, no drafter, tok/s | 92.8 | 109.2 | 166.1 | 167.2 |
+| short chat, MTP, 3 drafts, tok/s | 189.4 (0.50, 2.50) | 232.1 (0.51, 2.52) | 344.9 (0.49, 2.46) | 348.6 (0.49, 2.48) |
+| decode after 32K tokens, no drafter, tok/s | 83.7 | 98.6 | 150.0 | 143.9 |
+| decode after 131K tokens, no drafter, tok/s | 66.5 | 77.9 | 116.2 | 116.3 |
+| decode after 261K tokens, no drafter, tok/s | 52.0 | 58.5 | 94.0 | 93.6 |
+| decode after 261K tokens, MTP, 3 drafts, tok/s | 94.9 | 110.0 | 170.0 | 169.8 |
+| time to first token, 32K prompt | 12.1 s | 5.6 s | 4.5 s | 4.6 s |
+| time to first token, 131K prompt | 70.8 s | 32.6 s | 26.5 s | 26.5 s |
+| time to first token, 261K prompt | 198.9 s | 91.3 s | 73.5 s | 73.4 s |
+| eight requests at once, no drafter, total tok/s | 551.9 | 670.6 | 1,050.8 | 1,079.8 |
+| eight requests at once, MTP, 3 drafts, total tok/s | 575.5 | 943.4 | 1,156.5 | 1,237.1 |
+| device memory of the idle server, no drafter / MTP | 14.3 GiB / 15.1 GiB | 14.4 GiB / 15.3 GiB | 14.5 GiB / 15.4 GiB | 14.7 GiB / 15.6 GiB |
+
+### Largest context
+
+The largest window each card starts with (`--max-context` = `--kv-capacity`, one request,
+`--rope-yarn` past 262,144), without a drafter / with MTP (3 drafts); 1,048,576 is the engine's
+ceiling:
+
+| KV cache | RTX 3090 | RTX 4090 | RTX 5090 | RTX PRO 6000 |
+|---|---:|---:|---:|---:|
+| `rk8v4` | 663,552 / 598,016 | 655,360 / 593,920 | 970,752 / 892,928 | 1,048,576 / 1,048,576 |
+| `rk4v4` | 966,656 / 872,448 | 958,464 / 864,256 | 1,048,576 / 1,048,576 | 1,048,576 / 1,048,576 |
+
+Filled to the `rk4v4` window without a drafter (a document 1,024 tokens short of it with three codes at 33, 66 and 90%, asked back in order), PQ2_0 found all three on every card: at 1,048,576 tokens on the RTX 5090 (829 s to the first token) and the RTX PRO 6000 (844 s), at 958,464 on the RTX 4090 (914 s) and, with the build before the 64 MiB kernel reserve, at 970,752 on the RTX 3090 (2,067 s).
+
+### PrismML's runtime
+
+PrismML's llama.cpp fork (release `prism-b12178-03ec600`) on the release's `-mtp` GGUF with the
+settings of PrismML's CUDA preset for each card (F16 KV, a 16,384-token window), the same short chat
+on the same host, against NInfer at that window and at 262,144:
+
+| Card | Drafter | PrismML, 16,384 | NInfer, 16,384 | NInfer, 262,144 |
+|---|---|---:|---:|---:|
+| RTX 3090 | none | 82.0 | — | 92.8 |
+| RTX 3090 | MTP 3 | 110.3 (0.56, 2.66) | — | 189.4 (0.50, 2.50) |
+| RTX 4090 | none | 99.0 | — | 109.2 |
+| RTX 4090 | MTP 3 | 183.5 (0.57, 2.70) | — | 232.1 (0.51, 2.52) |
+| RTX 5090 | none | 149.3 | 166.7 | 166.1 |
+| RTX 5090 | MTP 3 | 232.7 (0.54, 2.61) | 350.4 (0.50, 2.49) | 344.9 (0.49, 2.46) |
+| RTX PRO 6000 | none | 150.2 | 167.3 | 167.2 |
+| RTX PRO 6000 | MTP 3 | 266.2 (0.55, 2.63) | 355.1 (0.51, 2.54) | 348.6 (0.49, 2.48) |
+
+NInfer's 16,384-token runs exist for the RTX 5090 and RTX PRO 6000 only. NInfer decodes faster on every row, by 10 to 13% without a drafter and by 26 to 72% with MTP, though PrismML's runtime accepts more of its drafts (0.54 to 0.57 against NInfer's 0.49 to 0.51).
+
+### Quality
+
+`ninfer-perplexity --quick` on `ninfer-ppl-1m-v1` (4,096-token windows at a 2,048 stride, `rk8v4`):
+6.6668 for PTQ1_0 and 6.6647 for PQ2_0 on an RTX 5090, against Ternary Bonsai 2's 5.6308 on the same host. Every table, the PTQ1_0 kernels and the method are on the
+[measurement page](https://github.com/iamwavecut/ninfer-all/blob/master/docs/performance/bonsai-2-5-2026-11.md).
+
+## Credits and license
+
+Ternary weights and the MTP head: PrismML, Ternary Bonsai 2.5 27B, derived from Qwen/Qwen3.8-27B
+("Created using Bonsai by Prism ML"). Vision tower (from the release's `mmproj`) and tokenizer:
+Qwen/Qwen3.8-27B. All are Apache-2.0; their attribution notices are collected in
+[`NOTICE`](NOTICE). This repository only re-encodes those weights into NInfer's container.

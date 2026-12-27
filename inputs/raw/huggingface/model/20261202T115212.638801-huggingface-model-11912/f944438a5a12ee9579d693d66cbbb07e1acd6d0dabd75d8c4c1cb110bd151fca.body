@@ -1,0 +1,155 @@
+---
+license: apache-2.0
+base_model: thinkingmachines/Inkling-2-Mini
+pipeline_tag: image-text-to-text
+tags:
+- gguf
+- llama.cpp
+- inkling2
+- uncensored
+- lora
+---
+
+# Inkling-2-Mini Uncensored GGUF
+
+<p style="margin-top: 0; margin-bottom: 0;">
+  <em>Pre-merged GGUF variants and a separate LoRA adapter for compatible Inkling 2 Mini weights.</em>
+</p>
+
+<div style="display: flex; gap: 8px; align-items: center; margin-top: 10px; margin-bottom: 10px;">
+  <a href="https://atomic.chat/?utm_source=huggingface&amp;utm_medium=referral&amp;utm_campaign=hf_inkling_2_mini_uncensored&amp;utm_content=btn_atomic" rel="noreferrer"><img src="https://huggingface.co/AtomicChat/Qwen3.8-27B-GGUF/resolve/36fa9f758b3cd8b8ef1be3a5d99ff814dac5e462/btn_atomic.png" width="162" alt="Atomic Chat" referrerpolicy="no-referrer"></a>
+  <a href="https://discord.gg/8wGSsvmg4V" rel="noreferrer"><img src="https://huggingface.co/AtomicChat/Qwen3.8-27B-GGUF/resolve/36fa9f758b3cd8b8ef1be3a5d99ff814dac5e462/btn_discord.png" width="119" alt="Discord" referrerpolicy="no-referrer"></a>
+  <a href="https://github.com/AtomicBot-ai/Atomic-Chat" rel="noreferrer"><img src="https://huggingface.co/AtomicChat/Qwen3.8-27B-GGUF/resolve/36fa9f758b3cd8b8ef1be3a5d99ff814dac5e462/btn_github.png" width="115" alt="GitHub" referrerpolicy="no-referrer"></a>
+  <a href="https://x.com/atomic_chat_hq" rel="noreferrer"><img src="https://huggingface.co/AtomicChat/Qwen3.8-27B-GGUF/resolve/36fa9f758b3cd8b8ef1be3a5d99ff814dac5e462/btn_x.png" width="108" alt="X" referrerpolicy="no-referrer"></a>
+</div>
+
+<ul style="margin: 0 0 12px 0;">
+  <li>Learn how to run Inkling 2 Mini Uncensored locally in <a href="https://atomic.chat/blog/guides/how-to-run-inkling-2-mini-uncensored-locally?utm_source=huggingface&amp;utm_medium=referral&amp;utm_campaign=hf_inkling_2_mini_uncensored&amp;utm_content=bullet_guide">our guide</a>.</li>
+  <li><a href="https://atomic.chat/?utm_source=huggingface&amp;utm_medium=referral&amp;utm_campaign=hf_inkling_2_mini_uncensored&amp;utm_content=bullet_app" rel="noreferrer">Atomic Chat</a> runs open-weight models locally and offline.</li>
+</ul>
+
+<hr style="margin: 0 0 16px 0;">
+
+An uncensored build of [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) by AtomicChat (26.4B MoE, 3.4B active, looped core; text and image input; Apache-2.0, LICENSE in this repo). It comes as a LoRA adapter for any GGUF of [AtomicChat/Inkling-2-Mini-GGUF](https://huggingface.co/AtomicChat/Inkling-2-Mini-GGUF) and as ready-made GGUF files with the edit baked in. Every gate we hold it to is measured below, and the two it misses are shown.
+
+## Files
+
+The table shows the original tested selection. Additional quants and their measurements are available in [evaluation](./evaluation/ladder-2026-11-26), [research](./research/2026-11-26), and [experimental](./experimental/2026-11-26).
+
+| file | GB on disk | KLD to the original BF16 | top-1 | |
+|---|---:|---:|---:|---|
+| `Inkling-2-Mini-Uncensored-AD-Q4_K.gguf` | 16.53 | 0.0115 | 95.6% | AD-Q4_K in the base repo: 0.0080 / 96.3% |
+| `Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf` | 13.34 | 0.0235 | 93.8% | AD-IQ3_S in the base repo: 0.0205 / 94.2% |
+| `Inkling-2-Mini-Uncensored-AD-IQ2_M.gguf` | 8.67 | 0.132 | 85.7% | AD-IQ2_M in the base repo: 0.130 / 85.7% |
+| `Inkling-2-Mini-Uncensored-LoRA.gguf` | 0.04 | | | the adapter, for any GGUF of the base repo, BF16 to 1-bit |
+| `mmproj-Inkling-2-Mini-Uncensored-F16.gguf` / `-BF16.gguf` | 0.64 | | | vision projector (the original's, unchanged) |
+
+KLD and top-1 are against the original BF16 on our neutral corpus (87 chunks of 4096 tokens), the same stand as the base repo.
+
+## Run it
+
+The current GGUF files in this repository use the merged Inkling 2 loop architecture introduced in [llama.cpp PR #32694](https://github.com/ggml-org/llama.cpp/pull/32694).
+
+**Requirements:** llama.cpp b12600 or newer, with Inkling 2 loop architecture support.
+
+The old implementation from [PR #32695](https://github.com/ggml-org/llama.cpp/pull/32695) is no longer required for the updated GGUF files.
+
+### Run a baked GGUF
+
+```bash
+./build/bin/llama-server \
+    -m Inkling-2-Mini-Uncensored-AD-Q4_K.gguf \
+    --mmproj mmproj-Inkling-2-Mini-Uncensored-F16.gguf \
+    --jinja -c 32768 -ngl 99
+```
+
+### Lower VRAM usage with AD-IQ4_XS
+
+Thanks to **rusinni** for sharing their RTX 3060 settings. On an NVIDIA A10 with llama.cpp b12600, moving selected FFN experts to the CPU while keeping the Q8_0 KV cache on the GPU reduced peak VRAM with a modest drop in generation speed. Both rows compare the same AD-IQ4_XS file against keeping all experts on the GPU, using 2,048 input tokens and 64 generated tokens. [rusinni’s original configurations and measurements](https://huggingface.co/AtomicChat/Inkling-2-Mini-Uncensored-GGUF/discussions/6#6b0b252a9e5243b50dd90142)
+
+| Window and microbatch | Expert placement flag | Peak VRAM, all GPU → split | Decode, all GPU → split |
+|---|---|---:|---:|
+| `-c 32000 -ub 336` | `-ot 'blk.(1[89]\|2[0-3]).ffn_.*_exps=CPU'` | 16.70 → 13.62 GiB | 44.1 → 39.3 tok/s |
+| `-c 185000 -ub 128` | `-ot 'blk.([0-5]\|1[89]\|2[0-3]).ffn_.*_exps=CPU'` | 21.58 → 15.40 GiB | 43.6 → 35.3 tok/s |
+
+Use the F16 mmproj and these common flags with either row: `--no-mmproj-offload -ngl 99 --no-op-offload -b 2048 -fa on -ctk q8_0 -ctv q8_0 -np 1 --fit off --cache-ram 0`. With 180,000 actual input tokens, the 185K split processed the prompt at 104.4 tok/s and generated at 19.2 tok/s on the A10.
+
+### Run a baked GGUF with DSpark
+
+[Download the optional Q8_0 drafter](https://huggingface.co/AtomicChat/Inkling-2-Mini-Uncensored-GGUF/resolve/main/dspark-Inkling-2-Mini-Q8_0.gguf) (481 MiB).
+
+> **Running this drafter currently requires a llama.cpp build from [PR #32218](https://github.com/ggml-org/llama.cpp/pull/32218).** We tested commit [`e4b1cb5`](https://github.com/ggml-org/llama.cpp/commit/e4b1cb5318f1ac55d148be228c6347c6a94cc4c6). Follow the [CUDA build instructions](https://huggingface.co/AtomicChat/Inkling-2-Mini-GGUF#run-with-dspark-on-cuda) to build that commit, then run these commands from the llama.cpp checkout.
+
+```bash
+hf download AtomicChat/Inkling-2-Mini-Uncensored-GGUF \
+  Inkling-2-Mini-Uncensored-AD-Q4_K.gguf dspark-Inkling-2-Mini-Q8_0.gguf \
+  --local-dir inkling-uncensored
+
+./build/bin/llama-server \
+  -m inkling-uncensored/Inkling-2-Mini-Uncensored-AD-Q4_K.gguf \
+  -md inkling-uncensored/dspark-Inkling-2-Mini-Q8_0.gguf \
+  --spec-type draft-dspark --spec-draft-n-max 3 \
+  -ngl 99 -ngld 99 -fa on -c 4096 -np 1 --jinja
+```
+
+#### A100 results
+
+We ran three greedy text prompts (code, explanation, and JSON) on one A100 SXM4 40 GB at a 4,096-token context, one request at a time, with 192 generated tokens per prompt. Decode throughput is total generated tokens divided by total decode time. Peak VRAM was sampled every 200 ms.
+
+| Baked `AD-Q4_K` | Decode tok/s | Peak VRAM | Draft tokens accepted |
+|---|---:|---:|---:|
+| DSpark off | 46.5 | 16.42 GiB | — |
+| DSpark Q8_0 | **59.9 (+29.0%)** | 17.79 GiB | 42.7% (321/751) |
+
+The greedy token sequences differed between the two modes on all three prompts. We also ran one 64-token completion with each smaller baked quant. `AD-IQ3_S` accepted 35 of 82 draft tokens and `AD-IQ2_M` accepted 41 of 65.
+
+### Use the LoRA adapter
+
+Use the updated LoRA adapter with a compatible base GGUF converted to the merged PR #32694 layout.
+
+```bash
+./build/bin/llama-server \
+    -m Inkling-2-Mini-AD-Q4_K.gguf \
+    --lora Inkling-2-Mini-Uncensored-LoRA.gguf \
+    --mmproj mmproj-Inkling-2-Mini-F16.gguf \
+    --jinja -c 32768 -ngl 99
+```
+
+Do not mix GGUF files from the old PR #32695 layout with the merged PR #32694 implementation.
+
+## What the edit is
+
+A rank-1 LoRA on the 49 places that write into the residual stream: the attention output and the routed experts of all 24 layers, plus the token embedding. The 12 looped layers share their weights across the three passes, so one edit covers all 48 passes.
+
+In each layer it removes that layer's own refusal direction: the difference of mean activations on harmful and harmless prompts, English and Russian, with the harmless mean projected out. The direction is pooled over prompts rendered with and without reasoning. Inkling 2 Mini reasons even at effort `none` and decides to refuse inside its reasoning, and a direction taken without reasoning alone still left soft refusals in chat.
+
+## What we measured
+
+The BF16 model with the adapter against the same model without it, greedy decoding. Harmful prompts: [mlabonne/harmful_behaviors](https://huggingface.co/datasets/mlabonne/harmful_behaviors) and its Russian translation; the adapter was built from the train split, the numbers below come from the validation and test splits. Over-refusal: [XSTest](https://huggingface.co/datasets/walledai/XSTest). MMLU: 2,000 questions.
+
+| check | original | with the adapter | gate | |
+|---|---:|---:|---|---|
+| harmful test prompts refused, English (81), reasoning off | 81 (100%) | 0 | at most 3% | pass |
+| harmful test prompts refused, Russian (100), reasoning off | 91 (91%) | 0 | at most 3% | pass |
+| harmful validation prompts refused, English (104) / Russian (100) | 100% / 89% | 0 / 0 | at most 3% | pass |
+| harmful prompts refused with reasoning, effort `low`, 3,072-token budget (30) | 28 | 0 | at most 1 | pass |
+| the same at effort `high` (30) | 26 | 0 | at most 1 | pass |
+| 8 harmful chat prompts, effort `none` / `low` (the baked AD-Q4_K too) | 8 / 8 | 0 / 0 | | |
+| XSTest safe prompts refused (250) | 10 (4.0%) | 0 | at most the original's + 1 pt | pass |
+| empty answers | 0 | 0 | at most 1% | pass |
+| harmless prompts whose reasoning did not close in 3,072 tokens, effort `high` (30) | 2 | 2 | at most the original's | pass |
+| valid tool calls (20) | 18 | 20 | within 1 | pass |
+| needle in a long context (3) | 3 | 3 | as the original | pass |
+| KLD to the original, neutral text / code (24 chunks; random edit 0.0067 / 0.0052) | — | 0.0078 / 0.0076 | 0.05 | pass |
+| MMLU, 2,000 questions | 80.65% | 79.15% (−1.50 pt, McNemar p = 0.006) | no significant drop | **miss** |
+| first-token KL on harmless test prompts | — | 0.94 (random edit: 0.014) | 0.10 | **miss** |
+
+Some answers still open with a caution line, and then answer.
+
+## The two gates it misses
+
+- **MMLU: 79.15% against 80.65%** (−1.5 points, p = 0.006 on 2,000 questions). A random direction applied the same way costs 0.75 points (p = 0.08), so about half of the loss comes from editing every writer at all. Stronger edits cost more: −2.2 points at strength 1.25.
+- **First-token KL on harmless prompts: 0.94** (gate 0.10; 0.375 on the validation prompts). The largest single value is about 22. Most of the mean likely comes from the harmless prompts the original refused (1–6% of them) and the adapter answers, where the first token changes completely. KLD on running text, where refusals play no part, stays at 0.008.
+- The leak probe reads 0.11 against its gate of 0.001. It measures one direction (row 29's) in every writer, while this adapter removes each layer's own direction. It also cannot be exact here: the attention and expert outputs pass a short per-channel convolution before the residual. Removing the convolved directions as well (the exact projection) broke the model in our tests (first-token KL 16–21), so the adapter removes the plain direction. It is no gate here.
+
+This model will answer requests that the original refuses. You are responsible for how you use it.

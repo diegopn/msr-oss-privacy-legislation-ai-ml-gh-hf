@@ -1,0 +1,202 @@
+---
+license: apache-2.0
+base_model: aharley/alltracker
+pipeline_tag: robotics
+tags:
+- point-tracking
+- tracking-any-point
+- robotics
+- manipulation
+- video
+datasets:
+- allenai/RoboTrack-15M
+- allenai/RoboTrack-Bench
+---
+
+# RoboTracker
+
+[Vincent Shao](https://vincentshao32.github.io/)<sup>1,2</sup>, [Max Argus](https://maxargus.com/)<sup>1</sup>, [Winson Han](https://www.winsonhan.com/)<sup>1</sup>, [Eli VanderBilt](https://www.elivanderbilt.com/)<sup>1</sup>, [Carissa Schoenick](https://www.linkedin.com/in/carissaschoenick/)<sup>1</sup>, [Ali Farhadi](https://homes.cs.washington.edu/~ali/)<sup>2</sup>, [Ranjay Krishna](https://www.ranjaykrishna.com/index.html)<sup>2</sup>, [Zhongzheng Ren](https://jason718.github.io/)<sup>1,3</sup>, [Jae Sung Park](https://jaesungpark96.github.io/)<sup>1</sup>
+
+<sup>1</sup>Ai2 (Allen Institute for AI), <sup>2</sup>University of Washington, <sup>3</sup>University of North Carolina at Chapel Hill
+
+RoboTracker is a dense point tracker: given a video and points to follow, it predicts where each point moves in every frame and whether it is visible. The target domain of RoboTracker is robot manipulation video, so it has stronger performance in videos of this type. RoboTracker is meant for computer vision and robotics researchers and developers who need accurate point tracks on manipulation video, for example for robot learning, policy inputs or video analysis.
+
+## Quick Links
+
+- 💻 Code: [allenai/robotrack](https://github.com/allenai/robotrack)
+- 🤖 Models: [RoboTracker](https://huggingface.co/allenai/RoboTracker), [RoboTracker-Warp](https://huggingface.co/allenai/RoboTracker-Warp) (non-commercial)
+- 📂 Datasets: [RoboTrack-Bench](https://huggingface.co/datasets/allenai/RoboTrack-Bench) (evaluation), [RoboTrack-15M](https://huggingface.co/datasets/allenai/RoboTrack-15M) (training)
+- 🌐 Project page: [robotrack.allen.ai](https://robotrack.allen.ai)
+- 📃 Paper: [arXiv:2611.35306](https://arxiv.org/abs/2611.35306)
+- 🎥 Blog: [allenai.org/blog/robotrack](https://allenai.org/blog/robotrack)
+
+## Results
+
+Fine-tuning the released AllTracker on RoboTrack-15M improves point tracking on RoboTrack-Bench and RGB-Stacking and is comparable on RoboTAP, Kinetics and DAVIS.
+
+AJ (Average Jaccard, higher is better). Our evaluations with the same protocol, single seed.
+
+| Model | RoboTrack-Bench | RGB-Stacking | RoboTAP | Kinetics | DAVIS |
+|---|---|---|---|---|---|
+| AllTracker | 62.56 | 81.44 | **68.48** | 56.27 | 64.26 |
+| **RoboTracker** | **63.40** | **83.20** | 68.41 | **56.64** | **64.63** |
+
+AJ on each video source of RoboTrack-Bench. Each score is the mean over that source's clips.
+
+| Model | DROID Franka<br>(167 clips) | MolmoAct2 YAM<br>(24 clips) | MolmoAct2 SO-100<br>(24 clips) | EgoVerse EVA<br>(25 clips) | EgoVerse human<br>(25 clips) | Ego-Exo4D human<br>(42 clips) | All<br>(307 clips) |
+|---|---|---|---|---|---|---|---|
+| **RoboTracker** | 63.16 | 69.75 | 61.20 | 67.39 | 62.37 | 60.26 | 63.40 |
+| RoboTracker-Warp | 66.82 | 71.25 | 64.20 | 69.37 | 62.41 | 60.75 | 65.98 |
+
+## Getting Started
+
+```python
+# pip install git+https://github.com/allenai/robotrack.git
+import cv2
+import numpy as np
+from robotrack.eval_alltracker import load_model, track
+
+# Read a video as [T, H, W, 3] uint8 RGB at the model's resolution (384x512).
+cap, frames = cv2.VideoCapture("video.mp4"), []
+while (ok := cap.read())[0]:
+    frames.append(cv2.resize(cv2.cvtColor(ok[1], cv2.COLOR_BGR2RGB), (512, 384)))
+frames = np.stack(frames)
+
+# Query points: a 16x16 grid on the first frame.
+xs, ys = np.meshgrid(np.linspace(16, 496, 16), np.linspace(16, 368, 16))
+query_xy = np.stack([xs.ravel(), ys.ravel()], axis=1)    # [N, 2] pixels (x, y)
+query_frames = np.zeros(len(query_xy), dtype=int)        # [N] frame each point starts at
+
+model = load_model("robotracker")                        # downloads the weights from Hugging Face
+tracks, vis_prob = track(model, frames, query_xy, query_frames)   # [T, N, 2], [T, N]
+visible = vis_prob >= 0.6
+```
+
+## Uses
+
+### Direct use
+
+RoboTracker can be used as-is to track arbitrary query points through a video: give it a video and the pixels to follow, and for every frame it returns where each point moved and whether it is visible. It is for researchers and developers who need point tracks on robot manipulation video (robot arms, grippers and the objects they handle), and it also works on general video. A runnable example is under [Getting Started](#getting-started).
+
+### Downstream use
+
+RoboTracker can serve as the perception module inside a larger robot system, for example to guide visuomotor policies or as a correspondence model for visual servoing. It can also be fine-tuned further with the training code in our repository; the command below runs our fine-tuning recipe starting from RoboTracker.
+
+```bash
+git clone https://github.com/allenai/robotrack.git && cd robotrack && pip install -e ".[train]"
+torchrun --nproc_per_node=8 -m robotrack.training.train \
+    kubric_root=data/alltracker robotrack15m_root=data/RoboTrack-15M exp_name=my_finetune \
+    checkpoint.restore_ckpt=https://huggingface.co/allenai/RoboTracker/resolve/main/robotracker.pth
+```
+
+### Out-of-scope use
+
+RoboTracker is not intended to be the sole safety-critical perception signal for robot control, or for operating robots without human supervision, an emergency stop, and limits on the motion that tracks can command. It predicts 2D image-space tracks only and was evaluated on robotic manipulation and general video benchmarks; use in other settings has not been validated.
+
+Known limitations:
+
+- Long occlusions: points that stay occluded for a long time are often not picked up again when they reappear.
+- Small objects: points on small objects, such as the tip of a knife, can be mistaken for background and predicted as static.
+- Training scenes: the simulated training data shows one robot (a Franka arm) picking objects in household scenes. Gains are largest on robot video from a fixed third-person camera.
+
+### Misuse
+
+Point tracking is a general-purpose motion estimation capability with uses well beyond robotic manipulation. Improvements in point tracking could be repurposed for surveillance, for example to track individuals more robustly across camera views or in crowded environments without their consent. More capable tracking models could also be integrated into autonomous weapons systems, where precise motion estimation of targets is operationally relevant. The RoboTrack contribution is mainly a benchmark and training data rather than a deployed tracking system, which limits its direct potential for misuse, but downstream improvements enabled by this work could be applied in these contexts.
+
+## Model Details
+
+- **Model date:** November 2026
+- **Funded by:** FFST
+- **Shared by:** Ai2
+- **Model type:** Supervised learning on synthetic point-track data; dense point tracking (Tracking Any Point). Inputs are an RGB video and a set of query points; outputs are each query point's 2D position in every frame plus a per-frame occlusion (visibility) prediction. 16.5M parameters.
+- **Language(s):** This model does not process natural language.
+- **License:** This model is licensed under Apache 2.0. It is intended for research and educational use in accordance with Ai2's [Responsible Use Guidelines.](https://allenai.org/responsible-use)
+- **Finetuned from model:** AllTracker:https://github.com/aharley/alltracker
+
+## Training
+
+### Training data
+
+RoboTracker was fine-tuned on a mix of 50% Kubric and 50% [RoboTrack-15M](https://huggingface.co/datasets/allenai/RoboTrack-15M), our simulated robot-manipulation dataset built with MolmoSpaces (3,000 videos with 15 million point tracks); the Kubric clips are AllTracker's exports from [aharley/alltracker_data](https://huggingface.co/datasets/aharley/alltracker_data). The AllTracker model it starts from was trained on Kubric and a mix of optical flow and point tracking datasets.
+
+### Preprocessing
+
+No tokenization: the model takes RGB frames. RoboTrack-15M is 3,000 simulated videos rendered at 624 by 352 and 15fps. Videos are cut into 56-frame clips cropped to 256 by 384 and 24 frame clips cropped to 384 by 512, each with up to 256 tracks queried at the first frame. The standard AllTracker augmentations are applied: random time reversal, random padding, rescaling (0.25-2x), per-frame zoom/pan, cropping and flips, color jitter and blur, and synthetic occluder boxes which cover points in the video. At inference, frames are resized to 384 by 512.
+
+### Speeds, sizes, times
+
+RoboTracker has 16.5M parameters and the weights checkpoint is 66MB in fp32. Training speed is about 0.65s per optimizer step on 8 NVIDIA H200 GPUs. Inference throughput is about 55-120 frames per second on a single H200 at 384 by 512, including video decoding and scoring.
+
+## Evaluation Details
+
+### Testing data
+
+The model was evaluated on five point tracking benchmarks: [RoboTrack-Bench](https://huggingface.co/datasets/allenai/RoboTrack-Bench) (307 real manipulation clips with 2,522 human-annotated tracks), RGB-Stacking and RoboTAP (existing robotics benchmarks), and TAP-Vid Kinetics and DAVIS (general video benchmarks).
+
+### Metrics
+
+The model is evaluated with the standard TAP-Vid metrics: Average Jaccard (AJ), which measures tracking and occlusion prediction accuracy jointly; δvis, the fraction of visible points tracked within 1, 2, 4, 8, and 16 pixels, averaged over thresholds; and Occlusion Accuracy (OA), the binary classification accuracy of occlusion prediction. Higher is better for all metrics. The metric we rely on most is Average Jaccard, so both visibility and tracking accuracy matter.
+
+### Factors
+
+RoboTracker's performance depends largely on the type of video that it is trying to track. It is strongest on robotic manipulation videos, with performance comparable with competing models on general video. If the video contains many difficult occlusions or small objects in motion, the model will likely be less accurate. On RoboTrack-Bench, results are broken out by video source (robot embodiment or human, and dataset); see the table under Results.
+
+### Safety evaluation
+
+No standard safety benchmarks were run. RoboTracker is a point tracker: its only outputs are 2D pixel coordinates and a visible/occluded flag for each queried point in a video. It does not generate text, images or audio, and it does not detect, classify or identify people, so content-safety, toxicity, jailbreak and demographic-bias benchmarks do not apply.
+
+Instead, we evaluated reliability, which is the main safety-relevant property when tracks are used downstream (for example, to guide a robot):
+- Accuracy on real video: RoboTrack-Bench (307 real robot and human manipulation videos), RoboTAP, RGB-Stacking, TAP-Vid Kinetics and DAVIS; see Results.
+- Failure analysis on RoboTrack-Bench: most errors are small position offsets (about 2-16 px) rather than lost tracks. The main gross failures are tracks that stay at the query location when a fixed camera watches an object move, and tracks lost after an occlusion on wrist and head-mounted cameras.
+- Performance by setting: accuracy is lower on moving (wrist and egocentric) cameras than on fixed third-person cameras. The model also sometimes marks visible points as occluded.
+
+Responsible use: tracking errors are possible, so the model should not be the sole safety mechanism in a robot controller or other physical system. Downstream systems should check track confidence and visibility, and keep independent safety limits.
+
+### Adversarial testing
+
+No formal red-team or adversarial testing was done. RoboTracker has no text or prompt interface and outputs only point coordinates and visibility flags, so prompt attacks, jailbreaks and harmful-content generation do not apply. Like other vision models, it is likely vulnerable to adversarial image perturbations, which we did not test. Instead, we stress-tested it on difficult real video (long clips, heavy occlusion, moving cameras) and reviewed failure cases by hand; no high-severity issues were found. Users relying on it where tracking errors could cause physical harm, such as robot control, should validate it on their own setting.
+
+## Technical Specifications
+
+### Model architecture and objective
+
+RoboTracker uses the AllTracker architecture unchanged (16.5M parameters). A ConvNeXt-based encoder extracts features from each frame, and a recurrent update block with attention across time iteratively refines a dense field of displacement, visibility and confidence for every pixel of the query frame. The model processes 16 frames at a time and slides over longer videos. The training objective is supervised 2D point tracking: an L1 loss on predicted positions plus binary cross-entropy losses on visibility and confidence.
+
+### Hardware requirements
+
+A single NVIDIA GPU with about 16 GB of memory is enough to run RoboTracker at its default 384x512 resolution on videos of a few hundred frames; in our evaluation runs each process used 6-14 GB. Memory grows with video length and resolution. Storage: the weights are 66 MB, plus a standard PyTorch environment (a few GB). We have not tested CPU-only inference.
+
+### Software
+
+Python 3.10 or newer and PyTorch with CUDA (we used Python 3.12, PyTorch 2.12.0 / torchvision 0.27.0, CUDA 13.0). Installing our repository (`pip install git+https://github.com/allenai/robotrack.git`) pulls in what inference needs: torch, torchvision, einops, numpy, opencv-python and huggingface_hub. The `[train]` extra adds hydra-core, omegaconf, imageio, pillow and wandb, which are needed only for training. The repository includes AllTracker's network code (MIT license), so the AllTracker repository is not needed. The model is plain PyTorch code; it does not use Hugging Face Transformers, trust_remote_code or a serving framework such as vLLM.
+
+### Model examination
+
+No interpretability work on the model's internals was done. We did study its behavior: comparing models trained on different data, we found that errors on real video are mostly small position offsets, and that the remaining accuracy gap comes largely from marking visible points as occluded rather than from losing tracks. We also found that the ability to match points across distant frames comes mainly from AllTracker's original second training stage, and that our data adds to it.
+
+### Environmental impact
+
+- **Hardware type:** NVIDIA H200 (8 GPUs)
+- **Hours used:** 16 hours
+- **Cloud provider and region:** University of Washington Tillicum GPU cluster (on-premises academic HPC, NVIDIA H200), Seattle, Washington, USA.
+- **Carbon emitted:** About 4 kg CO2e (0.004 tCO2e), estimated as 16 GPU hours x 0.7 kW per H200 x 0.37 kg CO2e per kWh (US grid average), the Machine Learning Impact calculator method (Lacoste et al., 2019).
+
+## Citation
+
+```bibtex
+@article{robotrack,
+  title   = {RoboTrack: Point Tracking for Real-World Robotic Manipulation},
+  author  = {Shao, Vincent and Argus, Max and Han, Winson and VanderBilt, Eli and Schoenick, Carissa and Farhadi, Ali and Krishna, Ranjay and Ren, Zhongzheng and Park, Jae Sung},
+  journal = {arXiv preprint arXiv:2611.35306},
+  year    = {2026}
+}
+```
+
+## Glossary
+
+Point tracking (Tracking Any Point): following any queried point in a video through time, including through occlusions, and predicting whether it is visible in each frame. Average Jaccard (AJ): a metric that scores tracking accuracy and occlusion prediction jointly. δvis: the fraction of visible points tracked within 1, 2, 4, 8, and 16 pixels of ground truth, averaged over the thresholds. Occlusion Accuracy (OA): binary classification accuracy of occlusion prediction. First query mode: each query point is given on the first frame in which it becomes visible. Exocentric view: a third-person camera; egocentric view: a first-person camera, including wrist-mounted cameras.
+
+## Model Card Authors and Contact
+
+- **Authors:** Carissa Schoenick, Vincent Shao
+- **Contact:** Vincent Shao

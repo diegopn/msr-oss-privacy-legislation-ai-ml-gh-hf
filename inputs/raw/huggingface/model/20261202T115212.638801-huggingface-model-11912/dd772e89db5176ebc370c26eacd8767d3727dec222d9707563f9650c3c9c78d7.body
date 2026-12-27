@@ -1,0 +1,77 @@
+---
+license: apache-2.0
+base_model:
+- AtomicChat/Inkling-2-Mini-Uncensored-GGUF
+library_name: llama.cpp
+tags:
+- gguf
+- lora
+- pi
+datasets:
+- SWE-bench/SWE-bench_Verified
+---
+
+# Inkling 2 Mini Uncensored · Pi LoRA
+
+*Run the 8.67 GB AD-IQ2_M quant locally with a 40 MB FP16 adapter for the Pi coding agent.*
+
+<div style="display: flex; gap: 8px; align-items: center; margin-top: 10px; margin-bottom: 10px;">
+  <a href="https://atomic.chat/?utm_source=huggingface&amp;utm_medium=referral&amp;utm_campaign=hf_inkling_2_mini_pi_lora&amp;utm_content=btn_atomic" rel="noreferrer"><img src="https://huggingface.co/AtomicChat/Qwen3.8-27B-GGUF/resolve/36fa9f758b3cd8b8ef1be3a5d99ff814dac5e462/btn_atomic.png" width="162" alt="Atomic Chat" referrerpolicy="no-referrer"></a>
+  <a href="https://discord.gg/8wGSsvmg4V" rel="noreferrer"><img src="https://huggingface.co/AtomicChat/Qwen3.8-27B-GGUF/resolve/36fa9f758b3cd8b8ef1be3a5d99ff814dac5e462/btn_discord.png" width="119" alt="Discord" referrerpolicy="no-referrer"></a>
+  <a href="https://github.com/AtomicBot-ai/Atomic-Chat" rel="noreferrer"><img src="https://huggingface.co/AtomicChat/Qwen3.8-27B-GGUF/resolve/36fa9f758b3cd8b8ef1be3a5d99ff814dac5e462/btn_github.png" width="115" alt="GitHub" referrerpolicy="no-referrer"></a>
+  <a href="https://x.com/atomic_chat_hq" rel="noreferrer"><img src="https://huggingface.co/AtomicChat/Qwen3.8-27B-GGUF/resolve/36fa9f758b3cd8b8ef1be3a5d99ff814dac5e462/btn_x.png" width="108" alt="X" referrerpolicy="no-referrer"></a>
+</div>
+
+[Local setup guide](https://atomic.chat/blog/guides/how-to-run-inkling-2-mini-uncensored-locally) · [More Inkling 2 Mini quants](https://huggingface.co/AtomicChat/Inkling-2-Mini-Uncensored-GGUF)
+
+## Download
+
+| File | Size | Use |
+| --- | ---: | --- |
+| [AD-IQ2_M model](./Inkling-2-Mini-Uncensored-AD-IQ2_M.gguf) | 8.67 GB | Base model for llama.cpp |
+| [Pi LoRA](./Inkling-2-Mini-Pi-LoRA-F16.gguf) | 40.12 MB | Load alongside the model at scale **1.0** |
+| [Standalone Atomic SWE Pi LoRA](./recipe/Atomic-SWE-Pi-F16.gguf) | 13.38 MB | Separate Atomic-trained adapter. Tested at scale **0.5** |
+
+## Run with Pi
+
+From the downloaded repository, start llama.cpp b12844 on the machine running Pi.
+
+```bash
+llama-server -m Inkling-2-Mini-Uncensored-AD-IQ2_M.gguf \
+  --lora Inkling-2-Mini-Pi-LoRA-F16.gguf --alias inkling \
+  --jinja --reasoning-effort none --chat-template-kwargs '{"reasoning_effort":"none"}' \
+  --host 127.0.0.1 --port 18081 -ngl 99 -np 1 -c 32768 --temp 0.4 --top-p 1
+```
+
+Add the following provider to Pi's `models.json` and select it with `pi --provider atomic-local --model inkling --thinking off`.
+
+```json
+{"providers":{"atomic-local":{"baseUrl":"http://127.0.0.1:18081/v1","api":"openai-completions","apiKey":"local","models":[{"id":"inkling","contextWindow":32768,"maxTokens":3072}]}}}
+```
+
+## SWE-bench Verified · combined Pi LoRA
+
+Pi 0.85.1 ran the **AD-IQ2_M + Pi LoRA** on Python repair tasks with a 240-second limit per task. The official SWE-bench validator scored the patches.
+
+| Sample | Seed | Solved / valid attempts |
+| --- | ---: | ---: |
+| Six tasks used to select the combined adapter | 3407 | 5/6 |
+| Held-out tasks | 3407 | 7/17 |
+| Held-out tasks | 5801 | 8/17 |
+| Held-out tasks | 9143 | 6/17 |
+| **Held-out total** | **Three seeds** | **21/51 (41.2%)** |
+
+The held-out sample contained 18 tasks. The validator returned an ambiguous result for the same task on each seed, leaving 17 scored tasks per seed. The unadapted AD-IQ2_M base also solved 7/17 on seed 3407, its only measured seed. [Full evaluation and paired comparisons](./evaluation/REPORT.md)
+
+## SWE-bench Verified · standalone Atomic SWE Pi LoRA
+
+These results are for [Atomic-SWE-Pi-F16.gguf](./recipe/Atomic-SWE-Pi-F16.gguf) loaded by itself at scale **0.5** on AD-IQ2_M. In this separate experiment, Pi ran the same 12 held-out Python issues twice with a 16,384-token context, 300 seconds per task and up to 1,536 tokens per reply. The official SWE-bench validator scored both runs.
+
+| Seed | AD-IQ2_M base | AD-IQ2_M + standalone Atomic LoRA |
+| ---: | ---: | ---: |
+| 3407 | 0/12 | **5/12** |
+| 5801 | 3/12 | **6/12** |
+
+[Paired evaluation results](./evaluation/standalone-seed-results.md)
+
+[Adapter sources and merge recipe](./recipe/PROVENANCE.md) · [License](./LICENSE) · [File checksums](./SHA256SUMS)

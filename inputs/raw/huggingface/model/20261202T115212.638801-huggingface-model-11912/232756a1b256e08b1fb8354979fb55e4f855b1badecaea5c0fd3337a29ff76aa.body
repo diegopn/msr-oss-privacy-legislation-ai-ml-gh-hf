@@ -1,0 +1,74 @@
+---
+base_model: surogate/Surogate3.7-35B-A3B
+license: apache-2.0
+tags:
+  - gguf
+  - qwen35moe
+  - moe
+  - mtp
+  - speculative-decoding
+  - imatrix
+  - iq2_xxs
+  - iq1_m
+model_name: Surogate 3.7 Flash IQ2 XXS Mix
+---
+
+# Surogate 3.7 Flash IQ2 XXS Mix (GGUF)
+
+An asymmetric, importance-matrix quantized **Pure-VRAM 12 GB** GGUF build of [`surogate/Surogate3.7-35B-A3B`](https://huggingface.co/surogate/Surogate3.7-35B-A3B) (`35B` total parameters / `~3B` active per token, `40` layers + `1` MTP draft block = `41` layers, `256` routed experts with `8` active per token).
+
+Designed specifically to fit **100% inside 12 GB VRAM GPUs** (e.g., NVIDIA RTX 5070 / 4070 / 3060 12GB) alongside `Q8_0` KV cache (`8K–16K+` context) and **built-in MTP speculative decoding** (`--spec-type draft-mtp`) with **zero CPU/RAM expert offloading**.
+
+## Quantization Recipe (`9.71 GB` / `2.1861 BPW`)
+
+Requantized from [`mradermacher/Surogate3.7-35B-A3B.Q8_0.gguf`](https://huggingface.co/mradermacher/Surogate3.7-35B-A3B-GGUF) using the 319-chunk imatrix from [`mradermacher/Surogate3.7-35B-A3B-i1-GGUF`](https://huggingface.co/mradermacher/Surogate3.7-35B-A3B-i1-GGUF) (`llama-quantize`):
+
+| Tensor Group | Precision | Purpose |
+| :--- | :--- | :--- |
+| `output.weight` & `blk.40.nextn.*` | **`Q5_K`** | Sharp token logits & MTP projection |
+| `token_embd.weight` | **`Q4_K`** | Token embeddings |
+| All `attn_*`, `ssm_*` (GDN), and `shexp` | **`Q4_K`** | High-precision attention, GatedDeltaNet state, and always-on shared experts |
+| Early (`blk.0..7`), Late (`blk.32..39`) routed experts & **all 41 `ffn_down_exps`** | **`IQ2_XXS`** | Preserves sensitive routing/down-projection layers |
+| Middle (`blk.8..31`) `ffn_gate_exps` & `ffn_up_exps` | **`IQ1_M`** | Fits full 35B MoE inside 12 GB VRAM budget |
+| `blk.40.ffn_*_exps` (MTP draft experts) | **`Q2_K`** | Preserves MTP draft acceptance rate without needing MTP imatrix entries |
+
+### Exact `llama-quantize` Command
+
+```bash
+llama-quantize \
+  --allow-requantize \
+  --imatrix Surogate3.7-35B-A3B.imatrix.gguf \
+  --max-buffer-size 1024 \
+  --output-tensor-type Q5_K \
+  --token-embedding-type Q4_K \
+  --tensor-type "attn_.*=q4_k" \
+  --tensor-type "ssm_.*=q4_k" \
+  --tensor-type "shexp=q4_k" \
+  --tensor-type "nextn.*=q5_k" \
+  --tensor-type "blk\.40\.ffn_.*_exps=q2_k" \
+  --tensor-type "blk\.([89]|1[0-9]|2[0-9]|3[01])\.ffn_(gate|up)_exps=iq1_m" \
+  Surogate3.7-35B-A3B.Q8_0.gguf \
+  Surogate3.7-35B-A3B-IQ2_XXS-mix-mtp.gguf \
+  IQ2_XXS
+```
+
+## Measured Performance (`RTX 5070 12 GB`)
+
+Tested with `llama-server` (`build 12777`) at **`16384` context**, `41 / 41` layers offloaded (`--n-cpu-moe 0`, `~1.76 GiB` free VRAM remaining):
+
+- **Reasoning (`enable_thinking=true`)**: **`154.0 tok/s`** (`825 / 1,044` MTP draft tokens accepted)
+- **Coding (`enable_thinking=false`)**: **`136.0 tok/s`** (`179 / 273` MTP draft tokens accepted)
+
+## Recommended Launch Command (`llama-server`)
+
+```bash
+llama-server \
+  -m Surogate3.7-35B-A3B-IQ2_XXS-mix-mtp.gguf \
+  -c 16384 \
+  -fa on \
+  -ctk q8_0 -ctv q8_0 \
+  -ngl 999 \
+  --jinja \
+  --spec-type draft-mtp \
+  --spec-draft-n-max 3
+```

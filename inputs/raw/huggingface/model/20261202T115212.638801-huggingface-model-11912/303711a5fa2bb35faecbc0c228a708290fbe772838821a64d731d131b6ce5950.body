@@ -1,0 +1,95 @@
+---
+base_model:
+  - nokeepai/Inkling-2-Mini-Unbound
+base_model_relation: quantized
+license: apache-2.0
+pipeline_tag: image-text-to-text
+tags:
+  - exl3
+  - exl3-4.0bpw
+  - uncensored
+  - abliterated
+  - unbound
+  - inkling
+  - inkling-2
+  - inkling2_loop
+  - moe
+  - vision
+  - "3090"
+---
+
+# Inkling-2-Mini-Unbound — EXL3 4.0 bpw (8-bit head)
+
+EXL3 quant of **Inkling-2-Mini-Unbound**, the abliterated (refusal-removed) uncensored finetune of
+[thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini): a 26.4B-parameter Inkling2Loop MoE
+(24 layers x 128 experts, 8 active, hybrid attention + short convolutions, 1M context, vision encoder).
+
+**Not affiliated with Thinking Machines or nokeepai. Uncensored lineage only — no refusal-rate benchmark was run on this quant.**
+
+## Specs
+
+| | |
+|---|---|
+| Total / active params | 26.4B / ~3.4B |
+| Format | EXL3 (`quant_method: exl3`, made with exllamav3 `1.6.7.post1`, codebook `mul1`) |
+| Body | 4.0 bpw |
+| Head (lm_head) | 8 bpw |
+| Embeddings / vision | 16 bpw (bf16 tensors kept as-is) |
+| Calibration | 250 rows x 2048 cols, `out_scales: auto` |
+| Retry-outliers pass | enabled, 0 tensors needed a retry |
+| Size | 13.9 GB (3 shards) |
+| Native context | 1,048,576 tokens |
+
+## Source
+
+Quantized from the full-BF16 materialization of `nokeepai/Inkling-2-Mini-Unbound` (the
+`electroglyph/Inkling-2-Mini-Unbound-BF16` lineage, vendor tensor layout). The same weights under HF tensor names are in
+`electroglyph/Inkling-2-Mini-Unbound-BF16-HFNORM`.
+
+The stale `hf_quant_config.json` (modelopt/NVFP4 metadata inherited from the vendor checkpoint) is intentionally **not** included: it does not describe these tensors.
+
+## Loading
+
+Needs an **exllamav3 build with the Inkling2Loop architecture** (arch `Inkling2LoopForConditionalGeneration`, `model_type: inkling2_loop`).
+This build was made and verified with the local Inkling2 kernel fork (branch `feat/inkling2-loop-v1.6.7`, commit `67b53f63`, on top of the vcruz305/exllamav3 Inkling2 branch merged with upstream v1.6.7). Stock exllamav3 releases without Inkling2 support will not load it.
+
+```python
+from exllamav3 import Config, Model, Cache, Generator, Tokenizer
+
+config = Config.from_directory("Inkling-2-Mini-Unbound-EXL3-4.0bpw-h8")
+model = Model.from_config(config, key_devices = {"cuda:0"})
+cache = Cache(model, max_num_tokens = 47104, max_history = 1)   # create the Cache BEFORE load()
+model.load("cuda:0")
+tokenizer = Tokenizer.from_config(config)
+generator = Generator(model, cache, tokenizer, max_batch_size = 1, max_chunk_size = 2048)
+```
+
+For more context per GB of VRAM on a 24 GB card use the 8-bit K/V cache: `from exllamav3.cache.quant import CacheLayer_quant` and
+`Cache(model, max_num_tokens = ..., max_history = 1, layer_type = CacheLayer_quant, k_bits = 8, v_bits = 8)`.
+
+## Measured on 1x RTX 3090 (24 GB), single stream, greedy
+
+| Context | fp16 K/V cache | K8V8 cache |
+|---|---|---|
+| 125 | 96.6 t/s | 90.3 t/s |
+| 6.8k | 87.7 t/s | 78.2 t/s |
+| 12.3k | 84.4 t/s | 73.4 t/s |
+
+- Prefill: 562 t/s at a 42k-token prompt.
+- Longest cache that fits with K8V8 on one 24 GB card: 47k tokens (42k-token prompt + generation verified).
+- The vendor DSpark/MTP drafter was evaluated and is **slower** than the base model on this quant (51 vs 92 t/s) — serve it without a drafter.
+
+## Quality gates (all passed on this build)
+
+- KL vs the BF16 source: 0.004
+- Needle-in-a-haystack: hit at 40k context
+- 42k-token conversation + auto-compaction request: pass
+- Vision: image prompt passes through the 16-bit vision tower
+- Thinking-level control: thinking length scales with `reasoning_effort` (think-levels gate)
+
+## Chat format
+
+The stock `chat_template.jinja` is included. It uses `<|message_role|>` / `<|content_text|>` / `<|content_thinking|>` /
+`<|content_invoke_tool_json|>` markers, declares tools in a system message, and takes `reasoning_effort`
+(`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; default `high`). Tool-call arguments in assistant history must be parsed
+objects, not JSON strings (the template raises otherwise). EOS is `<|content_model_end_sampling|>` (id 200006).

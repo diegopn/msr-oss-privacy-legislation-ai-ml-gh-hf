@@ -1,0 +1,105 @@
+---
+license: apache-2.0
+base_model: thinkingmachines/Inkling-2-Mini
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+tags:
+- exl3
+- quantized
+- moe
+- loop-transformer
+- inkling
+- rexl3
+---
+
+# Inkling-2-Mini EXL3 4.09 bpw (SAGE-REXL3)
+
+An EXL3 quantization of [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini)
+(revision `7a67ae23`) for REXL3 on one NVIDIA DGX Spark (GB10).
+
+## The pack
+
+- **4.09 bits per weight** (mean over 9,361 quantized groups, 26.15 B quantized weights): routed experts 4 bits, attention 6 bits, output head 6 bits.
+- Embeddings, vision tower, router, norms, loop controllers and the drafter sidecar (`mtp.safetensors`) are kept as in the source.
+- **15.45 GB** on disk: 15 shards, 38,367 tensors, 14.77 GB of tensor bytes.
+- Quantized on one DGX Spark in about 2.5 hours. Calibration was one pass over 128 rows (129,575 tokens across 8 kinds of text), with one encode at fixed widths.
+- Fingerprint at boot: `sha256:ee2feae3ad86…`.
+
+**Compression from the original model** (weight files, GB = 10^9 bytes):
+
+| Model | Weights | This pack is |
+|---|---|---|
+| Source checkpoint as published (NVFP4/FP8 experts, BF16 elsewhere) | 20.16 GB | 1.31x smaller (−23.6 %) |
+| Same model at full BF16 precision (26.96 B parameters × 2 bytes) | 53.92 GB | 3.50x smaller (−71.4 %) |
+| This pack (4.09 bpw) | 15.41 GB | |
+
+The BF16 size is computed from the source's parameter count, counting each packed FP4 byte as two weights. All three sizes include the drafter sidecar (`mtp.safetensors`).
+
+## Evaluation
+
+**Loss against the shipped source model.** The source is [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) as published (experts in NVFP4/FP8), run in BF16. The measure is mean next-token negative log-likelihood (NLL, nats per token, lower is better) on 16 held-out rows (16,457 scored tokens, 2 rows per kind) that no calibration step saw.
+
+| Rows | Tokens | Source NLL | This pack NLL | Change (95% interval) | Source perplexity | This pack perplexity | Perplexity change |
+|---|---:|---:|---:|---|---:|---:|---|
+| All 16 rows | 16,457 | 1.5811 | 1.5860 | +0.0049 (+0.0022 to +0.0078) | 4.860 | 4.884 | +0.49% (+0.22 to +0.78%) |
+| 12 plain-text rows (no chat or tools) | 13,913 | 1.4729 | 1.4768 | +0.0039 (+0.0016 to +0.0062) | 4.362 | 4.379 | +0.39% (+0.16 to +0.62%) |
+
+**By kind of text** (token-weighted over the kind's 2 rows):
+
+| Kind | Tokens | Source NLL | This pack NLL | Change | Perplexity change | Top-1, source → this pack |
+|---|---:|---:|---:|---:|---:|---|
+| English wiki | 2,210 | 1.1864 | 1.1858 | −0.0006 | −0.06% | 0.6910 → 0.6914 |
+| Code | 2,654 | 0.7100 | 0.7108 | +0.0007 | +0.07% | 0.8297 → 0.8286 |
+| Tools | 1,778 | 1.8736 | 1.8766 | +0.0030 | +0.30% | 0.7345 → 0.7362 |
+| Structured | 1,994 | 1.8596 | 1.8639 | +0.0043 | +0.43% | 0.5943 → 0.5943 |
+| Books | 2,142 | 1.9096 | 1.9142 | +0.0047 | +0.47% | 0.5924 → 0.5934 |
+| Multilingual wiki | 2,001 | 1.5371 | 1.5433 | +0.0062 | +0.62% | 0.6447 → 0.6392 |
+| Chinese wiki | 2,912 | 1.7556 | 1.7632 | +0.0076 | +0.77% | 0.5807 → 0.5814 |
+| Chat | 766 | 2.8679 | 2.8948 | +0.0269 | +2.73% | 0.6397 → 0.6371 |
+
+- **Top-1 accuracy** (the most likely token is the row's actual next token), all rows: 0.6655 for this pack, against 0.6660 for the source.
+- **Per row:** this pack has lower NLL than the source on 4 of 16 rows. The largest single-row increase is +0.0325, a chat row; the largest decrease is −0.0030.
+- **Mean absolute per-row change:** 0.0071 nats (0.0040 to 0.0110).
+- **Method:**
+  - The pack is served by REXL3 (1 slot, prefix cache off, no draft), and each row is teacher-forced through `prompt_logprobs`.
+  - The source runs with the model's own transformers code in BF16 (NVFP4/FP8 experts expanded to BF16) and an fp32 full-vocabulary log-softmax.
+  - Perplexity is exp(NLL).
+  - Intervals come from a 2,000-draw row bootstrap.
+  - With two rows per kind, the per-kind figures are indicative only, and chat has the fewest tokens (766).
+  - Drafting does not change these figures: drafted output is byte-identical to the no-draft output.
+
+**Speed, one request at a time.** These are standard serving metrics, as defined by the vLLM and SGLang serving benchmarks:
+- **TTFT** (time to first token) is the time from sending the request to receiving the first streamed token.
+- **TPOT** (time per output token) is (total time − TTFT) / (output tokens − 1), averaged over requests.
+- **Generation speed** = 1000 / TPOT, in tokens per second.
+- **Total time** runs from sending the request to the last token.
+
+Output tokens include the model's reasoning tokens. Speculative decoding uses the [DFlash2 draft](https://huggingface.co/r0b0tlab/Inkling-2-Mini-DFlash2-EXL3-4.00bpw-SAGE-REXL3).
+
+| Prompt category | Prompt tokens | TTFT | TPOT, spec off → on | Generation speed, spec off → on | Total time, spec off → on |
+|---|---:|---:|---|---|---|
+| Prose | 532-538 | 0.39 s | 20.5 → 14.7 ms | 48.7 → 68.0 tok/s | 5.62 → 4.13 s |
+| Chat | 47-534 | 0.31 s | 19.8 → 13.4 ms | 50.6 → 74.4 tok/s | 4.77 → 3.33 s |
+| Code | 46-532 | 0.33 s | 20.0 → 14.3 ms | 50.1 → 70.1 tok/s | 5.42 → 3.97 s |
+| Structured output | 51-536 | 0.33 s | 20.1 → 13.4 ms | 49.9 → 74.7 tok/s | 5.44 → 3.75 s |
+| Reasoning (math, logic) | 51-78 | 0.20 s | 19.8 → 9.3 ms | 50.5 → 107.7 tok/s | 5.25 → 2.57 s |
+| Long document, 32K | 33,594 | 14.6 s | 25.5 → 16.9 ms | 39.2 → 59.2 tok/s | 21.01 → 19.02 s |
+| Long document, 64K | 65,054 | 29.7 s | 30.6 → 19.5 ms | 32.6 → 51.2 tok/s | 37.69 → 34.54 s |
+
+- **Prompt processing:** 2,200-2,300 tok/s for the long-document prompts (prompt tokens / TTFT).
+- **Setup:** one DGX Spark, REXL3 server with 1 slot, a 262,144-token window and the prefix cache off.
+- **Requests:** greedy, at reasoning effort low, up to 256 output tokens each. Each category is the mean over 4 different prompts (3 at 64K); every request is sent alone and none hits the cache.
+- **Spec on vs off:** output is byte-identical in every request.
+- **Prompt sources:**
+  - prose, chat, code and structured are held-out text rows plus written prompts;
+  - reasoning is written problems;
+  - the long documents are a public-domain novel with a retelling instruction.
+- **Boot to ready:** 5.0-5.2 s, page cache warm.
+
+## Draft model
+
+For speculative decoding, use [r0b0tlab/Inkling-2-Mini-DFlash2-EXL3-4.00bpw-SAGE-REXL3](https://huggingface.co/r0b0tlab/Inkling-2-Mini-DFlash2-EXL3-4.00bpw-SAGE-REXL3), passed to the server with `--draft DIR`.
+
+## Licence
+
+Apache-2.0, as the source. Use is also subject to the [Thinking Machines Model Acceptable Use Policy](https://thinkingmachines.ai/model-acceptable-use-policy/). See `LICENSE` and `NOTICE`.

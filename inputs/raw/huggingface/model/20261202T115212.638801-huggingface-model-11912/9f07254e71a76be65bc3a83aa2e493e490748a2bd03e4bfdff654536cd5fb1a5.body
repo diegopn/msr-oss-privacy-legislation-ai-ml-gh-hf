@@ -1,0 +1,153 @@
+---
+license: apache-2.0
+base_model: harness-hub/Qwen3.8-27B-think-pi-adapted
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+library_name: gguf
+tags:
+  - gguf
+  - llama.cpp
+  - agents
+  - coding-agent
+  - pi
+  - reasoning
+  - mtp
+  - harness-adapter
+---
+
+# Qwen3.8-27B-think-pi-adapted GGUF
+
+[harness-hub/Qwen3.8-27B-think-pi-adapted](https://huggingface.co/harness-hub/Qwen3.8-27B-think-pi-adapted) (revision `c85fad6`) merged into
+[Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) (revision `3756181`) and converted to GGUF for llama.cpp:
+ready-to-run files, no `--lora` needed. Every file keeps Qwen's multi-token-prediction (MTP) layer, so llama-server can
+use it for faster decoding, and `mmproj-Qwen3.8-27B-think-pi-F16.gguf` adds image input.
+
+harness-hub trained this LoRA with reinforcement learning (AsyncGRPO in TRL) inside the [pi](https://github.com/earendil-works/pi)
+coding agent **with thinking on**, at xhigh reasoning effort and a 32,768-token output cap, and released the step-90 checkpoint
+(chosen from steps 70, 90, 120 and 150). It is the thinking-on sibling of
+[Qwen3.8-27B-pi-adapted](https://huggingface.co/harness-hub/Qwen3.8-27B-pi-adapted). Their published results under pi, thinking on,
+one attempt per task:
+
+| Benchmark | Qwen3.8-27B, thinking | pi-adapted, thinking | think-pi |
+|---|---|---|---|
+| SWE-bench Pro (hard 51) | 74.5% | 74.5% | 76.5% |
+| Terminal-Bench 2.1 (87 tasks) | 60.9% | 59.8% | 57.5% |
+
+**Same scores, far shorter thinking:** harness-hub reports the three as level (the score differences are not significant), and
+think-pi gets there with about 42% fewer output tokens on SWE-bench Pro (mean) and 35% fewer (median) on Terminal-Bench 2.1 than
+pi-adapted with thinking on. See the [original adapter card](https://huggingface.co/harness-hub/Qwen3.8-27B-think-pi-adapted)
+for the method, data and full results.
+
+## Which file should I download?
+
+Pick the row for your computer's memory (a Mac's unified memory, or a PC's GPU memory). Each pick leaves room for the system and a long prompt. The files work with llama.cpp, LM Studio and Ollama.
+
+| Your memory | Download | Size |
+|---|---|---|
+| 32 GB | [Q5_K_S](https://huggingface.co/netprojects/Qwen3.8-27B-think-pi-adapted-GGUF/blob/main/Qwen3.8-27B-think-pi-Q5_K_S.gguf) | 19.0 GB |
+| 48 GB | **[Q6_K](https://huggingface.co/netprojects/Qwen3.8-27B-think-pi-adapted-GGUF/blob/main/Qwen3.8-27B-think-pi-Q6_K.gguf) (recommended)** | 22.4 GB |
+
+For image input, also download [`mmproj-Qwen3.8-27B-think-pi-F16.gguf`](https://huggingface.co/netprojects/Qwen3.8-27B-think-pi-adapted-GGUF/blob/main/mmproj-Qwen3.8-27B-think-pi-F16.gguf) (0.9 GB).
+
+On a Mac, our MLX builds are another option: [4-bit](https://huggingface.co/netprojects/Qwen3.8-27B-think-pi-adapted-MLX-4bit) · [6-bit](https://huggingface.co/netprojects/Qwen3.8-27B-think-pi-adapted-MLX-6bit) · [8-bit](https://huggingface.co/netprojects/Qwen3.8-27B-think-pi-adapted-MLX-8bit) · [bf16](https://huggingface.co/netprojects/Qwen3.8-27B-think-pi-adapted-MLX-bf16).
+
+<details><summary>All files and how close each is to the original</summary>
+
+| File | Size | Same next token | KL divergence |
+|:---|:---:|:---:|:---:|
+| [Qwen3.8-27B-think-pi-Q6_K.gguf](https://huggingface.co/netprojects/Qwen3.8-27B-think-pi-adapted-GGUF/blob/main/Qwen3.8-27B-think-pi-Q6_K.gguf) · recommended | 22.4 GB | 98.6% | 0.0070 |
+| [Qwen3.8-27B-think-pi-Q5_K_S.gguf](https://huggingface.co/netprojects/Qwen3.8-27B-think-pi-adapted-GGUF/blob/main/Qwen3.8-27B-think-pi-Q5_K_S.gguf) | 19.0 GB | 97.3%* | 0.0074* |
+| [Qwen3.8-27B-think-pi-Q4_K_M.gguf](https://huggingface.co/netprojects/Qwen3.8-27B-think-pi-adapted-GGUF/blob/main/Qwen3.8-27B-think-pi-Q4_K_M.gguf) | 16.8 GB | 94.2% | 0.0391 |
+
+KL divergence: lower is closer to the original. Numbers marked * were measured differently; see "How the files were made and measured" below.
+
+</details>
+
+## Use with pi
+
+harness-hub trained and evaluated this adapter with **thinking on**, so keep it on. Serve the model with llama-server:
+
+```bash
+hf download netprojects/Qwen3.8-27B-think-pi-adapted-GGUF Qwen3.8-27B-think-pi-Q6_K.gguf mmproj-Qwen3.8-27B-think-pi-F16.gguf --local-dir .
+
+llama-server -m Qwen3.8-27B-think-pi-Q6_K.gguf -mm mmproj-Qwen3.8-27B-think-pi-F16.gguf \
+  --jinja --chat-template-kwargs '{"enable_thinking": true}' \
+  --spec-type draft-mtp -c 131072 --port 8000 --alias qwen3.8-think-pi
+```
+
+`--spec-type draft-mtp` turns on the built-in MTP layer; leave it out for plain decoding, and leave out `-mm` if you
+do not need images. Long reasoning needs a long context; a smaller `-c` saves memory.
+
+Install [pi](https://github.com/earendil-works/pi) (Node.js 22.19 or newer) with
+`npm install -g --ignore-scripts @earendil-works/pi-coding-agent`, then add the server to `~/.pi/agent/models.json`:
+
+```json
+{
+  "providers": {
+    "local": {
+      "baseUrl": "http://localhost:8000/v1",
+      "api": "openai-completions",
+      "apiKey": "dummy",
+      "models": [{ "id": "qwen3.8-think-pi", "maxTokens": 32768 }]
+    }
+  }
+}
+```
+
+`"api": "openai-completions"` matters: harness-hub trained and evaluated the adapter through the Chat Completions API,
+not the Responses API. `"maxTokens": 32768` matches the output cap used in training, so long reasoning is not cut short. Then:
+
+```bash
+pi --provider local --model qwen3.8-think-pi --print "Find out why the tests in tests/test_parser.py fail and fix the bug."
+```
+
+<details><summary>How the files were made and measured</summary>
+
+### About the numbers
+
+- Numbers without a mark were measured against the original BF16 weights on 12 short chat prompts.
+- Numbers marked * were measured against the original BF16 weights on a longer fixed text. Numbers measured in different ways are not directly comparable.
+- **Q5_K_S** (added 27 November 2026 on request): 19.0 GB, between Q4_K_M and Q6_K. Against the BF16 GGUF on the same text: mean KLD 0.0074, same top token 97.3% (Q6_K 0.0070 / 98.6%, Q4_K_M 0.0391 / 94.2%). Plain llama-quantize from the same BF16 conversion as the other files.
+
+### How the files were made
+
+Q6_K and Q4_K_M were quantized from the BF16 GGUF with llama-quantize; both keep the MTP layer. Same next token and KL divergence
+are measured for each file against the BF16 GGUF, on the same 12 short prompts.
+
+### What was checked
+
+On a MacBook Pro M5 Max (128 GB), 24 November 2026.
+
+- **Merge.** All 256 adapted modules (q, k, v, o in the 16 full-attention layers; gate, up, down in all 64 layers)
+  equal `W + 2.0 · B @ A` rounded to bf16, checked element by element; every other tensor, including the MTP layer and
+  the vision encoder, is byte-identical to Qwen3.8-27B.
+- **Quantization.** Each file was compared with the BF16 GGUF using llama-perplexity's KL-divergence mode on the
+  chat-formatted outputs of 12 short prompts (file table above).
+- **llama-server** (with mmproj; thinking off, so the answers are short and comparable): on Q6_K and Q4_K_M a short arithmetic
+  question was answered correctly, an agent-style prompt with `bash` and `read` tools produced a well-formed `bash` tool call, and
+  a test image was described correctly (red square, blue circle); three short Python tasks run against asserts: Q6_K 3/3, Q4_K_M 3/3.
+- **MTP.** With `--spec-type draft-mtp`, Q4_K_M loaded and answered a short question correctly.
+- **Thinking on** is checked on the MLX builds made from the same merged weights (see the
+  [6-bit MLX card](https://huggingface.co/netprojects/Qwen3.8-27B-think-pi-adapted-MLX-6bit)): 6-bit 2/2 (median 114 thinking tokens), 4-bit 2/2 (median 94 thinking tokens) on two short reasoning questions, each answered correctly after one closed `</think>` block.
+- **Source files.** Every file of both pinned upstream revisions matches the Hub's SHA-256 hashes.
+
+Converted with llama.cpp's `convert_hf_to_gguf.py` at commit 8642541b2 and quantized with llama-quantize from Homebrew
+llama.cpp (commit b1b770d90). The tokenizer and chat template are harness-hub's files, embedded unchanged.
+
+</details>
+
+## Credits
+
+The adapter is by harness-hub; the base model is Qwen3.8-27B by the Qwen Team, Alibaba Cloud. If you use the model,
+please cite their work (see the [adapter card](https://huggingface.co/harness-hub/Qwen3.8-27B-think-pi-adapted) and the
+[Qwen3.8-27B card](https://huggingface.co/Qwen/Qwen3.8-27B)).
+
+## License
+
+Apache-2.0, as Qwen3.8-27B and the harness-hub adapter. `LICENSE` is the Apache-2.0 text from the Qwen3.8-27B repository
+and `NOTICE` describes the conversion and credits harness-hub and the Qwen Team (Alibaba Cloud).
+
+Published by [NetProjects](https://netprojects.com) (Internet Projects Ltd). Not affiliated with Hugging Face, harness-hub or Alibaba.
+
+More builds from NetProjects: [huggingface.co/netprojects](https://huggingface.co/netprojects) · [netprojects.com](https://netprojects.com)
+

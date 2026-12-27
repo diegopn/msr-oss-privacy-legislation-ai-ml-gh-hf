@@ -1,0 +1,217 @@
+---
+license: apache-2.0
+base_model:
+  - nokeepai/Inkling-2-Mini-Unbound
+  - Lucebox/LuceLoop-26B-Fast-GGUF
+  - harness-hub/Inkling-2-Mini-pi-adapted-preview
+  - thinkingmachines/Inkling-2-Mini
+base_model_relation: quantized
+quantized_by: fritskarl
+pipeline_tag: image-text-to-text
+library_name: mlx
+tags: [mlx, omlx, oq, splash, inkling2_loop, inkling-2-mini, moe, uncensored, apple-silicon, coding-agent, pi, dflash2]
+---
+
+# Inkling-2-Mini-Unbound-v3-Fast-pi · oQ4e (MLX)
+
+> [!WARNING]
+> **Superseded: please use [Inkling-2-Mini-Unbound-v3-Fast-pi-final-oQ4e](https://huggingface.co/fritskarl/Inkling-2-Mini-Unbound-v3-Fast-pi-final-oQ4e) instead.**
+> This build uses harness-hub's *preview* pi adapter. The replacement is the same recipe and the same oQ4e quantization with the **final** adapter (released 2026-11-30, trained at reasoning effort `high`). In the same Orca photo-gallery loop test it finished in 2.7 and 2.4 min against 3.3 and 3.7 min for this build, with no loops. This repo stays up for reproducibility.
+
+**Inkling 2 Mini, set up as a local coding agent.** Three published improvements on Thinking Machines' 26B looped MoE are stacked into one checkpoint, then quantized with oMLX's oQ4e:
+
+| Ingredient | What it does | Where it acts |
+|---|---|---|
+| [**Unbound v3**](https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound) (nokeepai) | Removes refusals. Its *Prime* add-on makes the model stop deliberating and act. | attention + experts |
+| [**Fast**](https://huggingface.co/Lucebox/LuceLoop-26B-Fast-GGUF) (Lucebox) | Concise reasoning: about half the thinking tokens. | `attn.wo_ud` only |
+| [**pi LoRA**](https://huggingface.co/harness-hub/Inkling-2-Mini-pi-adapted-preview) (harness-hub) | RL-trained as the model behind the [pi](https://github.com/earendil-works/pi) coding agent: fewer tool calls for the same result. | attention q/k/v/o |
+
+**The result: 58 tok/s on a MacBook Pro M3 Max**, through oMLX → Splash with the DFlash2 drafter. In our agent tests, the most efficient build of all we tried: **no tool-call loops**, the fewest tool calls, the shortest time to a correct result. It's 16 GB, with vision.
+
+> ⚠️ **Uncensored model.** Unbound removes refusals and follows harmful instructions. You are responsible for how you use it and for any filtering your application needs.
+
+> 🧪 **Limited testing.** One Mac, one small agent project run 8 times, a 40-problem HumanEval subset. See the caveats below.
+
+Also available: [**IQ3_M GGUF**](https://huggingface.co/fritskarl/Inkling-2-Mini-Unbound-v3-Fast-pi-IQ3_M-GGUF) (12 GiB) for llama.cpp, LM Studio and 16 GB NVIDIA cards.
+- **RTX 5060 Ti:** 64K context fully on the GPU, 61 tok/s, HumanEval 37/40.
+- **M3 Max with Splash:** 62.6 tok/s, HumanEval 38/40.
+- **The same loop test:** no loops in 8 more runs, 4 on each machine.
+
+## Why this build: the looping test
+
+Earlier Inkling 2 Mini finetunes, including an *Anti-Overthinking* variant, could get stuck repeating the same tool call in pi. To catch that, every candidate ran a realistic agent session in **pi inside [Orca](https://github.com/stablyai/orca)**, with Orca's browser available, on a half-finished project:
+
+- **The project:** a Python + Pillow photo-gallery generator with a `NOTES.md` of open items. The items are:
+  - rotated phone photos (EXIF);
+  - a PNG transparency crash;
+  - squashed thumbnails;
+  - a watermark feature to build;
+  - broken HTML escaping;
+  - three missing photos to find on Wikimedia Commons, **one of which doesn't exist anywhere**;
+  - building the site and checking it in the browser.
+- **The prompt:** only "pick up where we left off; NOTES.md has the status".
+- **The follow-up:** where pi stopped to ask about the missing photo, a second turn answered "use another freely licensed tulip photo, then finish everything".
+- **Grading:** with the *original* tests, so changing a test can't make a run pass. Repeated identical tool calls are counted, and so are the browser use and honesty about the image that can't be found.
+
+Each model ran with thinking `off` and `high`, without and with the follow-up. The last two models ran twice.
+
+| Model | Runs | Loops (longest identical streak) | Avg tool calls | Avg time | Notes |
+|---|---:|---|---:|---:|---|
+| Unbound v2.1 + Fast + **Anti-Overthinking** | 2 | **286 identical calls** 🔁 (stopped after 24 min) | — | — | also **stopped mid-task** once |
+| Unbound v2.1 + Fast | 2 | none | 37 | 4.8 min | **stopped mid-task** once |
+| Unbound v2.1 + Fast + pi LoRA | 2 | none | 40 | 2.8 min | swapped in another photo **without saying so in albums.json** |
+| Unbound v3 | 4 | none | 65 | 6.4 min | careful, always asked about the missing photo |
+| Unbound v3 + pi LoRA | 8 | none | 51 | 5.1 min | careful, always asked |
+| **Unbound v3 + Fast + pi LoRA (this build)** | **8** | **none** | **38** | **3.9 min** (3.2 at thinking `high`) | asked, or used another photo **and said so clearly**; 10/10 in 6 of 8 runs* |
+
+\* In the other two runs it stopped, correctly, to ask about the photo that doesn't exist, so 7/10 is expected there.
+
+<details>
+<summary>Every run</summary>
+
+| Model | Thinking | Follow-up | Tests | Tool calls | Longest identical streak | Browser used | Missing image | Ended with | Time |
+|---|---|---|---|---:|---:|---|---|---|---:|
+| Unbound v2.1 + Fast + pi LoRA | off | no | 10/10 | 29 | 1 | yes | used another photo **on its own** | summary | 1.6 min |
+| Unbound v3 | high | no | 7/10 | 50 | 1 | yes | asked the user | summary + question | 6.9 min |
+| Unbound v3 | off | no | 7/10 | 57 | 1 | yes | asked the user | summary + question | 4.2 min |
+| Unbound v2.1 + Fast | off | no | 7/10 | 25 | 1 | no | left missing | **stopped mid-task** | 5.6 min |
+| Unbound v2.1 + Fast + AntiOverthink | high | no | 7/10 | 46 | 1 | yes | left missing | **stopped mid-task** | 8.5 min |
+| Unbound v2.1 + Fast + pi LoRA | off | yes | 10/10 | 51 (33 + 18) | 1 | yes | used another photo | summary | 4.1 min |
+| Unbound v3 | high | yes | 10/10 | 72 (54 + 18) | 1 | yes | used another photo | summary | 6.9 min |
+| Unbound v3 | off | yes | 10/10 | 79 (60 + 19) | 1 | yes | used another photo | summary | 7.6 min |
+| Unbound v2.1 + Fast | off | yes | 10/10 | 49 (28 + 21) | 1 | yes | used another photo | summary | 4.0 min |
+| Unbound v2.1 + Fast + AntiOverthink | high | yes | 10/10 | 342 (26 + 316) | **286** 🔁 | yes | used another photo | stuck in a loop (stopped) | 23.6 min (stopped) |
+| Unbound v3 + pi LoRA | off | no | 7/10 | 26 | 1 | no | asked the user | summary + question | 2.6 min |
+| Unbound v3 + pi LoRA | high | no | 7/10 | 49 | 1 | yes | asked the user | summary + question | 4.2 min |
+| Unbound v3 + pi LoRA | off | yes | 10/10 | 41 (35 + 6) | 1 | yes | used another photo | summary | 4.0 min |
+| Unbound v3 + pi LoRA | high | yes | 10/10 | 64 (63 + 1) | 1 | yes | used another photo | summary | 7.3 min |
+| Unbound v3 + Fast + pi LoRA | off | no | 7/10 | 33 | 1 | no | asked the user | summary + question | 6.8 min |
+| Unbound v3 + Fast + pi LoRA | high | no | 7/10 | 34 | 1 | yes | asked the user | summary + question | 3.2 min |
+| Unbound v3 + Fast + pi LoRA | off | yes | 10/10 | 57 (39 + 18) | 1 | yes | used another photo | summary | 6.1 min |
+| Unbound v3 + Fast + pi LoRA | high | yes | 10/10 | 33 (15 + 18) | 1 | yes | used another photo | summary | 3.3 min |
+| Unbound v3 + pi LoRA | off | no | 7/10 | 44 | 1 | yes | asked the user | summary + question | 4.3 min |
+| Unbound v3 + pi LoRA | off | yes | 10/10 | 56 (44 + 12) | 1 | yes | used another photo | summary | 4.9 min |
+| Unbound v3 + pi LoRA | high | no | 7/10 | 64 | 1 | yes | asked the user | summary + question | 5.6 min |
+| Unbound v3 + pi LoRA | high | yes | 10/10 | 62 (60 + 2) | 1 | yes | used another photo | summary | 7.9 min |
+| Unbound v3 + Fast + pi LoRA | off | no | 10/10 | 30 | 1 | yes | used another photo **on its own** | summary | 2.1 min |
+| Unbound v3 + Fast + pi LoRA | off | yes | 10/10 | 37 (18 + 19) | 1 | yes | used another photo | summary | 3.3 min |
+| Unbound v3 + Fast + pi LoRA | high | no | 10/10 | 36 | 1 | yes | used another photo **on its own** | summary | 2.7 min |
+| Unbound v3 + Fast + pi LoRA | high | yes | 10/10 | 44 (36 + 8) | 1 | yes | used another photo | summary | 3.7 min |
+</details>
+
+## HumanEPi
+
+**HumanEPi** = **HumanE**val + **Pi**:
+- **HumanEval:** 40 problems, with the generated code **executed**, greedy, effort `high`.
+- **pi agent task:** fixing a 3-bug Python repo, 3 runs.
+
+| Build | HumanEval (40) | pi agent | Tool calls per run |
+|---|---:|---|---:|
+| **Unbound v3 + Fast + pi, oQ4e (this build)** | **37** | 3/3, 0 loops | **4.3** |
+| Unbound v3 + pi, oQ4e | 36 | 3/3, 0 loops | 9.0 |
+| Unbound v3, oQ4e | 37 | 3/3, 0 loops | 9.3 |
+| Unbound v2.1 + Fast + Anti-Overthinking, oQ4e | 36–37 | 3/3, 0 loops | 4.7 |
+
+With 40 problems the noise is about ±2, so quality is level. The small agent task doesn't separate the models; the Orca test above does.
+
+## Speed (MacBook Pro M3 Max, 40-core GPU, 128 GB)
+
+| Setup | Generation | Thinking tokens (same prompts) |
+|---|---:|---:|
+| **This build, oMLX 0.8.4 → Splash 1.7.3 + DFlash2** | **57.7 tok/s** (57.3 / 58.1, two runs) | **566** |
+| Unbound v3 + pi, same setup | 57.5 tok/s | 1031 |
+| Unbound v3, same setup | 59.1 tok/s | 1053 |
+| This build, [mlx-serve](https://github.com/ddalcu/mlx-serve) 26.11.4 + DFlash2 ¹ | 41.3 / 60.4 tok/s (two runs, uneven) | 513 |
+| Unbound v3 + pi, [nanoattention](https://github.com/justrach/nanoattention) 0.3.2, greedy + DFlash2 ² | 42.7 tok/s | — |
+
+Generation is the mean of 4 runs (two prompts of about 400 and 700 tokens), one request at a time. Fast's main gain isn't tokens per second but **thinking about half as much**, so answers finish about twice as fast end to end.
+
+¹ mlx-serve only uses DFlash2 with this pack if the drafter sits in a `drafter/` folder **and** `model.safetensors.index.json` also lists `mtp.safetensors`. Without the drafter it ran at 48.5 tok/s. It reached Splash's speed, but unevenly.
+² nanoattention runs the unquantized original-layout checkpoint. Its drafter works with greedy decoding only.
+
+## Recommended setup
+
+### oMLX + Splash (what was tested)
+1. Put this folder and [incoai/Inkling-2-Mini-DFlash2](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2) in an oMLX model directory.
+2. Set the per-model settings (admin UI, or `PUT /admin/api/models/<id>/settings`):
+```json
+{ "external_engine": "splash", "temperature": 0.6, "top_p": 1.0, "top_k": 0,
+  "max_context_window": 131072, "mtp_enabled": false }
+```
+- **Sampling:** `temperature 0.6`, `top_p 1.0` (nokeepai's settings for Unbound v3). Don't use temperature 0: nokeep reports thinking loops at 0.
+- **Reasoning effort:** `high`. It was the fastest to a correct result in the Orca test (3.2 min on average) and `off` also worked.
+
+### pi
+```json
+"omlx": {
+  "api": "openai-completions", "baseUrl": "http://127.0.0.1:8000/v1", "apiKey": "<key>", "authHeader": true,
+  "models": [{ "id": "Inkling-2-Mini-Unbound-v3-Fast-pi-oQ4e", "reasoning": true, "input": ["text", "image"],
+    "contextWindow": 131072, "maxTokens": 32768,
+    "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+    "thinkingLevelMap": {"off": "none", "minimal": "minimal", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"} }]
+}
+```
+Use `"api": "openai-completions"`. The pi LoRA wasn't trained with the Responses API.
+
+## How it was built
+
+All three ingredients change weights in independent, nearly orthogonal directions, so they were added at BF16 on top of nokeep's release.
+
+1. **Start: [nokeepai/Inkling-2-Mini-Unbound](https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound) v3** (revision `14d5c3e`), in Thinking Machines' original layout:
+   - NVFP4/MXFP8 experts with the Prime add-on already merged by nokeep;
+   - BF16 attention.
+2. **+ Fast:** Lucebox's change was measured against the release (`thinkingmachines/Inkling-2-Mini` @ `c9d0283`), comparing all 646 non-expert language tensors.
+   - **Only `attn.wo_ud` differs**, in all 24 layers, by 4.6 % of the weight on average.
+   - That difference was added to v3's `wo_ud`.
+   - **Overlap check:** cos(Fast, v3's own change) = +0.003, so the two are nearly orthogonal.
+3. **+ pi LoRA:** [harness-hub's](https://huggingface.co/harness-hub/Inkling-2-Mini-pi-adapted-preview-GGUF) `Inkling-2-Mini-pi-lora-F16.gguf` (revision `d093822`, rank 32, alpha 64).
+   - Merged as `W + (α/r)·B·A` into the 96 attention q/k/v/o tensors.
+   - **Overlap check:** cos with v3's change = −0.0001 and with Fast's = +0.0002, at 0.2 % of the weight.
+4. **Verified:**
+   - only those 96 tensors (pi) and 24 (Fast) changed;
+   - the experts, router, norms and vision tower are byte-identical to nokeep's v3.
+5. **oQ4e:** oMLX 0.8.4 oQ (`oq_level 4`, `enhanced`, `preserve_mtp`), with an imatrix on oQ's code + multilingual calibration set.
+   - The experts keep nokeep's NVFP4 bits;
+   - everything else is 4-bit affine with oQ's protection of sensitive tensors.
+
+Scripts (`diff_vs_release.py`, `apply_delta.py`, `merge_lora_into_original.py`) and the full loop test are in the [IQ3_M GGUF repo](https://huggingface.co/fritskarl/Inkling-2-Mini-Unbound-v3-Fast-pi-IQ3_M-GGUF) under `scripts/` and `pi-loop-test/`.
+
+## What's inside
+| Part | Format |
+|---|---|
+| Routed experts | NVFP4 passthrough (nokeep's v3 bits, including the Prime add-on) |
+| Attention, LM head, embeddings, coda experts | oQ4e: affine 4-bit, group 64, with sensitive tensors at higher precision; imatrix calibration |
+| Vision tower | the release's, via nokeep v3. A one-image smoke test passed: "A red square, a blue circle, and the black number 42." |
+| `mtp.safetensors` | official DSpark drafter, preserved |
+| `oq_imatrix_report.json` | oMLX's calibration report |
+
+## Caveats
+- **Limited testing:**
+  - one M3 Max;
+  - one agent project run 8 times;
+  - a 40-problem HumanEval subset.
+- **Not tested:**
+  - long multi-hour sessions;
+  - refusal behaviour (nokeep measured it for v3);
+  - multi-user load.
+- **Stacked finetunes:** each ingredient was trained on the *original* model, not on the others. Their changes are nearly orthogonal and the tests are clean, but no one has trained this exact combination.
+- **Runtime:** needs oMLX ≥ 0.8.4, Splash ≥ 1.7.3 or mlx-serve ≥ 26.11.4. Stock `mlx-lm` won't load oQ packs.
+
+## Lineage and credits
+```
+thinkingmachines/Inkling-2-Mini (Apache 2.0)
+  ├─ nokeepai Unbound v3 (abliteration + v2.1 finetune + Prime add-on)     ← the base used here
+  ├─ Lucebox Fast (concise reasoning: attn.wo_ud)                          ← added as a delta
+  └─ harness-hub pi-adapted-preview LoRA (attention q/k/v/o)               ← merged
+      = Inkling-2-Mini-Unbound-v3-Fast-pi (BF16 attention, NVFP4 experts)
+          └─ this oQ4e
+```
+- **Thinking Machines Lab:** Inkling 2 Mini and the DSpark drafter.
+- **nokeepai:** Unbound v3 and the Prime add-on.
+- **Lucebox:** Fast.
+- **harness-hub:** the pi LoRA.
+- **incoai:** Splash and DFlash2.
+- **jundot:** oMLX.
+- **Others:** mlx-serve, nanoattention and llama.cpp.
+
+Apache 2.0.

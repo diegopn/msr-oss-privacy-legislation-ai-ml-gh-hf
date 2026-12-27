@@ -1,0 +1,139 @@
+---
+library_name: ultralytics
+license: agpl-3.0
+tags: [computer-vision, breadboard, jumper-wire, keypoint-detection, pose-estimation]
+---
+
+# Jumper Endpoint Pose
+
+English | [简体中文](#chinese)
+
+This model detects individual jumper-wire endpoints and predicts a visible wire-exit keypoint for each detection. BreadTopo uses these predictions to initialize wire pairing and tracing. The model does not identify the connected hole pair by itself.
+
+## Model details
+
+| Item | Description |
+| --- | --- |
+| Architecture | Ultralytics YOLO11s pose |
+| Input | Breadboard image; the recorded configuration uses image size 1280 |
+| Output | Endpoint box, detection confidence and one keypoint per detected endpoint |
+| Class | One class: `wire_endpoint` |
+| Keypoint | Visible wire exit, represented as x, y and visibility |
+| Parameters | 9,714,556, counted from the released checkpoint |
+| Weights | `model.pt`, release `1.0` |
+| SHA-256 | `015d9b520f432c5942396658ffbcecaa9a10f97fc7264c760f018fc90c8b7e83` |
+
+## Technical approach
+
+The checkpoint uses Conv and C3k2 feature blocks, followed by SPPF and C2PSA modules. Upsampling and concatenation fuse multi-scale features; a pose head receives three feature levels and predicts endpoint boxes and one keypoint per detection.
+
+Each detected object is one endpoint housing, not a complete wire. Its keypoint identifies where the wire exits the housing. In the synthetic label converter, the visible housing region supplies the detection box and the nearest labeled endpoint supplies the wire-exit keypoint.
+
+The hole opening can be obscured by the housing. BreadTopo combines the detection, exit point and estimated board-hole positions to infer a hole ID; a segmentation or tracing route is still required to pair endpoints into wires. Those downstream stages have their own failure modes.
+
+## Training data and procedure
+
+The recorded configuration used `yolo11s-pose.pt`, 1280 px input, batch size 16, seed 0 and a target of 100 epochs. The original training data and labels cannot currently be verified at the byte level; the initial weight hash and training source Git SHA are unavailable. A recoverable historical dataset package has not been established.
+
+## Evaluation
+
+The legacy endpoint evaluation reports the following on a recorded test set of 94 images:
+
+| Metric | Result |
+| --- | ---: |
+| Matched ground-truth exits | 740/746 |
+| Endpoint recall | 0.9920 |
+| Median error on matched keypoints | 0.9634 px |
+| 90th-percentile error on matched keypoints | 2.2509 px |
+| 95th-percentile error on matched keypoints | 3.0123 px |
+
+- Evaluation ID: `pose-big-test-keypoints`
+- Metric version: `pose-exit-match-legacy`
+- The historical split digest, evaluation input bytes and checkpoint hash were not verified in the evaluation record. The recorded summary does not establish the matching-radius argument.
+- Errors are calculated for matched keypoints. Recall and keypoint error do not measure hole assignment or wire pairing.
+- The evaluation summary recommends an **8 px arrival radius** for subsequent tracing. This is not documented as the evaluation matching radius.
+
+## Use
+
+Install the dependencies described in the [BreadTopo README](https://github.com/ikuika/BreadTopo), then launch the local GUI with `--public-models`. Both Seg and BC routes use this endpoint model.
+
+For raw endpoint detections:
+
+```python
+from huggingface_hub import hf_hub_download
+from ultralytics import YOLO
+
+weights = hf_hub_download(
+    "BreadTopo/jumper-endpoint-pose",
+    "model.pt",
+    revision="964255501c30d1488fe417bbb3a43152ab1a47e1",
+)
+model = YOLO(weights)
+results = model.predict("board.png", imgsz=1280, conf=0.25, device="cpu")
+```
+
+The raw output does not include hole IDs or paired connections.
+
+## Limitations and intended use
+
+The model targets jumper endpoints on breadboards. Occlusion, reflections, unusual housings, board orientation and lighting can affect detections. The historical evaluation has incomplete provenance, and its figures do not establish real-photo end-to-end performance. Inspect hole assignments and wire pairs before use.
+
+## Related resources and license
+
+- [BreadTopo source and GUI](https://github.com/ikuika/BreadTopo)
+- [Jumper instance segmentation model](https://huggingface.co/BreadTopo/jumper-instance-segmentation)
+- [Jumper tracing policy](https://huggingface.co/BreadTopo/jumper-trace-policy)
+- Code and model: [GNU AGPL-3.0](https://www.gnu.org/licenses/agpl-3.0.html)
+
+<a id="chinese"></a>
+
+# 跳线端点 pose 模型
+
+[English](#jumper-endpoint-pose) | 简体中文
+
+该模型检测单个跳线端头，并预测每个端头上可见的线缆出口关键点。BreadTopo 使用这些结果初始化端点配对和跳线追踪；模型本身不能直接给出连接孔对。
+
+## 模型架构与输入输出
+
+采用 Ultralytics YOLO11s pose 架构，共 9,714,556 个参数。输入面包板图像；每个检测结果包含端点框、置信度以及一个由 x、y 和可见性表示的关键点。模型只有一个类别 `wire_endpoint`。发行权重为 `model.pt`，版本 `1.0`，SHA-256 为 `015d9b520f432c5942396658ffbcecaa9a10f97fc7264c760f018fc90c8b7e83`。
+
+## 技术路线
+
+权重中的特征网络由 Conv、C3k2、SPPF 和 C2PSA 等模块组成，通过上采样与拼接融合多尺度特征；pose 头接收三个尺度的特征，输出端点框及每个检测对象的一个关键点。
+
+每个检测对象代表一个跳线端头外壳，而非一整根跳线；关键点表示线缆从外壳露出的位置。合成标签转换器从可见外壳区域生成检测框，并关联对应端点的线缆出口标注。
+
+孔口可能被外壳遮挡，BreadTopo 结合检测框、出口位置和板面孔位估计孔号；之后还需要分割配对或追踪流程才能得到线路连接。
+
+## 训练数据与过程
+
+记录的训练配置使用 `yolo11s-pose.pt`、1280 图像尺寸、batch 16、随机种子 0 和目标 100 轮。原始训练数据及标签目前无法按字节核验，初始化权重哈希和训练源码 Git SHA 也缺失；尚未确认可恢复的历史训练数据包。
+
+## 评估结果
+
+历史端点评测记录包含 94 张测试图：
+
+| 指标 | 结果 |
+| --- | ---: |
+| 匹配到的真值出口 | 740/746 |
+| 端点召回率 | 0.9920 |
+| 已匹配关键点误差中位数 | 0.9634 px |
+| 已匹配关键点误差第 90 百分位 | 2.2509 px |
+| 已匹配关键点误差第 95 百分位 | 3.0123 px |
+
+评测 ID：`pose-big-test-keypoints`；指标版本：`pose-exit-match-legacy`。该记录未核验测试划分摘要、输入字节或评测 checkpoint 哈希，也无法从结果摘要确认匹配半径参数。误差只统计已匹配关键点，召回率和关键点误差不代表孔号或跳线配对准确率。
+
+评测摘要建议后续追踪使用 **8 px 到达半径**；现有证据不能将它称为这次评测的匹配半径。
+
+## 使用方法与限制
+
+按照 [BreadTopo README](https://github.com/ikuika/BreadTopo) 安装并启动 `--public-models`；Seg 和 BC 路线都使用本模型。英文部分提供固定 commit 的原始检测示例；直接调用 YOLO 不包含孔号或线路配对。
+
+模型面向面包板跳线端头。遮挡、反光、特殊端头、板面方向和光照会影响识别；历史评测溯源不完整，不能据此保证实拍端到端效果。使用前请核对孔号与配对。
+
+## 相关资源与许可证
+
+- [项目源码与 GUI](https://github.com/ikuika/BreadTopo)
+- [跳线实例分割模型](https://huggingface.co/BreadTopo/jumper-instance-segmentation)
+- [跳线追踪策略](https://huggingface.co/BreadTopo/jumper-trace-policy)
+- 代码和模型：[GNU AGPL-3.0](https://www.gnu.org/licenses/agpl-3.0.html)

@@ -1,0 +1,853 @@
+---
+license: apache-2.0
+tags:
+  - llama.cpp
+  - quantization
+  - gguf
+  - imatrix
+  - hybrid-quantization
+  - pareto
+  - knapsack
+  - speculative-decoding
+  - draft
+  - vision
+  - audio
+  - decision-models
+---
+
+# Paretrix Quantization Suite (v3.3.0)
+
+[![Engine](https://img.shields.io/badge/Engine-llama.cpp%20%7C%20gguf--py-orange.svg)](https://github.com/ggml-org/llama.cpp)
+[![Verdict regime](https://img.shields.io/badge/Verdict-ctx%204096%C3%978-blue.svg)](#-benchmarks)
+[![llama.cpp build](https://img.shields.io/badge/llama.cpp-build%2012420-lightgrey.svg)](#-benchmarks)
+[![Dominations](https://img.shields.io/badge/Pareto-25%20strict%20dominations-success.svg)](#summary--strict-pareto-dominations)
+
+**Paretrix** is an empirical, activation-aware quantization suite for GGUF language models, decision models and speculative decoding modules.
+
+**Pareto + Matrix → Paretrix.** Each rung is planned so that no better trade exists at its weight among the options measured. Around four bases (Q8_0, Q6_K-imx, IQ4_XS-imx, Q4_K-pure), every tensor class is moved alone to every type and measured against the BF16 logits; an exact knapsack then plans each rung from those cells, and a duel at the verdict regime decides whether the plan replaces the champion. What one model measures, the next model of its family inherits.
+
+Standard uniform quantization applies one bitwidth family across the whole network. Paretrix reads the model's own response to each move (which classes are expensive to cut, which are nearly free, which pay back a buy), then spends the budget where the measurements show the greatest return.
+
+---
+
+## 🪜 The Mod-3 Ladder
+
+Each rung lands on a multiple of 3 percent of the unquantized BF16 source, so the shipping name states its weight band (`model-Paretrix-<Tier>-<XX>pc.gguf`, ±1.5 pp). Every rung is planned from Q8_0 and from each stock base within ×0.85–1.10 of its weight; the last column is the ladder of OvisOCR3 (0.8B).
+
+| Tier | Ratio | Planned from | Primary Purpose | KLD (OvisOCR3) |
+| :--- | :---: | :--- | :--- | ---: |
+| **Fidelity** | **48%** | Q8_0 | High-fidelity archival tier. | 0.0025 |
+| **Precision** | **42%** | Q8_0 · Q6_K-imx | Coding, mathematics, high-entropy reasoning. | 0.0047 |
+| **Quality** | **36%** | Q8_0 · Q6_K-imx | General production tier. | 0.0139 |
+| **Compact** | **33%** | Q8_0 · IQ4_XS-imx | Daily driver for 2B–4B architectures. | 0.0292 |
+| **Mini** | **30%** | Q8_0 · IQ4_XS-imx | Balanced entry tier for ≥ 9B models on 8 GB VRAM. | 0.0527 |
+| **Nano** | **27%** | Q8_0 · IQ4_XS-imx | Compact edge deployment below stock `IQ4_XS`. | 0.0824 |
+| **Pico** | **24%** | Q8_0 | Edge budget. | 0.1702 |
+| **Femto** | **21%** | Q8_0 | Deepest service rung. | 0.2947 |
+
+**The recommended rung ⭐** is, among the rungs under a KLD ceiling, the one whose top-p lies nearest a target, above or below; both tighten as the model shrinks (small models have less redundancy to spend). The size reads the BF16 as the tables print it, its MiB halved in millions of parameters (Spark-X2.6-4B: 7,849 MiB → 3.9B):
+
+| Model size | KLD | Top-p target |
+| :--- | ---: | ---: |
+| 16B and above | under 0.10 | 87% |
+| 8B to under 16B | under 0.08 | 88.5% |
+| 4B to under 8B | under 0.06 | 90% |
+| 2B to under 4B | under 0.04 | 91.5% |
+| Under 2B | under 0.02 | 93% |
+
+A decision model is judged on its answers instead, with two stars: ⭐⭐ keeps the BF16's answers, ⭐ its quality (⚖️ Decision models, below). The ladder names its stars at its close, and `Paretrix.py star` recomputes them for finished ladders (`--write` records them).
+
+**Every crown meets an opponent.** Each plan duels the rung's champion at ctx 4096×8; a champion that holds receives one local pass (every class one notch up and down from where it stands); the run closes on the stock line, and a stock quant that dominates a champion, or ties it lighter, takes the rung through the same duel.
+
+---
+
+## 🧮 THE MATRIX — knowledge that transfers
+
+Cells are stored in units of the model's sensitivity σ = KLD(IQ4_XS-imx) − KLD(Q8_0), so checkpoints of different sizes and fidelities share one scale. Three levels, each overlaying the next:
+
+1. **Model cache** (`model-paretrix.json`): this model's matrices, plans, laws and champions — the one file a model shares, and the one a finetune can start from (a copied cache becomes a prior: its cells are re-measured on the new checkpoint).
+2. **Family line** (`arch-paretrix/<arch>-paretrix.json`): the mean cell of every checkpoint of the `model_type`, with its range; checkpoints of a comparable size speak first.
+3. **Universal prior** (`arch-paretrix/generic-paretrix.json`): the mean of the family means, each family counted once.
+
+The fold (`Paretrix.py fold`, at the close of every ladder) compiles every model cache under the suite root into those files; a checkpoint whose folder has left the root stays carried by the arch JSON's ledger. The next model of a known family plans with that knowledge and measures only the cells its plans sit on, and every cell a shipped plan uses is measured on the model itself. In σ units the FFN cells of NeoHorse (qwen35 GDN) and Spark (dense SWA) agree within ~10–20% while attention differs ×3–5: FFN prices transfer across families, attention stays a family law, and size moves the tied vocabulary (`embd` Q4_K: 1.04 σ at 0.8B, 0.12 σ at 4B).
+
+---
+
+## ⚔️ The engine
+
+```bash
+python Paretrix.py ladder ./MyModel                       # bases → matrices → plans → duels → polish → frontier → fold
+python Paretrix.py ladder ./MyModel --rungs nano,mini --dry-run
+python Paretrix.py duel --model model-BF16.gguf --tier quality \
+    --candidate model-Paretrix-Candidate-36pc.gguf --adopt
+```
+
+Per class, the measured cells form a lower convex hull in both directions (sells save MiB, buys spend them); a plan that splits a class between two types is measured in both block orders (the lighter type on the early blocks, then on the late ones) and the better reading stands, and an exact multiple-choice knapsack returns the least predicted KLD at the rung's weight under the model's composition law KLD − base ≈ b·Σ + e·(classes sold). Every plan is built by tensor reuse (only the moved tensors are quantized) and measured; the lowest KLD duels. The duel adopts on a KLD gain of at least max(0.001, 2 × the **paired standard error** of the chunk-wise deltas). Inside that gate the better KLD point estimate takes the tie unless top-p vetoes, whatever the weight: a point a rung has seen stays seen, so a lighter file with a worse estimate never takes it. PPL never enters the verdict. Mechanism and measured facts: [DOCUMENTATION.md](DOCUMENTATION.md) §5–§7.
+
+---
+
+## 📊 Benchmarks
+
+All sweeps run at the **verdict regime ctx 4096×8** (32,768-token span) on the corpus `wiki.test.raw` with Flash-Attention. The KL reference is the BF16 logits of the same model. Compare KLD only within a single regime.
+
+**One build.** Every table comes from llama.cpp **build 12420** (release b12420, v1.0.0, merged with PR #31372, the Spark-X2.6 DSpark graph), except Unlimited-OCR-2 (its route build: b11913 + RX5950XT's patch) and the DSpark speeds of 16, measured under 3.2.0 on build 12283. A measurement belongs to the build that took it ([DOCUMENTATION.md](DOCUMENTATION.md) §7).
+
+Models run from largest to smallest by BF16 size, and each table runs from largest to smallest MiB.
+
+**Pareto column:** ★ = on this sweep's (MiB, KLD, top-p) frontier · `< X` = this row is dominated by X (X is lighter **and** better) · `≈ X` = X is lighter, with KLD inside the tie zone `max(MASD, 0.001)`. **Bold KLD** = a Paretrix rung that strictly dominates a stock quant · ⭐ = the recommended rung · † = PPL below the BF16 reference (over-confidence, not a quality gain).
+
+---
+
+### 1. [ornith-ai/Ornith-1.5-9B](https://huggingface.co/ornith-ai/Ornith-1.5-9B) — qwen35 GDN hybrid · untied 248k vocab
+*BF16 17,091 MiB · target: 8+ GB VRAM (split offload) · PPL reference 8.9187 · [DFlash draft](https://huggingface.co/ornith-ai/Ornith-1.5-9B-DFlash) + MTP head, quantized as Paretrix-Balanced.*
+
+| Model | MiB | PPL | ΔPPL | KLD | RMS Δp | top-p | Pareto |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Q8_0 (stock) | 9086 | 8.9612 | +0.0426 | 0.0109 | 2.77% | 97.8% | ★ |
+| **Fidelity-48pc** | 8212 | 8.9772 | +0.0585 | 0.0115 | 2.67% | 97.4% | ★ |
+| **Precision-42pc** | 7224 | 9.0196 | +0.1010 | 0.0151 | 3.23% | 96.4% | ★ |
+| Q6_K-imx (stock) | 7018 | 8.6603† | −0.2584 | 0.0271 | 4.02% | 95.6% | ★ |
+| **Quality-36pc** | 6255 | 8.8420† | −0.0766 | 0.0252 | 3.76% | 95.0% | ★ |
+| Q5_K_M-imx (stock) | 6194 | 8.7361† | −0.1825 | 0.0308 | 4.00% | 94.7% | ★ |
+| **Compact-33pc** | 5766 | 8.7798† | −0.1389 | 0.0348 | 4.85% | 93.5% | ★ |
+| **Mini-30pc** | 5277 | 8.8869† | −0.0318 | 0.0464 | 5.45% | 92.1% | ★ |
+| IQ4_XS-imx (stock) | 5016 | 9.2510 | +0.3324 | 0.0705 | 6.74% | 91.0% | < **Nano-27pc** |
+| **Nano-27pc** ⭐ | 4793 | 8.9736 | +0.0549 | **0.0606** | 6.47% | 90.6% | ★ |
+| **Pico-24pc** | 4306 | 8.6405† | −0.2782 | 0.1213 | 8.76% | 86.9% | ★ |
+| IQ3_M-imx (stock) | 4262 | 8.9775 | +0.0588 | 0.1724 | 10.73% | 84.9% | ★ |
+| **Femto-21pc** | 3804 | 9.1593 | +0.2406 | 0.1809 | 10.99% | 82.9% | ★ |
+
+*Nano-27pc ⭐ strictly dominates IQ4_XS-imx (−0.0099 KLD, −223 MiB) and holds 90.6% top-p at 4793 MiB, ×3.6 smaller than BF16. Fidelity-48pc stays within 0.0006 KLD of Q8_0 for 874 MiB less.*
+
+---
+
+### 2. [TokenRhythm/NeoHorse-1-9B](https://huggingface.co/TokenRhythm/NeoHorse-1-9B) — qwen3.5 fine-tune · GDN hybrid · untied 248k vocab
+*BF16 17,091 MiB · target: 8+ GB VRAM (split offload) · PPL reference 7.3509 · Qwen3.5-9B's vision projector and MTP head, quantized as Paretrix-Balanced; the MTP head grafted on every rung (`mtp/`).*
+
+| Model | MiB | PPL | ΔPPL | KLD | RMS Δp | top-p | Pareto |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Q8_0 (stock) | 9086 | 7.3519 | +0.0010 | 0.0056 | 2.24% | 98.3% | ★ |
+| **Fidelity-48pc** | 8212 | 7.3379† | −0.0130 | 0.0047 | 1.82% | 97.9% | ★ |
+| **Precision-42pc** | 7227 | 7.3554 | +0.0045 | 0.0060 | 2.15% | 97.6% | ★ |
+| Q6_K-imx (stock) | 7018 | 7.3647 | +0.0138 | 0.0124 | 2.60% | 97.1% | < **Quality-36pc** |
+| **Quality-36pc** | 6296 | 7.3987 | +0.0478 | **0.0099** | 2.94% | 96.5% | ★ |
+| Q5_K_M-imx (stock) | 6194 | 7.4726 | +0.1217 | 0.0134 | 3.01% | 96.2% | ★ |
+| **Compact-33pc** | 5765 | 7.4088 | +0.0579 | 0.0131 | 3.14% | 95.7% | ★ |
+| **Mini-30pc** | 5280 | 7.3970 | +0.0461 | 0.0212 | 3.97% | 94.4% | ★ |
+| IQ4_XS-imx (stock) | 5016 | 7.5858 | +0.2349 | 0.0370 | 5.15% | 93.1% | < **Nano-27pc** |
+| **Nano-27pc** | 4793 | 7.5375 | +0.1866 | **0.0291** | 4.80% | 92.3% | ★ |
+| **Pico-24pc** ⭐ | 4305 | 7.4968 | +0.1459 | 0.0579 | 6.22% | 90.8% | ★ |
+| IQ3_M-imx (stock) | 4262 | 7.6286 | +0.2777 | 0.1019 | 8.91% | 87.8% | ★ |
+| **Femto-21pc** | 3803 | 7.6436 | +0.2927 | 0.1027 | 9.05% | 87.0% | ★ |
+
+*Quality-36pc strictly dominates Q6_K-imx (−0.0025 KLD, −722 MiB); Nano-27pc strictly dominates IQ4_XS-imx (−0.0079 KLD, −223 MiB); Pico-24pc ⭐ holds 90.8% top-p at 4305 MiB, ×4.0 smaller than BF16. Fidelity-48pc reads 0.0009 KLD below Q8_0 for 874 MiB less.*
+
+---
+### 3. [TokenRhythm/NeoHorse-1-4B](https://huggingface.co/TokenRhythm/NeoHorse-1-4B) — qwen3.5 fine-tune · GDN hybrid · tied
+*BF16 8,034 MiB · target: 4+ GB VRAM · PPL reference 9.1281 · Qwen3.5-4B's vision projector and MTP head, quantized as Paretrix-Balanced; the MTP head grafted on every rung (`mtp/`).*
+
+| Model | MiB | PPL | ΔPPL | KLD | RMS Δp | top-p | Pareto |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Q8_0 (stock) | 4275 | 9.1250† | −0.0031 | 0.0041 | 1.69% | 98.2% | ★ |
+| **Fidelity-48pc** | 3865 | 9.1030† | −0.0251 | 0.0044 | 1.91% | 97.9% | ★ |
+| **Precision-42pc** | 3393 | 9.1072† | −0.0209 | 0.0064 | 2.15% | 96.9% | ★ |
+| Q6_K-imx (stock) | 3304 | 9.2024 | +0.0742 | 0.0095 | 2.88% | 96.8% | ★ |
+| Q5_K_M-imx (stock) | 2948 | 9.2892 | +0.1611 | 0.0196 | 3.64% | 95.3% | < **Quality-36pc** |
+| **Quality-36pc** | 2940 | 9.0807† | −0.0474 | **0.0153** | 3.29% | 95.5% | ★ |
+| **Compact-33pc** | 2709 | 9.1196† | −0.0085 | 0.0239 | 4.18% | 94.7% | ★ |
+| **Mini-30pc** | 2482 | 9.2070 | +0.0789 | 0.0366 | 5.23% | 92.2% | ★ |
+| IQ4_XS-imx (stock) | 2435 | 9.5070 | +0.3789 | 0.0570 | 6.25% | 90.9% | < **Nano-27pc** |
+| **Nano-27pc** ⭐ | 2253 | 9.2727 | +0.1445 | **0.0523** | 6.12% | 90.5% | ★ |
+| IQ3_M-imx (stock) | 2095 | 9.5645 | +0.4364 | 0.1372 | 10.22% | 85.6% | < **Pico-24pc** |
+| **Pico-24pc** | 2024 | 9.5943 | +0.4662 | **0.0970** | 8.21% | 86.5% | ★ |
+| **Femto-21pc** | 1794 | 9.7033 | +0.5751 | 0.1639 | 11.17% | 83.1% | ★ |
+
+*Quality-36pc strictly dominates Q5_K_M-imx (−0.0043 KLD, −8 MiB); Nano-27pc ⭐ strictly dominates IQ4_XS-imx (−0.0047 KLD, −182 MiB) and holds 90.5% top-p at 2253 MiB, ×3.6 smaller than BF16; Pico-24pc strictly dominates IQ3_M-imx (−0.0402 KLD, −71 MiB). Fidelity-48pc stays within 0.0003 KLD of Q8_0 for 410 MiB less.*
+
+---
+
+### 4. [Nanbeige/Nanbeige4.2-3B](https://huggingface.co/Nanbeige/Nanbeige4.2-3B) — looped dense · untied 166k vocab
+*BF16 7,957 MiB · target: 6+ GB VRAM · PPL reference 29.9102 · [DSpark draft](https://huggingface.co/Nanbeige/Nanbeige4.2-3B-DSpark), quantized as Paretrix-Balanced.*
+
+| Model | MiB | PPL | ΔPPL | KLD | RMS Δp | top-p | Pareto |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Q8_0 (stock) | 4229 | 31.6031 | +1.6930 | 0.0154 | 3.13% | 95.5% | ★ |
+| **Fidelity-48pc** | 3822 | 31.6890 | +1.7788 | 0.0206 | 3.36% | 94.6% | ★ |
+| **Precision-42pc** ⭐ | 3364 | 31.7653 | +1.8552 | 0.0360 | 4.57% | 92.3% | ★ |
+| Q6_K-imx (stock) | 3266 | 31.9481 | +2.0380 | 0.0451 | 4.86% | 92.1% | ★ |
+| **Quality-36pc** | 2911 | 31.6094 | +1.6992 | 0.0579 | 5.56% | 89.8% | ★ |
+| Q5_K_M-imx (stock) | 2849 | 32.1203 | +2.2101 | 0.0719 | 5.98% | 89.3% | ★ |
+| **Compact-33pc** | 2685 | 32.0544 | +2.1443 | 0.0796 | 6.44% | 88.3% | ★ |
+| **Mini-30pc** | 2456 | 32.1541 | +2.2440 | 0.1209 | 7.81% | 85.7% | ★ |
+| IQ4_XS-imx (stock) | 2268 | 32.6725 | +2.7624 | 0.1971 | 9.76% | 82.2% | < **Nano-27pc** |
+| **Nano-27pc** | 2231 | 33.0817 | +3.1716 | **0.1746** | 9.42% | 82.7% | ★ |
+| **Pico-24pc** | 2004 | 34.8452 | +4.9350 | 0.2915 | 11.87% | 76.4% | ★ |
+| IQ3_M-imx (stock) | 1985 | 33.2823 | +3.3722 | 0.4923 | 15.06% | 71.5% | ★ |
+| **Femto-21pc** | 1769 | 33.8955 | +3.9854 | 0.5085 | 15.42% | 68.6% | ★ |
+
+*Nano-27pc strictly dominates IQ4_XS-imx (−0.0225 KLD, −37 MiB); Precision-42pc ⭐ holds 92.3% top-p at 3364 MiB, ×2.4 smaller than BF16. Fidelity-48pc stays within 0.0052 KLD of Q8_0 for 407 MiB less.*
+
+---
+
+### 5. [XHToken/Spark-X2.6-4B](https://huggingface.co/XHToken/Spark-X2.6-4B) — dense SWA hybrid 3:1 · tied 131k vocab
+*BF16 7,849 MiB · target: 6+ GB VRAM · PPL reference 14.7611 · [DSpark draft](https://huggingface.co/XHToken/Spark-X2.6-4B-DSpark-GGUF), quantized as Paretrix-Balanced (×1.92) and rebuilt by 16 (`draft-32K` ×2.02 · `draft-lite` ×1.78).*
+
+| Model | MiB | PPL | ΔPPL | KLD | RMS Δp | top-p | Pareto |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Q8_0 (stock) | 4172 | 14.9008 | +0.1397 | 0.0037 | 1.43% | 97.7% | ★ |
+| **Fidelity-48pc** | 3770 | 14.8181 | +0.0570 | 0.0067 | 1.97% | 96.7% | ★ |
+| **Precision-42pc** | 3320 | 14.9739 | +0.2128 | 0.0113 | 2.63% | 95.9% | ★ |
+| Q6_K-imx (stock) | 3223 | 14.8588 | +0.0977 | 0.0147 | 3.07% | 95.2% | ★ |
+| **Quality-36pc** ⭐ | 2871 | 15.2463 | +0.4852 | 0.0263 | 4.05% | 93.2% | ★ |
+| Q5_K_M-imx (stock) | 2840 | 15.9322 | +1.1711 | 0.0526 | 5.48% | 90.5% | ≈ **Compact-33pc** |
+| **Compact-33pc** | 2648 | 15.0401 | +0.2790 | 0.0435 | 5.07% | 91.0% | ★ |
+| **Mini-30pc** | 2425 | 14.9293 | +0.1682 | 0.0742 | 6.54% | 87.9% | ★ |
+| IQ4_XS-imx (stock) | 2266 | 14.9546 | +0.1935 | 0.1194 | 8.15% | 85.2% | < **Nano-27pc** |
+| **Nano-27pc** | 2200 | 15.2016 | +0.4405 | **0.0995** | 7.60% | 86.0% | ★ |
+| **Pico-24pc** | 1976 | 14.9354 | +0.1743 | 0.2012 | 11.02% | 80.2% | ★ |
+| IQ3_M-imx (stock) | 1949 | 19.8151 | +5.0540 | 0.4533 | 16.82% | 72.3% | < **Femto-21pc** |
+| **Femto-21pc** | 1747 | 15.4887 | +0.7276 | **0.3634** | 14.64% | 74.3% | ★ |
+
+*Nano-27pc strictly dominates IQ4_XS-imx (−0.0199 KLD, −66 MiB); Femto-21pc strictly dominates IQ3_M-imx (−0.0899 KLD, −202 MiB); Compact-33pc ties Q5_K_M-imx 192 MiB lighter (−0.0091 KLD); Quality-36pc ⭐ holds 93.2% top-p at 2871 MiB, ×2.7 smaller than BF16. Fidelity-48pc stays within 0.0030 KLD of Q8_0 for 402 MiB less.*
+
+---
+
+### 6. [webAI-Official/TwIL-LM3-Pro](https://huggingface.co/webAI-Official/TwIL-LM3-Pro) — granite dense · untied 128k vocab
+*BF16 6,984 MiB · target: 6+ GB VRAM · PPL reference 11.4987.*
+
+| Model | MiB | PPL | ΔPPL | KLD | RMS Δp | top-p | Pareto |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Q8_0 (stock) | 3712 | 11.5112 | +0.0125 | 0.0022 | 1.50% | 98.0% | ★ |
+| **Fidelity-48pc** | 3353 | 11.5247 | +0.0260 | 0.0024 | 1.40% | 97.7% | ★ |
+| **Precision-42pc** | 2952 | 11.5627 | +0.0640 | 0.0040 | 1.68% | 96.7% | ★ |
+| Q6_K-imx (stock) | 2867 | 11.4912† | −0.0075 | 0.0054 | 2.05% | 96.6% | ★ |
+| **Quality-36pc** | 2556 | 11.5669 | +0.0682 | 0.0078 | 2.32% | 96.0% | ★ |
+| Q5_K_M-imx (stock) | 2493 | 11.6060 | +0.1073 | 0.0085 | 2.49% | 95.5% | ★ |
+| **Compact-33pc** | 2357 | 11.6459 | +0.1472 | 0.0121 | 2.97% | 95.1% | ★ |
+| **Mini-30pc** | 2158 | 11.6324 | +0.1337 | 0.0190 | 3.67% | 93.5% | ★ |
+| **Nano-27pc** ⭐ | 1959 | 11.7510 | +0.2523 | 0.0283 | 4.39% | 91.8% | ★ |
+| IQ4_XS-imx (stock) | 1937 | 11.8104 | +0.3117 | 0.0347 | 4.93% | 91.1% | ★ |
+| **Pico-24pc** | 1759 | 12.0734 | +0.5747 | 0.0538 | 6.16% | 88.5% | ★ |
+| IQ3_M-imx (stock) | 1653 | 12.4654 | +0.9667 | 0.1046 | 8.55% | 84.7% | ≈ **Femto-21pc** |
+| **Femto-21pc** | 1553 | 12.2416 | +0.7429 | 0.1030 | 8.19% | 84.4% | ★ |
+
+*Femto-21pc ties IQ3_M-imx 100 MiB lighter (−0.0016 KLD); Nano-27pc ⭐ holds 91.8% top-p at 1959 MiB, ×3.6 smaller than BF16. Fidelity-48pc stays within 0.0002 KLD of Q8_0 for 359 MiB less.*
+
+---
+
+### 7. [baidu/Unlimited-OCR-2](https://huggingface.co/baidu/Unlimited-OCR-2) — DeepSeek-V2 MoE · DASH routed attention · untied 129k vocab · OCR
+*BF16 5,612 MiB · target: 4+ GB VRAM · PPL reference 101.1939 (an OCR specialist reading prose: KLD stays the measure) · GGUF arch `unlimited-ocr2`, served by a route build of llama.cpp (b11913 + [RX5950XT's patch](https://huggingface.co/RX5950XT/Unlimited-OCR-2-GGUF), checked out and built by the suite) · vision projector quantized as Paretrix-Balanced (788 → 440 MiB).*
+
+| Model | MiB | PPL | ΔPPL | KLD | RMS Δp | top-p | Pareto |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Q8_0 (stock) | 2989 | 101.0398† | −0.1541 | 0.0071 | 1.53% | 94.6% | ≈ **Fidelity-48pc** |
+| **Fidelity-48pc** | 2684 | 101.1117† | −0.0822 | 0.0074 | 1.54% | 94.5% | ★ |
+| Q6_K-imx (stock) | 2500 | 102.2643 | +1.0704 | 0.0191 | 2.38% | 90.7% | < **Precision-42pc** |
+| **Precision-42pc** | 2339 | 101.2183 | +0.0244 | **0.0097** | 1.77% | 93.7% | ★ |
+| Q5_K_M-imx (stock) | 2124 | 103.3608 | +2.1669 | 0.0392 | 3.51% | 86.9% | < **Quality-36pc** |
+| **Quality-36pc** ⭐ | 2052 | 101.2923 | +0.0984 | **0.0167** | 2.38% | 91.8% | ★ |
+| **Compact-33pc** | 1893 | 101.8315 | +0.6376 | 0.0218 | 2.52% | 90.5% | ★ |
+| **Mini-30pc** | 1733 | 103.5399 | +2.3460 | 0.0291 | 3.03% | 88.9% | ★ |
+| IQ4_XS-imx (stock) | 1572 | 104.3518 | +3.1579 | 0.1234 | 6.01% | 77.9% | < **Nano-27pc** |
+| **Nano-27pc** | 1568 | 102.1511 | +0.9573 | **0.0426** | 3.53% | 86.1% | ★ |
+| **Pico-24pc** | 1413 | 105.1644 | +3.9705 | 0.0726 | 4.79% | 82.5% | ★ |
+| IQ3_M-imx (stock) | 1389 | 111.4107 | +10.2168 | 0.2382 | 8.99% | 69.7% | < **Femto-21pc** |
+| **Femto-21pc** | 1250 | 112.2088 | +11.0149 | **0.1375** | 6.49% | 76.2% | ★ |
+
+*Precision-42pc strictly dominates Q6_K-imx (−0.0094 KLD, −161 MiB); Quality-36pc ⭐ strictly dominates Q5_K_M-imx (−0.0225 KLD, −72 MiB) and holds 91.8% top-p at 2052 MiB, ×2.7 smaller than BF16; Nano-27pc strictly dominates IQ4_XS-imx (−0.0808 KLD, −4 MiB); Femto-21pc strictly dominates IQ3_M-imx (−0.1007 KLD, −139 MiB); Fidelity-48pc ties Q8_0 305 MiB lighter (+0.0003 KLD). Every figure comes from the route build.*
+
+---
+
+### 8. [openbmb/MiniCPM5-2B](https://huggingface.co/openbmb/MiniCPM5-2B) — dense llama-arch · untied 130k readout
+*BF16 4,806 MiB · target: 4+ GB VRAM · PPL reference 11.9602 · [DSpark draft](https://huggingface.co/openbmb/MiniCPM5-2B-DSpark), quantized as Paretrix-Balanced.*
+
+| Model | MiB | PPL | ΔPPL | KLD | RMS Δp | top-p | Pareto |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Q8_0 (stock) | 2556 | 11.9747 | +0.0145 | 0.0015 | 1.02% | 97.8% | ★ |
+| **Fidelity-48pc** | 2309 | 11.9815 | +0.0213 | 0.0025 | 1.29% | 97.3% | ★ |
+| **Precision-42pc** | 2032 | 11.9826 | +0.0224 | 0.0043 | 1.70% | 96.5% | ★ |
+| Q6_K-imx (stock) | 1974 | 12.0129 | +0.0526 | 0.0059 | 1.92% | 95.8% | ★ |
+| **Quality-36pc** | 1758 | 12.0520 | +0.0918 | 0.0106 | 2.61% | 94.5% | ★ |
+| Q5_K_M-imx (stock) | 1724 | 12.1174 | +0.1571 | 0.0171 | 3.41% | 93.3% | ≈ **Compact-33pc** |
+| **Compact-33pc** | 1621 | 12.1503 | +0.1901 | 0.0169 | 3.38% | 93.2% | ★ |
+| **Mini-30pc** ⭐ | 1484 | 12.3077 | +0.3474 | 0.0342 | 4.77% | 90.9% | ★ |
+| IQ4_XS-imx (stock) | 1358 | 12.4567 | +0.4965 | 0.0712 | 6.72% | 87.0% | < **Nano-27pc** |
+| **Nano-27pc** | 1348 | 12.4412 | +0.4810 | **0.0521** | 5.88% | 88.9% | ★ |
+| **Pico-24pc** | 1210 | 12.7422 | +0.7820 | 0.0957 | 7.82% | 84.7% | ★ |
+| IQ3_M-imx (stock) | 1169 | 13.9382 | +1.9779 | 0.2027 | 11.87% | 78.5% | ★ |
+| **Femto-21pc** | 1071 | 14.1412 | +2.1810 | 0.2043 | 11.80% | 77.0% | ★ |
+
+*Nano-27pc strictly dominates IQ4_XS-imx (−0.0191 KLD, −10 MiB); Compact-33pc ties Q5_K_M-imx 103 MiB lighter (−0.0002 KLD); Mini-30pc ⭐ holds 90.9% top-p at 1484 MiB, ×3.2 smaller than BF16. Fidelity-48pc stays within 0.0010 KLD of Q8_0 for 247 MiB less.*
+
+---
+
+### 9. [LiquidAI/LFM3-1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B) — short-conv + sliding/global attention hybrid · 128k vocab
+*BF16 3,306 MiB · target: 2+ GB VRAM · PPL reference 21.4464 · runs on llama.cpp v0.8.0 or later (LFM3 support).*
+
+| Model | MiB | PPL | ΔPPL | KLD | RMS Δp | top-p | Pareto |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Q8_0 (stock) | 1761 | 21.4793 | +0.0329 | 0.0037 | 1.19% | 97.3% | ★ |
+| **Fidelity-48pc** | 1591 | 21.5766 | +0.1302 | 0.0061 | 1.65% | 96.4% | ★ |
+| **Precision-42pc** ⭐ | 1395 | 21.3425† | −0.1038 | 0.0102 | 2.15% | 95.0% | ★ |
+| Q6_K-imx (stock) | 1362 | 21.1512† | −0.2952 | 0.0124 | 2.41% | 94.9% | ★ |
+| **Quality-36pc** | 1209 | 21.1617† | −0.2847 | 0.0261 | 3.48% | 92.4% | ★ |
+| Q5_K_M-imx (stock) | 1200 | 20.6560† | −0.7904 | 0.0395 | 4.24% | 90.8% | ★ |
+| **Compact-33pc** | 1115 | 21.2737† | −0.1727 | 0.0465 | 4.54% | 89.9% | ★ |
+| **Mini-30pc** | 1020 | 21.9163 | +0.4699 | 0.0781 | 5.75% | 86.8% | ★ |
+| IQ4_XS-imx (stock) | 957 | 22.6938 | +1.2475 | 0.1512 | 8.37% | 81.5% | < **Nano-27pc** |
+| **Nano-27pc** | 927 | 21.1201† | −0.3262 | **0.1075** | 6.97% | 84.1% | ★ |
+| **Pico-24pc** | 832 | 24.0923 | +2.6459 | 0.2013 | 9.79% | 78.7% | ★ |
+| IQ3_M-imx (stock) | 829 | 21.1740† | −0.2723 | 0.2820 | 11.40% | 75.6% | ★ |
+| **Femto-21pc** | 738 | 24.5435 | +3.0972 | 0.3199 | 12.28% | 73.0% | ★ |
+
+*Nano-27pc strictly dominates IQ4_XS-imx (−0.0437 KLD, −30 MiB); Precision-42pc ⭐ holds 95.0% top-p at 1395 MiB, ×2.4 smaller than BF16. Fidelity-48pc stays within 0.0024 KLD of Q8_0 for 170 MiB less.*
+
+---
+
+### 10. [LiquidAI/LFM3-VL-2B](https://huggingface.co/LiquidAI/LFM3-VL-2B) — LFM3-1.7B backbone · short-conv + sliding/global attention hybrid · 128k vocab · vision-language
+*BF16 3,306 MiB (language model) · target: 2+ GB VRAM · PPL reference 72.8292 (a vision-language model reading prose: KLD stays the measure) · runs on llama.cpp v0.8.0 or later.*
+
+| Model | MiB | PPL | ΔPPL | KLD | RMS Δp | top-p | Pareto |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Q8_0 (stock) | 1761 | 72.5538† | −0.2753 | 0.0023 | 1.01% | 97.6% | ★ |
+| **Fidelity-48pc** | 1586 | 72.3604† | −0.4688 | 0.0037 | 1.24% | 96.8% | ★ |
+| **Precision-42pc** | 1397 | 72.7719† | −0.0572 | 0.0067 | 1.70% | 95.6% | ★ |
+| Q6_K-imx (stock) | 1362 | 71.6176† | −1.2116 | 0.0105 | 2.06% | 94.9% | ★ |
+| **Quality-36pc** ⭐ | 1210 | 72.6525† | −0.1766 | 0.0174 | 2.70% | 93.2% | ★ |
+| Q5_K_M-imx (stock) | 1200 | 74.2463 | +1.4172 | 0.0292 | 3.58% | 91.7% | ★ |
+| **Compact-33pc** | 1116 | 70.1715† | −2.6577 | 0.0304 | 3.67% | 91.4% | ★ |
+| **Mini-30pc** | 1021 | 71.9673† | −0.8619 | 0.0559 | 4.86% | 88.4% | ★ |
+| IQ4_XS-imx (stock) | 957 | 81.4097 | +8.5806 | 0.1524 | 7.95% | 82.0% | < **Nano-27pc** |
+| **Nano-27pc** | 927 | 68.1664† | −4.6627 | **0.0879** | 6.24% | 85.4% | ★ |
+| **Pico-24pc** | 832 | 69.7715† | −3.0576 | 0.1687 | 8.71% | 80.3% | ★ |
+| IQ3_M-imx (stock) | 829 | 77.6518 | +4.8226 | 0.2685 | 10.71% | 75.6% | ★ |
+| **Femto-21pc** | 738 | 68.7865† | −4.0426 | 0.2755 | 10.74% | 74.3% | ★ |
+
+*Nano-27pc strictly dominates IQ4_XS-imx (−0.0645 KLD, −30 MiB); Quality-36pc ⭐ holds 93.2% top-p at 1210 MiB, ×2.7 smaller than BF16. Fidelity-48pc stays within 0.0014 KLD of Q8_0 for 175 MiB less.*
+
+---
+
+### 11. [LiquidAI/LFM3-Omni-2B](https://huggingface.co/LiquidAI/LFM3-Omni-2B) — LFM3-1.7B backbone · short-conv + sliding/global attention hybrid · 128k vocab · omni (vision + audio)
+*BF16 3,306 MiB (language model) · target: 2+ GB VRAM · PPL reference 12.8590 · runs on llama.cpp v0.8.0 or later · omni projector (vision `lfm3vl` + audio `lfm3a`, with its speech-output heads) quantized as Paretrix-Balanced, 906 → 593 MiB.*
+
+| Model | MiB | PPL | ΔPPL | KLD | RMS Δp | top-p | Pareto |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Q8_0 (stock) | 1761 | 12.8832 | +0.0242 | 0.0011 | 0.85% | 98.2% | ★ |
+| **Fidelity-48pc** | 1594 | 12.8958 | +0.0368 | 0.0016 | 1.02% | 98.0% | ★ |
+| **Precision-42pc** | 1397 | 12.8698 | +0.0108 | 0.0030 | 1.45% | 97.1% | ★ |
+| Q6_K-imx (stock) | 1362 | 12.8545† | −0.0045 | 0.0035 | 1.55% | 96.9% | ★ |
+| **Quality-36pc** | 1210 | 12.8885 | +0.0295 | 0.0073 | 2.23% | 95.7% | ★ |
+| Q5_K_M-imx (stock) | 1200 | 12.8725 | +0.0135 | 0.0086 | 2.40% | 95.1% | ★ |
+| **Compact-33pc** ⭐ | 1114 | 12.9163 | +0.0573 | 0.0136 | 3.09% | 93.8% | ★ |
+| **Mini-30pc** | 1021 | 13.1005 | +0.2416 | 0.0222 | 3.99% | 92.0% | ★ |
+| IQ4_XS-imx (stock) | 957 | 13.1991 | +0.3402 | 0.0413 | 5.46% | 90.1% | < **Nano-27pc** |
+| **Nano-27pc** | 927 | 13.2491 | +0.3902 | **0.0390** | 5.33% | 89.4% | ★ |
+| **Pico-24pc** | 833 | 13.3307 | +0.4717 | 0.0704 | 7.10% | 86.7% | ★ |
+| IQ3_M-imx (stock) | 829 | 13.2256 | +0.3667 | 0.1004 | 8.40% | 84.5% | ★ |
+| **Femto-21pc** | 738 | 13.5855 | +0.7265 | 0.1442 | 10.03% | 81.3% | ★ |
+
+*Nano-27pc strictly dominates IQ4_XS-imx (−0.0023 KLD, −30 MiB); Compact-33pc ⭐ holds 93.8% top-p at 1114 MiB, ×3.0 smaller than BF16. Fidelity-48pc stays within 0.0005 KLD of Q8_0 for 167 MiB less. The audio encoder and the speech heads are quantized with the vision encoder and are not measured by the suite.*
+
+---
+
+### 12. [LiquidAI/LFM3-Audio-2B](https://huggingface.co/LiquidAI/LFM3-Audio-2B) — LFM3-1.7B backbone · short-conv + sliding/global attention hybrid · 128k vocab · speech in and out
+*BF16 3,306 MiB (language model) · target: 2+ GB VRAM · PPL reference 11.1716 · audio projector (encoder `lfm3a` + speech-output heads) quantized as Paretrix-Balanced, 544 → 359 MiB.*
+
+| Model | MiB | PPL | ΔPPL | KLD | RMS Δp | top-p | Pareto |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Q8_0 (stock) | 1761 | 11.1795 | +0.0080 | 0.0009 | 0.77% | 98.1% | ★ |
+| **Fidelity-48pc** | 1594 | 11.2026 | +0.0310 | 0.0014 | 0.94% | 97.7% | ★ |
+| **Precision-42pc** | 1397 | 11.2078 | +0.0362 | 0.0027 | 1.30% | 96.9% | ★ |
+| Q6_K-imx (stock) | 1362 | 11.2022 | +0.0306 | 0.0031 | 1.39% | 96.7% | ★ |
+| **Quality-36pc** | 1210 | 11.2291 | +0.0576 | 0.0061 | 1.98% | 95.9% | ★ |
+| Q5_K_M-imx (stock) | 1200 | 11.2530 | +0.0815 | 0.0072 | 2.14% | 95.3% | ★ |
+| **Compact-33pc** | 1115 | 11.2956 | +0.1240 | 0.0114 | 2.70% | 93.9% | ★ |
+| **Mini-30pc** ⭐ | 1021 | 11.3771 | +0.2055 | 0.0187 | 3.52% | 92.5% | ★ |
+| IQ4_XS-imx (stock) | 957 | 11.6529 | +0.4813 | 0.0361 | 4.85% | 90.0% | < **Nano-27pc** |
+| **Nano-27pc** | 927 | 11.5574 | +0.3858 | **0.0324** | 4.73% | 90.1% | ★ |
+| **Pico-24pc** | 833 | 11.6893 | +0.5177 | 0.0584 | 6.18% | 86.9% | ★ |
+| IQ3_M-imx (stock) | 829 | 11.7742 | +0.6026 | 0.0832 | 7.40% | 85.1% | ★ |
+| **Femto-21pc** | 738 | 12.2673 | +1.0958 | 0.1082 | 8.66% | 83.4% | ★ |
+
+*Nano-27pc strictly dominates IQ4_XS-imx (−0.0037 KLD, −30 MiB); Mini-30pc ⭐ holds 92.5% top-p at 1021 MiB, ×3.2 smaller than BF16. Fidelity-48pc stays within 0.0005 KLD of Q8_0 for 167 MiB less. The audio encoder and the speech heads are not measured by the suite.*
+
+---
+
+### 13. [XHToken/Spark-X2.6-1.7B](https://huggingface.co/XHToken/Spark-X2.6-1.7B) — dense SWA hybrid 3:1 · tied 131k vocab
+*BF16 3,262 MiB · target: 2+ GB VRAM · PPL reference 36.2154 · [DSpark draft](https://huggingface.co/XHToken/Spark-X2.6-1.7B-DSpark-GGUF), quantized as Paretrix-Balanced (×1.42) and rebuilt by 16 (`draft-32K` ×1.54 · `draft-lite` ×1.56).*
+
+| Model | MiB | PPL | ΔPPL | KLD | RMS Δp | top-p | Pareto |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Q8_0 (stock) | 1736 | 36.5458 | +0.3304 | 0.0063 | 1.87% | 95.8% | ★ |
+| **Fidelity-48pc** ⭐ | 1569 | 36.9229 | +0.7075 | 0.0112 | 2.31% | 94.4% | ★ |
+| **Precision-42pc** | 1378 | 36.6112 | +0.3958 | 0.0240 | 3.43% | 91.9% | ★ |
+| Q6_K-imx (stock) | 1341 | 36.0955† | −0.1199 | 0.0412 | 4.58% | 89.7% | ★ |
+| Q5_K_M-imx (stock) | 1194 | 36.9116 | +0.6962 | 0.0783 | 5.87% | 86.1% | < **Quality-36pc** |
+| **Quality-36pc** | 1193 | 35.5382† | −0.6772 | **0.0475** | 4.91% | 88.3% | ★ |
+| **Compact-33pc** | 1100 | 35.0852† | −1.1301 | 0.0802 | 6.14% | 85.3% | ★ |
+| **Mini-30pc** | 1008 | 35.8471† | −0.3683 | 0.1080 | 7.19% | 82.8% | ★ |
+| IQ4_XS-imx (stock) | 971 | 37.6804 | +1.4651 | 0.2738 | 11.20% | 74.8% | < **Nano-27pc** |
+| **Nano-27pc** | 913 | 35.9161† | −0.2993 | **0.1804** | 9.08% | 78.7% | ★ |
+| IQ3_M-imx (stock) | 848 | 53.2317 | +17.0163 | 0.5221 | 16.45% | 65.7% | < **Pico-24pc** |
+| **Pico-24pc** | 821 | 35.9624† | −0.2530 | **0.3312** | 12.26% | 71.9% | ★ |
+| **Femto-21pc** | 728 | 42.4421 | +6.2267 | 0.5523 | 15.88% | 65.3% | ★ |
+
+*Quality-36pc strictly dominates Q5_K_M-imx (−0.0308 KLD, −1 MiB); Nano-27pc strictly dominates IQ4_XS-imx (−0.0934 KLD, −58 MiB); Pico-24pc strictly dominates IQ3_M-imx (−0.1909 KLD, −27 MiB); Fidelity-48pc ⭐ holds 94.4% top-p at 1569 MiB, ×2.1 smaller than BF16. Fidelity-48pc stays within 0.0049 KLD of Q8_0 for 167 MiB less.*
+
+---
+
+### 14. [jinaai/ReaderLM-v2](https://huggingface.co/jinaai/ReaderLM-v2) — dense qwen2 · tied 152k vocab · HTML/Markdown extractor
+*BF16 2,950 MiB · target: 2+ GB VRAM · PPL reference 12.3827.*
+
+| Model | MiB | PPL | ΔPPL | KLD | RMS Δp | top-p | Pareto |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Q8_0 (stock) | 1570 | 12.4094 | +0.0268 | 0.0016 | 0.99% | 97.7% | ★ |
+| **Fidelity-48pc** | 1421 | 12.4165 | +0.0338 | 0.0027 | 1.28% | 97.0% | ★ |
+| **Precision-42pc** | 1248 | 12.3974 | +0.0147 | 0.0041 | 1.59% | 96.5% | ★ |
+| Q6_K-imx (stock) | 1214 | 12.3816† | −0.0011 | 0.0053 | 1.83% | 96.1% | ★ |
+| **Quality-36pc** | 1079 | 12.4343 | +0.0516 | 0.0107 | 2.58% | 94.2% | ★ |
+| Q5_K_M-imx (stock) | 1073 | 12.3974 | +0.0147 | 0.0131 | 2.88% | 93.8% | ★ |
+| **Compact-33pc** ⭐ | 995 | 12.4609 | +0.0783 | 0.0199 | 3.58% | 92.1% | ★ |
+| **Mini-30pc** | 911 | 12.5476 | +0.1649 | 0.0349 | 4.65% | 89.9% | ★ |
+| IQ4_XS-imx (stock) | 854 | 12.5516 | +0.1689 | 0.0575 | 5.92% | 87.5% | < **Nano-27pc** |
+| **Nano-27pc** | 827 | 12.5542 | +0.1716 | **0.0516** | 5.62% | 88.0% | ★ |
+| **Pico-24pc** | 743 | 12.9288 | +0.5461 | 0.0981 | 7.63% | 84.1% | ★ |
+| IQ3_M-imx (stock) | 741 | 13.3694 | +0.9867 | 0.1693 | 10.33% | 79.7% | ★ |
+| **Femto-21pc** | 659 | 13.4982 | +1.1155 | 0.1769 | 10.55% | 78.7% | ★ |
+
+*Nano-27pc strictly dominates IQ4_XS-imx (−0.0059 KLD, −27 MiB); Compact-33pc ⭐ holds 92.1% top-p at 995 MiB, ×3.0 smaller than BF16. Fidelity-48pc stays within 0.0011 KLD of Q8_0 for 149 MiB less.*
+
+---
+
+### 15. [ATH-MaaS/OvisOCR3](https://huggingface.co/ATH-MaaS/OvisOCR3) — qwen35 GDN hybrid · tied 248k vocab · OCR
+*BF16 1,446 MiB · target: 2+ GB VRAM · PPL reference 29.1190 · vision projector quantized as Paretrix-Balanced (198 → 122 MiB).*
+
+| Model | MiB | PPL | ΔPPL | KLD | RMS Δp | top-p | Pareto |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Q8_0 (stock) | 774 | 29.2728 | +0.1538 | 0.0016 | 0.93% | 97.9% | ★ |
+| **Fidelity-48pc** | 704 | 29.3854 | +0.2664 | 0.0025 | 1.17% | 97.3% | ★ |
+| **Precision-42pc** | 612 | 29.2914 | +0.1724 | 0.0050 | 1.66% | 95.9% | ★ |
+| Q6_K-imx (stock) | 601 | 29.5483 | +0.4293 | 0.0060 | 1.73% | 95.6% | ★ |
+| Q5_K_M-imx (stock) | 554 | 29.8970 | +0.7780 | 0.0122 | 2.57% | 94.0% | ★ |
+| **Quality-36pc** ⭐ | 529 | 29.8733 | +0.7543 | 0.0138 | 2.69% | 93.4% | ★ |
+| **Compact-33pc** | 487 | 30.9775 | +1.8585 | 0.0275 | 3.87% | 90.7% | ★ |
+| IQ4_XS-imx (stock) | 486 | 32.5747 | +3.4557 | 0.0509 | 5.29% | 88.4% | < **Mini-30pc** |
+| **Mini-30pc** | 447 | 31.1018 | +1.9828 | **0.0479** | 5.03% | 87.4% | ★ |
+| IQ3_M-imx (stock) | 438 | 37.1052 | +7.9862 | 0.1647 | 10.57% | 80.4% | < **Nano-27pc** |
+| **Nano-27pc** | 405 | 32.8358 | +3.7167 | **0.0786** | 6.25% | 85.0% | ★ |
+| **Pico-24pc** | 364 | 35.7626 | +6.6435 | 0.1464 | 8.84% | 80.2% | ★ |
+| **Femto-21pc** | 323 | 42.4749 | +13.3558 | 0.2776 | 12.68% | 72.0% | ★ |
+
+*Mini-30pc strictly dominates IQ4_XS-imx (−0.0030 KLD, −39 MiB); Nano-27pc strictly dominates IQ3_M-imx (−0.0861 KLD, −33 MiB); Quality-36pc ⭐ holds 93.4% top-p at 529 MiB, ×2.7 smaller than BF16. Fidelity-48pc stays within 0.0009 KLD of Q8_0 for 70 MiB less.*
+
+---
+
+### 16. [openbmb/MiniCPM-OCR-1.0](https://huggingface.co/openbmb/MiniCPM-OCR-1.0) — qwen35 GDN hybrid · tied 248k vocab · SigLIP vision · OCR
+*BF16 1,446 MiB · target: 2+ GB VRAM · PPL reference 15.2393 · [DSpark draft](https://huggingface.co/openbmb/MiniCPM-OCR-1.0-DSpark), quantized as Paretrix-Balanced (231 MiB) · vision projector quantized as Paretrix-Balanced (859 → 588 MiB).*
+
+| Model | MiB | PPL | ΔPPL | KLD | RMS Δp | top-p | Pareto |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Q8_0 (stock) | 774 | 15.3214 | +0.0821 | 0.0014 | 0.98% | 98.0% | ★ |
+| **Fidelity-48pc** | 704 | 15.3345 | +0.0952 | 0.0027 | 1.36% | 97.4% | ★ |
+| **Precision-42pc** | 611 | 15.3745 | +0.1351 | 0.0055 | 1.98% | 96.0% | ★ |
+| Q6_K-imx (stock) | 600 | 15.3864 | +0.1471 | 0.0064 | 2.13% | 95.7% | ★ |
+| Q5_K_M-imx (stock) | 554 | 15.5728 | +0.3335 | 0.0145 | 3.25% | 93.2% | ★ |
+| **Quality-36pc** ⭐ | 528 | 15.5348 | +0.2955 | 0.0178 | 3.58% | 92.5% | ★ |
+| **Compact-33pc** | 487 | 15.5880 | +0.3487 | 0.0305 | 4.60% | 90.6% | ★ |
+| IQ4_XS-imx (stock) | 486 | 15.5595 | +0.3202 | 0.0483 | 5.63% | 88.8% | ★ |
+| **Mini-30pc** | 446 | 15.6881 | +0.4487 | 0.0528 | 5.90% | 87.5% | ★ |
+| IQ3_M-imx (stock) | 438 | 16.3886 | +1.1493 | 0.1470 | 9.88% | 81.1% | < **Nano-27pc** |
+| **Nano-27pc** | 405 | 16.1149 | +0.8756 | **0.0883** | 7.83% | 84.0% | ★ |
+| **Pico-24pc** | 364 | 17.2935 | +2.0541 | 0.1777 | 11.04% | 78.2% | ★ |
+| **Femto-21pc** | 323 | 19.1170 | +3.8777 | 0.3136 | 14.60% | 70.6% | ★ |
+
+*Nano-27pc strictly dominates IQ3_M-imx (−0.0587 KLD, −33 MiB); Quality-36pc ⭐ holds 92.5% top-p at 528 MiB, ×2.7 smaller than BF16. Fidelity-48pc stays within 0.0013 KLD of Q8_0 for 70 MiB less.*
+
+---
+
+## 📉 Sub-Nano compendium — the Nano → Pico → Femto steps
+
+Families run from largest to smallest. Reading grid at the verdict regime: 🟢 solid (KLD under 0.10) · 🟡 usable (0.10–0.20) · 🔴 degraded (over 0.20).
+
+| Family | Architecture | Nano KLD | Pico KLD | Femto KLD |
+| :--- | :--- | ---: | ---: | ---: |
+| **Ornith-1.5-9B** | GDN hybrid, untied | 0.0606 🟢 | 0.1213 🟡 | 0.1809 🟡 |
+| **NeoHorse-1-9B** | GDN fine-tune, untied | 0.0291 🟢 | 0.0579 🟢 | 0.1027 🟡 |
+| **NeoHorse-1-4B** | GDN fine-tune, tied | 0.0523 🟢 | 0.0970 🟢 | 0.1639 🟡 |
+| **Nanbeige4.2-3B** | Looped dense, untied | 0.1746 🟡 | 0.2915 🔴 | 0.5085 🔴 |
+| **Spark-X2.6-4B** | SWA hybrid, tied | 0.0995 🟢 | 0.2012 🔴 | 0.3634 🔴 |
+| **TwIL-LM3-Pro** | Dense, untied | 0.0283 🟢 | 0.0538 🟢 | 0.1030 🟡 |
+| **Unlimited-OCR-2** | MoE, untied | 0.0426 🟢 | 0.0726 🟢 | 0.1375 🟡 |
+| **MiniCPM5-2B** | Dense, untied | 0.0521 🟢 | 0.0957 🟢 | 0.2043 🔴 |
+| **LFM3-1.7B** | Conv/attention hybrid | 0.1075 🟡 | 0.2013 🔴 | 0.3199 🔴 |
+| **LFM3-VL-2B** | Conv/attention hybrid | 0.0879 🟢 | 0.1687 🟡 | 0.2755 🔴 |
+| **LFM3-Omni-2B** | Conv/attention hybrid | 0.0390 🟢 | 0.0704 🟢 | 0.1442 🟡 |
+| **LFM3-Audio-2B** | Conv/attention hybrid | 0.0324 🟢 | 0.0584 🟢 | 0.1082 🟡 |
+| **Spark-X2.6-1.7B** | SWA hybrid, tied | 0.1804 🟡 | 0.3312 🔴 | 0.5523 🔴 |
+| **ReaderLM-v2** | Dense, tied | 0.0516 🟢 | 0.0981 🟢 | 0.1769 🟡 |
+| **OvisOCR3** | GDN hybrid, tied | 0.0786 🟢 | 0.1464 🟡 | 0.2776 🔴 |
+| **MiniCPM-OCR-1.0** | GDN hybrid, tied | 0.0883 🟢 | 0.1777 🟡 | 0.3136 🔴 |
+
+---
+
+## Summary — strict Pareto dominations
+
+**25 products** are at most as heavy as their stock neighbour and better beyond the tie zone, at the verdict regime. Families run from largest to smallest; tiers run from largest to smallest within each family.
+
+| Family | Product | KLD | Stock twin | Stock KLD | ΔKLD | ΔMiB |
+| :--- | :--- | ---: | :--- | ---: | ---: | ---: |
+| Ornith-1.5-9B | **Nano-27pc** | 0.0606 | IQ4_XS-imx | 0.0705 | −0.0099 | −223 |
+| NeoHorse-1-9B | **Quality-36pc** | 0.0099 | Q6_K-imx | 0.0124 | −0.0025 | −722 |
+| NeoHorse-1-9B | **Nano-27pc** | 0.0291 | IQ4_XS-imx | 0.0370 | −0.0079 | −223 |
+| NeoHorse-1-4B | **Quality-36pc** | 0.0153 | Q5_K_M-imx | 0.0196 | −0.0043 | −8 |
+| NeoHorse-1-4B | **Nano-27pc** | 0.0523 | IQ4_XS-imx | 0.0570 | −0.0047 | −182 |
+| NeoHorse-1-4B | **Pico-24pc** | 0.0970 | IQ3_M-imx | 0.1372 | −0.0402 | −71 |
+| Nanbeige4.2-3B | **Nano-27pc** | 0.1746 | IQ4_XS-imx | 0.1971 | −0.0225 | −37 |
+| Spark-X2.6-4B | **Nano-27pc** | 0.0995 | IQ4_XS-imx | 0.1194 | −0.0199 | −66 |
+| Spark-X2.6-4B | **Femto-21pc** | 0.3634 | IQ3_M-imx | 0.4533 | −0.0899 | −202 |
+| Unlimited-OCR-2 | **Precision-42pc** | 0.0097 | Q6_K-imx | 0.0191 | −0.0094 | −161 |
+| Unlimited-OCR-2 | **Quality-36pc** | 0.0167 | Q5_K_M-imx | 0.0392 | −0.0225 | −72 |
+| Unlimited-OCR-2 | **Nano-27pc** | 0.0426 | IQ4_XS-imx | 0.1234 | −0.0808 | −4 |
+| Unlimited-OCR-2 | **Femto-21pc** | 0.1375 | IQ3_M-imx | 0.2382 | −0.1007 | −139 |
+| MiniCPM5-2B | **Nano-27pc** | 0.0521 | IQ4_XS-imx | 0.0712 | −0.0191 | −10 |
+| LFM3-1.7B | **Nano-27pc** | 0.1075 | IQ4_XS-imx | 0.1512 | −0.0437 | −30 |
+| LFM3-VL-2B | **Nano-27pc** | 0.0879 | IQ4_XS-imx | 0.1524 | −0.0645 | −30 |
+| LFM3-Omni-2B | **Nano-27pc** | 0.0390 | IQ4_XS-imx | 0.0413 | −0.0023 | −30 |
+| LFM3-Audio-2B | **Nano-27pc** | 0.0324 | IQ4_XS-imx | 0.0361 | −0.0037 | −30 |
+| Spark-X2.6-1.7B | **Quality-36pc** | 0.0475 | Q5_K_M-imx | 0.0783 | −0.0308 | −1 |
+| Spark-X2.6-1.7B | **Nano-27pc** | 0.1804 | IQ4_XS-imx | 0.2738 | −0.0934 | −58 |
+| Spark-X2.6-1.7B | **Pico-24pc** | 0.3312 | IQ3_M-imx | 0.5221 | −0.1909 | −27 |
+| ReaderLM-v2 | **Nano-27pc** | 0.0516 | IQ4_XS-imx | 0.0575 | −0.0059 | −27 |
+| OvisOCR3 | **Mini-30pc** | 0.0479 | IQ4_XS-imx | 0.0509 | −0.0030 | −39 |
+| OvisOCR3 | **Nano-27pc** | 0.0786 | IQ3_M-imx | 0.1647 | −0.0861 | −33 |
+| MiniCPM-OCR-1.0 | **Nano-27pc** | 0.0883 | IQ3_M-imx | 0.1470 | −0.0587 | −33 |
+
+Plus 4 products that tie their stock neighbour inside the tie zone while weighing less: Spark-X2.6-4B Compact-33pc (192 MiB lighter than Q5_K_M-imx), TwIL-LM3-Pro Femto-21pc (100 MiB lighter than IQ3_M-imx), Unlimited-OCR-2 Fidelity-48pc (305 MiB lighter than Q8_0), MiniCPM5-2B Compact-33pc (103 MiB lighter than Q5_K_M-imx). Every rung is its own build.
+
+---
+
+## ⚖️ Decision models — `12_decision-fidelity.py`
+
+A decision model reads a state and answers typed questions — yes/no (`noul`), one option of several (`choice`), an ordered level (`score`) — with one probability per option, in one forward pass and no generated token: TypeSafe's System One API, which `llama-server` serves at `/v1/systemone` for every GGUF that carries `{arch}.decision.type`. Paretrix runs them through the same pipeline as a language model, and judges a quant by its answers:
+
+- **Conversion (01).** llama.cpp's converter recognizes a decision checkpoint by its own files and writes its decision type and its prompt template (`tokenizer.chat_template.systemone`). A checkpoint whose protocol lives in its card or in a descriptor of its own gets it from an adapter of 01, rendered byte for byte as its author's code renders it: the Laplace card helper (candidate letters through the model's own chat template), the FlexDM layout of `decision-inference.json` (bidirectional full attention), the soft-choice render of a `jev_soft_choice` config (two-letter labels), the joint-readout protocol of a `joint_config.json` (pplx-decider-flash: answer codes read at a marker token, bidirectional full attention), the quick-think readout of a GLiDE `decision_config.json` (its own chat template thinking at medium effort, codes read after `Answer: (`, yes before no, bidirectional full attention). `--decision` serves any other checkpoint that answers with candidate letters.
+- **Calibration (02).** The imatrix reads prompts in the model's own layout: passages of the generic corpus as states and a bank of yes/no, choice and score questions, rendered through the GGUF's template (`decision-corpus.txt`).
+- **The ladder (03).** Every cell, plan and duel answers a dev set of 320 questions (choice · noul · score, and 80 OCR crops for a model with a projector) against the BF16's answers: KLD = option KL ×10, top-p = the share of identical answers. The cells and the plans ask the most sensitive questions, the duels the whole set; the decision head stays at Q8_0 or above in every plan.
+- **The arena (step 12 of 00).** The public benchmarks, fetched on first use: JevBench (231 typed decisions), typed-decisions (the first 1,000 questions of four agent workflows: agent traces, customer service, invoices, security incidents) and, for a model with a projector, 300 JevOCRBench rows asked as a yes/no vision question; the OCR verifier answers JevOCRBench in its own protocol. Each file runs in its own `llama-server`, one question per request: accuracy, chance-corrected accuracy, calibration, latency, and against the BF16 the fidelity a decision quant is judged on — same answer, flips, **decisive** (the same answer where the BF16 leads by 20 pts or more) and option KL. The card figures come from here: the arena's questions never entered a ladder.
+
+**Two stars**, read on the dev set and on every arena pass where the BF16 beats guessing by two standard errors (agreeing with a guess certifies nothing):
+- **⭐⭐ authentic** keeps the BF16's own answers: 98.5% of them and 99.5% of the decisive ones on every pass, mean option KL ≤ 0.003 (p95 ≤ 0.015), dev KLD ≤ 0.015, Brier and AUROC within 0.005.
+- **⭐ robust** keeps its quality: 97% of the answers and 99% of the decisive ones, accuracy within 1.5 pt and Brier within 0.015 over the arena's questions, AUROC within 0.015, option-KL p95 ≤ 0.045, dev KLD ≤ 0.05.
+
+Each share is read within one standard error (over 1,000 questions, 98.5% reads down to 98.1%: the level of a Q8_0). From the heaviest rung down, each star is the last rung before the first that misses a bar ([DOCUMENTATION.md](DOCUMENTATION.md) §5.8).
+
+| Model | Decision type | Inputs | Context | JevBench | typed-decisions | JevOCRBench (acc · AUROC) | ⭐⭐ | MiB | ⭐ | MiB | p50 at ⭐ |
+| :--- | :--- | :--- | ---: | ---: | ---: | :--- | :--- | ---: | :--- | ---: | ---: |
+| d3-mini | `vllm-d3` | text · images | 262,144 | 81.4% | 72.3% | 64.0% · 0.869 | Precision-42pc | 3910 | Compact-33pc | 3120 | 125 ms |
+| GLiDE-2B | `granite-switch` | text | 262,144 | 85.3% | 68.4% | — | Quality-36pc | 1672 | Mini-30pc | 1410 | 58 ms |
+| MiniCPM-OCR-Jev | `openbmb-minicpm-ocr-jev` | OCR verification | 32,768 per question | — | — | 85.7% · 0.942 | Mini-30pc | 1111 | Femto-21pc | 804 | 179 ms |
+| d1-2B | `lfm3-d1` | text · images | 128,000 | 76.6% | 60.1% | 72.3% · 0.788 | Fidelity-48pc | 1594 | Compact-33pc | 1116 | 46 ms |
+| d1-Omni-2B | `lfm3-d1-omni` | text · images · audio | 128,000 | 74.9% | 61.1% | 53.0% · 0.762 (guessing) | Fidelity-48pc | 1591 | Precision-42pc | 1396 | 51 ms |
+| GLiDE-0.8B | `granite-switch` | text | 262,144 | 85.3% | 61.9% | — | Precision-42pc | 812 | Mini-30pc | 596 | 42 ms |
+
+BF16 accuracy per task set: capability compares across models on one task set; a quant's own accuracy moves with the flips of near-tied questions and reads as noise, its fidelity columns read the quant. Latency is the median request with one question, two slots, on an RTX 4060 8 GB (the OCR verifier: one question at a time, on JevOCRBench). A decider answers with probabilities only: transcription and description are a language model's work (LFM3-Omni-2B, OvisOCR3).
+
+**Columns:** acc · same = accuracy on the task set · the answers identical to the BF16's, over every task · decisive = the lowest share of decisive answers kept over the passes that set the stars · opt KL = the highest mean KL(BF16 ‖ file) between the option distributions over those passes · p50 = median latency of a JevBench request (JevOCRBench for the OCR verifier). Each model's full report, per pass with flips and calibration, is `bench-outputs/decision-fidelity/<model>.md`.
+
+---
+
+### D1. [vllm-sr/d3-mini](https://huggingface.co/vllm-sr/d3-mini) — Qwen3.5 GDN hybrid (4B) · decision type `vllm-d3` · text and images
+*BF16 9,247 MiB · context 262,144 · the whole prompt read in one batch · vision projector quantized as Paretrix-Balanced (644 → 374 MiB).*
+
+| Model | MiB | JevBench acc · same | typed acc · same | JevOCRBench acc · AUROC · same | decisive | opt KL | p50 ms |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| BF16 (reference) | 9247 | 81.4 · ref | 72.3 · ref | 64.0 · 0.869 · ref |  |  | 1607 |
+| Q8_0 (stock) | 4919 | 81.8 · 99.6 | 72.4 · 98.6 | 63.3 · 0.870 · 98.7 | 100.0 | 0.0003 | 235 |
+| **Fidelity-48pc** | 4444 | 82.3 · 99.1 | 72.3 · 98.7 | 63.7 · 0.868 · 99.0 | 100.0 | 0.0004 | 109 |
+| **Precision-42pc** ⭐⭐ | 3910 | 82.3 · 99.1 | 72.0 · 98.7 | 64.7 · 0.869 · 99.3 | 100.0 | 0.0006 | 129 |
+| Q6_K-imx (stock) | 3801 | 81.4 · 99.1 | 72.0 · 98.7 | 64.0 · 0.871 · 99.3 | 100.0 | 0.0008 | 125 |
+| **Quality-36pc** | 3383 | 81.0 · 98.3 | 72.0 · 98.0 | 63.3 · 0.868 · 98.7 | 100.0 | 0.0019 | 120 |
+| Q5_K_M-imx (stock) | 3365 | 80.1 · 98.7 | 72.6 · 97.3 | 63.3 · 0.868 · 99.3 | 100.0 | 0.0017 | 115 |
+| **Compact-33pc** ⭐ | 3120 | 80.5 · 98.7 | 71.9 · 97.7 | 63.3 · 0.870 · 99.3 | 100.0 | 0.0018 | 125 |
+| **Mini-30pc** | 2856 | 81.0 · 98.3 | 71.3 · 95.5 | 63.7 · 0.867 · 98.3 | 99.7 | 0.0052 | 110 |
+| IQ4_XS-imx (stock) | 2757 | 81.8 · 97.8 | 72.7 · 94.9 | 63.3 · 0.873 · 97.3 | 99.6 | 0.0075 | 105 |
+| **Nano-27pc** | 2593 | 81.8 · 97.8 | 72.8 · 94.1 | 65.0 · 0.863 · 97.7 | 99.2 | 0.0093 | 110 |
+| IQ3_M-imx (stock) | 2355 | 80.5 · 94.8 | 71.8 · 90.9 | 64.3 · 0.872 · 95.0 | 98.1 | 0.0241 | 116 |
+| **Pico-24pc** | 2329 | 81.8 · 96.1 | 73.5 · 94.6 | 63.3 · 0.864 · 96.7 | 98.9 | 0.0100 | 107 |
+| **Femto-21pc** | 2062 | 78.8 · 94.8 | 73.3 · 93.0 | 63.3 · 0.846 · 94.7 | 97.8 | 0.0180 | 108 |
+
+*⭐⭐ Precision-42pc (3910 MiB, ×2.4 smaller than BF16): Quality-36pc stops at 98.0% same answers on typed-decisions. ⭐ Compact-33pc (3120 MiB, ×3.0): Mini-30pc stops at 95.5% same answers on typed-decisions.*
+
+---
+
+### D2. [fastino/GLiDE-2B](https://huggingface.co/fastino/GLiDE-2B) — Qwen3.5 GDN hybrid (2B) · decision type `granite-switch` · text
+*BF16 4,571 MiB · context 262,144 · converted through 01's quick-think readout (its `decision_config.json`: codes read after «Answer: (», bidirectional full attention) · [Fastino Community License](https://huggingface.co/fastino/GLiDE-2B).*
+
+| Model | MiB | JevBench acc · same | typed acc · same | decisive | opt KL | p50 ms |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| BF16 (reference) | 4571 | 85.3 · ref | 68.4 · ref |  |  | 68 |
+| Q8_0 (stock) | 2434 | 84.8 · 99.6 | 68.1 · 99.4 | 100.0 | 0.0002 | 60 |
+| **Fidelity-48pc** | 2199 | 85.3 · 99.6 | 68.2 · 99.5 | 100.0 | 0.0002 | 58 |
+| **Precision-42pc** | 1931 | 84.8 · 99.6 | 68.6 · 98.7 | 100.0 | 0.0007 | 61 |
+| Q6_K-imx (stock) | 1882 | 85.3 · 98.7 | 68.5 · 98.5 | 100.0 | 0.0009 | 63 |
+| Q5_K_M-imx (stock) | 1684 | 84.8 · 98.3 | 68.5 · 97.7 | 100.0 | 0.0019 | 62 |
+| **Quality-36pc** ⭐⭐ | 1672 | 84.8 · 99.6 | 68.4 · 98.3 | 100.0 | 0.0012 | 62 |
+| **Compact-33pc** | 1541 | 84.4 · 99.1 | 68.5 · 98.0 | 100.0 | 0.0015 | 62 |
+| **Mini-30pc** ⭐ | 1410 | 84.8 · 97.8 | 68.0 · 98.5 | 100.0 | 0.0019 | 58 |
+| IQ4_XS-imx (stock) | 1410 | 84.8 · 97.8 | 68.7 · 94.3 | 99.3 | 0.0103 | 56 |
+| **Nano-27pc** | 1280 | 84.4 · 98.3 | 67.5 · 95.1 | 99.5 | 0.0064 | 59 |
+| IQ3_M-imx (stock) | 1228 | 84.8 · 94.4 | 68.2 · 90.1 | 95.5 | 0.0326 | 62 |
+| **Pico-24pc** | 1151 | 85.3 · 97.4 | 68.5 · 94.6 | 99.5 | 0.0079 | 59 |
+| **Femto-21pc** | 1020 | 85.3 · 95.7 | 67.5 · 89.2 | 95.7 | 0.0275 | 57 |
+
+*⭐⭐ Quality-36pc (1672 MiB, ×2.7 smaller than BF16): Compact-33pc stops at 97.5% same answers on the dev set, 98.0% same answers on typed-decisions. ⭐ Mini-30pc (1410 MiB, ×3.2): Nano-27pc stops at 95.1% same answers on typed-decisions.*
+
+---
+
+### D3. [openbmb/MiniCPM-OCR-Jev](https://huggingface.co/openbmb/MiniCPM-OCR-Jev) — qwen35 GDN hybrid · decision type `openbmb-minicpm-ocr-jev` · OCR verification
+*BF16 3,601 MiB · one 32,768-token window per question, one question at a time · converted through 01's alias (its `Qwen3_5ForConditionalGeneration` with a `score.weight` head → llama.cpp's `MiniCPMOCRForSequenceClassification`) · vision projector quantized as Paretrix-Balanced (640 → 370 MiB).*
+
+| Model | MiB | JevOCRBench acc · AUROC · same | decisive | opt KL | p50 ms |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| BF16 (reference) | 3601 | 85.7 · 0.942 · ref |  |  | 1004 |
+| Q8_0 (stock) | 1919 | 86.0 · 0.941 · 98.3 | 100.0 | 0.0006 | 171 |
+| **Fidelity-48pc** | 1737 | 85.7 · 0.941 · 99.3 | 100.0 | 0.0006 | 189 |
+| **Precision-42pc** | 1521 | 86.3 · 0.942 · 98.7 | 100.0 | 0.0008 | 183 |
+| Q6_K-imx (stock) | 1484 | 86.3 · 0.941 · 98.7 | 100.0 | 0.0009 | 187 |
+| Q5_K_M-imx (stock) | 1351 | 86.0 · 0.940 · 98.3 | 100.0 | 0.0011 | 180 |
+| **Quality-36pc** | 1317 | 86.3 · 0.940 · 98.7 | 100.0 | 0.0007 | 188 |
+| **Compact-33pc** | 1214 | 86.7 · 0.941 · 99.0 | 100.0 | 0.0009 | 186 |
+| IQ4_XS-imx (stock) | 1152 | 86.3 · 0.942 · 96.7 | 100.0 | 0.0022 | 177 |
+| **Mini-30pc** ⭐⭐ | 1111 | 86.3 · 0.942 · 98.7 | 100.0 | 0.0015 | 184 |
+| IQ3_M-imx (stock) | 1020 | 84.7 · 0.940 · 96.3 | 98.6 | 0.0081 | 176 |
+| **Nano-27pc** | 1010 | 86.0 · 0.941 · 97.7 | 100.0 | 0.0020 | 180 |
+| **Pico-24pc** | 907 | 85.7 · 0.938 · 97.3 | 99.6 | 0.0029 | 169 |
+| **Femto-21pc** ⭐ | 804 | 85.3 · 0.941 · 96.3 | 99.3 | 0.0070 | 179 |
+
+*⭐⭐ Mini-30pc (1111 MiB, ×3.2 smaller than BF16): Nano-27pc stops at 97.7% same answers on JevOCRBench. ⭐ Femto-21pc (804 MiB, ×4.5): every rung clears it, down to the lightest. The specialist of the catalogue: AUROC 0.94 where the generalists read 0.79–0.87.*
+
+---
+
+### D4. [LiquidAI/d1-2B](https://huggingface.co/LiquidAI/d1-2B) — LFM3 short-conv + attention hybrid, bidirectional · decision type `lfm3-d1` · text and images
+*BF16 3,306 MiB · context 128,000 · the whole prompt read in one batch · vision projector quantized as Paretrix-Balanced (361 → 234 MiB).*
+
+| Model | MiB | JevBench acc · same | typed acc · same | JevOCRBench acc · AUROC · same | decisive | opt KL | p50 ms |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| BF16 (reference) | 3306 | 76.6 · ref | 60.1 · ref | 72.3 · 0.788 · ref |  |  | 66 |
+| Q8_0 (stock) | 1761 | 76.6 · 99.6 | 60.0 · 98.9 | 73.0 · 0.790 · 99.3 | 100.0 | 0.0002 | 44 |
+| **Fidelity-48pc** ⭐⭐ | 1594 | 76.6 · 99.6 | 60.9 · 98.2 | 73.0 · 0.790 · 98.7 | 100.0 | 0.0003 | 48 |
+| **Precision-42pc** | 1395 | 76.2 · 99.1 | 61.1 · 97.7 | 72.3 · 0.792 · 96.7 | 100.0 | 0.0006 | 47 |
+| Q6_K-imx (stock) | 1362 | 76.6 · 99.1 | 61.2 · 97.0 | 73.3 · 0.793 · 98.3 | 100.0 | 0.0009 | 49 |
+| **Quality-36pc** | 1209 | 77.1 · 99.6 | 60.3 · 96.7 | 72.3 · 0.796 · 96.7 | 100.0 | 0.0017 | 50 |
+| Q5_K_M-imx (stock) | 1200 | 77.5 · 97.8 | 60.4 · 96.1 | 72.7 · 0.798 · 97.7 | 99.5 | 0.0022 | 48 |
+| **Compact-33pc** ⭐ | 1116 | 77.5 · 97.4 | 60.1 · 97.2 | 73.3 · 0.793 · 98.3 | 99.8 | 0.0019 | 46 |
+| **Mini-30pc** | 1022 | 77.9 · 95.7 | 59.5 · 94.0 | 72.3 · 0.805 · 93.3 | 100.0 | 0.0046 | 46 |
+| IQ4_XS-imx (stock) | 957 | 77.1 · 93.5 | 61.3 · 90.1 | 71.0 · 0.780 · 92.0 | 98.5 | 0.0099 | 43 |
+| **Nano-27pc** | 927 | 77.9 · 94.4 | 60.3 · 91.2 | 71.0 · 0.785 · 93.3 | 98.0 | 0.0080 | 46 |
+| **Pico-24pc** | 833 | 77.9 · 93.5 | 61.3 · 91.1 | 69.0 · 0.766 · 92.0 | 97.5 | 0.0120 | 46 |
+| IQ3_M-imx (stock) | 829 | 77.1 · 93.9 | 60.3 · 85.1 | 67.3 · 0.742 · 85.0 | 96.9 | 0.0265 | 47 |
+| **Femto-21pc** | 738 | 76.6 · 91.8 | 62.5 · 86.4 | 69.0 · 0.760 · 84.7 | 96.0 | 0.0252 | 48 |
+
+*⭐⭐ Fidelity-48pc (1594 MiB, ×2.1 smaller than BF16): Precision-42pc stops at 96.7% same answers on JevOCRBench, 97.7% same answers on typed-decisions. ⭐ Compact-33pc (1116 MiB, ×3.0): Mini-30pc stops at 95.7% same answers on JevBench, 93.3% same answers on JevOCRBench, 94.0% same answers on typed-decisions.*
+
+---
+
+### D5. [LiquidAI/d1-Omni-2B](https://huggingface.co/LiquidAI/d1-Omni-2B) — LFM3 short-conv + attention hybrid, bidirectional · decision type `lfm3-d1-omni` · text, images and audio
+*BF16 3,306 MiB · context 128,000 · the whole prompt read in one batch · omni projector (vision + audio) quantized as Paretrix-Balanced (582 → 351 MiB).*
+
+| Model | MiB | JevBench acc · same | typed acc · same | JevOCRBench acc · AUROC · same (guessing) | decisive | opt KL | p50 ms |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| BF16 (reference) | 3306 | 74.9 · ref | 61.1 · ref | 53.0 · 0.762 · ref |  |  | 66 |
+| Q8_0 (stock) | 1761 | 74.9 · 99.6 | 61.0 · 99.3 | 52.7 · 0.760 · 99.7 | 100.0 | 0.0003 | 45 |
+| **Fidelity-48pc** ⭐⭐ | 1591 | 75.3 · 98.7 | 60.8 · 98.2 | 53.3 · 0.758 · 99.7 | 100.0 | 0.0004 | 47 |
+| **Precision-42pc** ⭐ | 1396 | 75.8 · 98.3 | 60.7 · 98.0 | 52.3 · 0.760 · 99.3 | 100.0 | 0.0005 | 51 |
+| Q6_K-imx (stock) | 1362 | 75.3 · 99.6 | 60.6 · 98.3 | 53.0 · 0.759 · 99.3 | 100.0 | 0.0007 | 48 |
+| **Quality-36pc** | 1209 | 74.5 · 97.4 | 60.3 · 96.2 | 52.3 · 0.764 · 98.7 | 100.0 | 0.0026 | 48 |
+| Q5_K_M-imx (stock) | 1200 | 76.2 · 96.1 | 61.2 · 96.5 | 53.7 · 0.769 · 98.7 | 100.0 | 0.0023 | 48 |
+| **Compact-33pc** | 1114 | 76.2 · 96.5 | 61.0 · 95.6 | 53.3 · 0.769 · 97.7 | 100.0 | 0.0033 | 47 |
+| **Mini-30pc** | 1021 | 76.6 · 97.0 | 60.8 · 94.1 | 53.7 · 0.759 · 98.0 | 99.9 | 0.0073 | 45 |
+| IQ4_XS-imx (stock) | 957 | 74.5 · 92.6 | 61.9 · 92.2 | 52.0 · 0.769 · 95.7 | 97.9 | 0.0130 | 44 |
+| **Nano-27pc** | 927 | 75.8 · 95.7 | 61.6 · 93.5 | 56.7 · 0.758 · 94.3 | 99.6 | 0.0112 | 44 |
+| **Pico-24pc** | 833 | 76.6 · 93.9 | 61.1 · 90.4 | 51.0 · 0.757 · 96.7 | 98.7 | 0.0184 | 47 |
+| IQ3_M-imx (stock) | 829 | 75.8 · 93.5 | 59.6 · 87.3 | 52.7 · 0.717 · 95.0 | 97.7 | 0.0318 | 48 |
+| **Femto-21pc** | 738 | 75.8 · 93.1 | 60.0 · 89.0 | 55.0 · 0.764 · 94.7 | 97.4 | 0.0305 | 46 |
+
+*⭐⭐ Fidelity-48pc (1591 MiB, ×2.1 smaller than BF16): Precision-42pc stops at 98.0% same answers on typed-decisions. ⭐ Precision-42pc (1396 MiB, ×2.4): Quality-36pc stops at 96.2% same answers on typed-decisions. On JevOCRBench the BF16 answers at chance level (53.0% for 50%, AUROC 0.762), so that pass sets no star. The audio encoder is quantized with the vision one and is not measured by the suite.*
+
+---
+
+### D6. [fastino/GLiDE-0.8B](https://huggingface.co/fastino/GLiDE-0.8B) — Qwen3.5 GDN hybrid (0.8B) · decision type `granite-switch` · text
+*BF16 1,932 MiB · context 262,144 · converted through 01's quick-think readout · [Fastino Community License](https://huggingface.co/fastino/GLiDE-0.8B).*
+
+| Model | MiB | JevBench acc · same | typed acc · same | decisive | opt KL | p50 ms |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| BF16 (reference) | 1932 | 85.3 · ref | 61.9 · ref |  |  | 47 |
+| Q8_0 (stock) | 1032 | 84.8 · 98.7 | 61.6 · 98.9 | 100.0 | 0.0006 | 40 |
+| **Fidelity-48pc** | 936 | 85.3 · 99.1 | 61.4 · 98.6 | 100.0 | 0.0007 | 40 |
+| **Precision-42pc** ⭐⭐ | 812 | 83.1 · 97.8 | 61.6 · 98.2 | 100.0 | 0.0012 | 39 |
+| Q6_K-imx (stock) | 800 | 84.4 · 98.3 | 61.1 · 97.5 | 100.0 | 0.0025 | 39 |
+| Q5_K_M-imx (stock) | 721 | 84.0 · 95.2 | 61.8 · 95.8 | 99.0 | 0.0080 | 41 |
+| **Quality-36pc** | 706 | 84.8 · 97.0 | 61.7 · 97.4 | 100.0 | 0.0025 | 41 |
+| **Compact-33pc** | 651 | 85.3 · 99.1 | 61.7 · 96.7 | 100.0 | 0.0034 | 43 |
+| IQ4_XS-imx (stock) | 615 | 85.7 · 94.4 | 62.2 · 89.6 | 96.0 | 0.0259 | 39 |
+| **Mini-30pc** ⭐ | 596 | 84.0 · 97.4 | 61.1 · 96.6 | 100.0 | 0.0048 | 42 |
+| IQ3_M-imx (stock) | 542 | 82.3 · 90.0 | 61.3 · 84.3 | 92.4 | 0.0680 | 42 |
+| **Nano-27pc** | 541 | 82.3 · 94.4 | 61.8 · 94.5 | 98.5 | 0.0101 | 40 |
+| **Pico-24pc** | 486 | 82.7 · 92.6 | 61.5 · 91.5 | 98.0 | 0.0250 | 41 |
+| **Femto-21pc** | 431 | 82.3 · 90.5 | 61.6 · 88.3 | 95.4 | 0.0423 | 41 |
+
+*⭐⭐ Precision-42pc (812 MiB, ×2.4 smaller than BF16): Quality-36pc stops at 97.0% same answers on JevBench, 97.4% same answers on typed-decisions. ⭐ Mini-30pc (596 MiB, ×3.2): Nano-27pc stops at dev KLD 0.0644, 94.4% same answers on JevBench, 94.5% same answers on typed-decisions.*
+
+---
+
+## ⚡ Speculative decoding: MTP · DSpark · DFlash
+
+Paretrix quantizes speculative modules imatrix-free (`Paretrix-modules.py`). A draft's input is the parent's hidden state, the MTP head rides the trunk's activations, and the vision tower consumes raw pixels, so none of them exposes a corpus entry point. Speculative verification bounds draft damage to the **acceptance rate** and leaves output fidelity intact. **The `Paretrix-Balanced` quality matches the performance of the BF16 draft, and edges slightly ahead of it.**
+
+| Module | Role | Palette | Naming |
+| :--- | :--- | :--- | :--- |
+| **MTP** | Multi-token prediction fusion head (extracted by 01) | Role floors + K-quants | `mtp-Paretrix-<Profile>.gguf` |
+| **DSpark** | Block-diffusion speculative draft (Markov + confidence heads) | Role floors + K-quants | `dspark-Paretrix-<Profile>.gguf` · rebuilt by 16: `draft-<tag>/dspark-<tag>-Paretrix-Balanced.gguf` |
+| **DFlash** | Third-party block-diffusion draft | Role floors + K-quants | `dflash-Paretrix-<Profile>.gguf` |
+| **MMProj** | Vision and audio projector (`tools/mtmd`) | Profile grid per encoder; critical tensors, position tables, convolution kernels and every tensor the runtime reads outside a matrix product pinned F32 | `mmproj-Paretrix-<Profile>.gguf` |
+
+```bash
+# Acceptance battery (llama-server A/B, 16K context prefill, q8_0/q5_1 KV salvos, chat template auto-detected)
+# Acceptance belongs to the (draft, target) pair: compare at matched --ngl and KV type
+python 13_draft-acceptance-sweep.py <working-folder>
+python 13_draft-acceptance-sweep.py model.gguf draft.gguf --n-max 3,7,15
+# An MTP head: fused into mtp/ (kept), then swept against the plain rung
+python 13_draft-acceptance-sweep.py model-Paretrix-Nano-27pc.gguf --mtp mtp-Paretrix-Balanced.gguf
+
+# Fuse model + modules into one deployment GGUF
+python 14_gguf-module-fusion.py fused.gguf model-BF16.gguf mmproj-BF16.gguf
+
+# Graft the MTP head onto every Paretrix rung → Paretrix/mtp/model-mtp-Paretrix-<Tier>-<XX>pc.gguf
+python 14_gguf-module-fusion.py MyModel/Paretrix mtp-Paretrix-Balanced.gguf
+```
+
+### 🧬 DSpark drafts rebuilt — `16_dspark-generator.py`
+
+An official DSpark draft re-reads the target's whole vocab head on every draft pass. **16** gives it a `d2t` readout of its own, the 32,768 tokens the target actually generates (99.45% of them), with no training and the same logits on those tokens (`draft-32K`); or prunes it, keeps that readout and trains it (`draft-lite`, `--lite`); or trains a Lite draft from the target's own layers when no official draft exists (home mode). `--32k` (the default) to `--8k` set the readout: on an agent's long contexts, 32K holds the balance. Every draft is quantized by `Paretrix-modules.py` (Balanced), measured by 13 at each `n_max`, and shipped in its own folder with the `llama-server` flags of the fastest. The official draft can be given as its HF folder: 16 converts it first.
+
+| Target (its 3.2.0 ⭐ rung) | Draft | Module | KV q8_0 | KV q5_1 |
+| :--- | :--- | ---: | ---: | ---: |
+| Spark-X2.6-4B Quality-36pc | official draft | 415 MiB | 106.3 t/s · ×1.92 | 98.6 t/s · ×2.30 |
+| Spark-X2.6-4B Quality-36pc | **`draft-32K`** · official layers + own readout | 453 MiB | **112.7 t/s · ×2.02** | **106.1 t/s · ×2.46** |
+| Spark-X2.6-4B Quality-36pc | `draft-lite` · official pruned and trained | 209 MiB | 98.7 t/s · ×1.78 | 98.2 t/s · ×2.30 |
+| Spark-X2.6-1.7B Precision-42pc | official draft | 232 MiB | 147.3 t/s · ×1.42 | 143.0 t/s · ×1.62 |
+| Spark-X2.6-1.7B Precision-42pc | **`draft-32K`** · official layers + own readout | 259 MiB | **162.3 t/s · ×1.54** | **162.2 t/s · ×1.85** |
+| Spark-X2.6-1.7B Precision-42pc | `draft-lite` · official pruned and trained | 143 MiB | 161.3 t/s · ×1.56 | 155.2 t/s · ×1.77 |
+
+*Every draft quantized Paretrix-Balanced, draft KV q8_0; 13 on build 12283 with a 16,000-token prefix (`-c 16384`), the chat template on every probe, n_max 5, RTX 4060 8 GB; each speedup against the target alone at the same KV type. The official draft and `draft-32K` accept the same drafted tokens on the 4B (207 of 359 at KV q8_0): the 32K readout gains draft speed alone. The q5_1 KV slows the target alone more than the pair, so its speedups read higher while the fastest decode stays at q8_0. A closer target accepts more: the 4B's official draft accepts 57.7% of its drafted tokens on Quality-36pc against 42.9% on Compact-33pc.*
+
+```bash
+python 16_dspark-generator.py MyModel/Paretrix/model-Paretrix-Precision-42pc.gguf MyModel-DSpark     # convert
+python 16_dspark-generator.py MyModel/Paretrix/model-Paretrix-Precision-42pc.gguf official.gguf --lite  # prune and train
+python 16_dspark-generator.py MyModel/Paretrix/model-Paretrix-Precision-42pc.gguf                    # home mode
+```
+
+---
+
+## 🤖 Sub-agent profile — `15_subagent-profile-bench.py`
+
+**15** judges a GGUF as the sub-agent a larger hosted model delegates to: finding a constant in a full window, abstaining on names that exist nowhere, mapping callers, citing lines, copying a block verbatim, predicting programs and shell one-liners, computing, converting formats, reading images. Every answer is scored by code (AST sets, exact keys, executed programs; no judge model), and a registry row per configuration opens roles (`scout`, `trusted`, `cartographer`, `extractor`, `documentalist`…). The arms compare the target alone, with its MTP head, or with a draft found beside it or in its `draft-*/` folders.
+
+The model loads once, with the largest of three nested sets of the suite's own files that its window and the machine hold: **128K**, **192K** or **256K** tokens. Every file question stands behind the same prefill (each file under its bytes, lines, characters and tokens, every line behind its number, field logs between the files that fill the window), so the server computes it once. The exercises of a smaller set are asked unchanged under a larger one: a 128K model and a 256K model compare on the 128K exercises. The exercises without a file follow on the same server, and the vision ones reload at 32K with the projector. The bench is yours to run on the models you consider: the suite publishes its protocol, and the profiles stay with you.
+
+```bash
+python 15_subagent-profile-bench.py verify                    # offline integrity of the answer keys, no model
+python 15_subagent-profile-bench.py MyModel/Paretrix/model-Paretrix-Precision-42pc.gguf
+python 15_subagent-profile-bench.py                           # registry: configurations, matrix, roles (summary.md)
+```
+
+---
+
+## ⚡ Quick start
+
+```bash
+# One command: convert → imatrix → stock line → the Paretrix ladder → fold
+python 00_Paretrix-pipeline.py ./MyModel
+
+# The same from Hugging Face: downloads into ./LiquidAI_LFM3-VL-2B, then runs
+python 00_Paretrix-pipeline.py --hf LiquidAI/LFM3-VL-2B
+
+# Or step by step
+python 01_SAFETENSORS-to-BF16-GGUF.py ./MyModel  # → Paretrix/model-BF16.gguf
+python 02_BF16-GGUF-to-Q8-imatrix.py             # → model-Q8_0.gguf + imatrix.gguf
+python 03_BF16-GGUF-to-Paretrix.py ./MyModel     # → stock line + every rung planned and dueled
+
+# Selected rungs, plans only
+python 03_BF16-GGUF-to-Paretrix.py ./MyModel --tier nano,mini --dry-run
+
+# Also the comparison classics Q5_K_M-imx and IQ3_M-imx for 11 (the bases Q6_K-imx and IQ4_XS-imx are always built)
+python 00_Paretrix-pipeline.py ./MyModel --all-classics
+
+# A ladder from an earlier engine, made anew: this engine's champions take every rung, the former ones leave
+python 00_Paretrix-pipeline.py ./MyModel --renew --all-classics
+
+# Sweep every product at the verdict regime
+python 11_perplexity-test.py
+
+# A DSpark draft for the model (16), its acceptance (13), its sub-agent profile (15)
+python 16_dspark-generator.py MyModel/Paretrix/model-Paretrix-Precision-42pc.gguf MyModel-DSpark
+python 15_subagent-profile-bench.py MyModel/Paretrix/model-Paretrix-Precision-42pc.gguf
+
+# A decision model: its quants on the public benchmarks (12, step 12 of 00), the stars of every finished ladder
+python 12_decision-fidelity.py arena MyJudge/Paretrix
+python Paretrix.py star MyModel/Paretrix MyJudge/Paretrix --write
+
+# What the suite knows about a model · its champions against their plans
+python Paretrix.py show ./MyModel
+python Paretrix.py verify ./MyModel
+
+# Fold every model cache into arch-paretrix (the ladder does it at its close)
+python Paretrix.py fold
+
+# What a finished run leaves behind (list; --run removes; --publish adds the harness caches before a share)
+python Paretrix.py tidy ./MyModel --publish
+
+# GGUF metadata that holds an absolute path (list; --write rewrites it to the file name)
+python Paretrix.py scrub
+```
+
+**Working-root convention.** A model folder holds its HF repo (safetensors + sidecars) plus a `Paretrix/` subfolder carrying every product: BF16/Q8/imatrix GGUFs, the stock line, champions, modules, and `model-paretrix.json`. Every script finds the llama.cpp binaries in `llama-cpp/build/bin/Release` first, then at the root of `llama-cpp/` (`LLAMA_CPP_DIR` and `LLAMA_<NAME>_PATH` override both). A model that needs a patched llama.cpp (Unlimited-OCR-2) gets a route tree of its own: 01 checks it out and converts with it, the first step that needs its binaries builds it, and every script run on that working root uses it ([DOCUMENTATION.md](DOCUMENTATION.md) §3.2).
+
+**The llama.cpp build.** The suite reads the llama.cpp build in `llama-cpp/`: its binaries in `build/bin/Release`, its converter, gguf-py and `tools/mtmd` beside them. The build is yours: an official release, or one you patch for a model the release does not run yet (the DSpark drafts need XHToken's Spark-X2.6 graph, PR #31372, until it lands upstream). Every measurement records its build (`build 12283 · commit e83708a4a`), and a new build measures again ([DOCUMENTATION.md](DOCUMENTATION.md) §3.1).
+
+```
+<model folder>/
+├─ model-00001-of-00002.safetensors · config.json · tokenizer.json …
+└─ Paretrix/
+   ├─ model-BF16.gguf · model-Q8_0.gguf · imatrix.gguf · model-<Q6_K|IQ4_XS>-imx.gguf (+ Q5_K_M, IQ3_M with --all-classics)
+   ├─ model-Paretrix-<Tier>-<XX>pc.gguf (+ .provenance.json) · mtp/mmproj/dspark products
+   ├─ draft-official/ · draft-32K/ · draft-lite/   (16: official BF16 drafts and the rebuilt DSpark drafts)
+   ├─ model-paretrix.json       (matrices, plans, laws, champions: the file to share)
+   ├─ mtp/model-mtp-Paretrix-<Tier>-<XX>pc.gguf   (14 graft: the rung + its MTP head)
+   ├─ decision-corpus.txt (+ .json)   (02 · 12: the calibration prompts of a decision model)
+   ├─ decision-dev.json · decision-dev/ · decision-ref.json · decision-eval-cache.json · decision-cells.json   (12: dev set, BF16 answers, measurements)
+   └─ _transient/ · _logs/ · kld-bf16-ctx<N>.dat · eval-cache.json   (harness caches; tidy --publish)
+```
+
+Beside the model folders, the suite root keeps what every model shares: `datasets/` (the corpora), `arch-paretrix/` (THE MATRIX), `jevbench/` (JevBench, typed-decisions and JevOCRBench, fetched by 12 on first use) and `bench-outputs/`, one folder per benchmarker (`decision-fidelity/`, `draft-acceptance-sweep/`, `subagent-profile-bench/`): its CSV registry, one report per model (`<model>.md`, the latest results in the tables of this README, ⭐ on the recommended rung), the runs of each model in `<model>/`, and `summary.md`, which the benchmarker writes when it runs without arguments. A file whose name starts with `_` is a temporary: removed after use, a leftover of an interrupted run.
+
+Full operational detail: **[DOCUMENTATION.md](DOCUMENTATION.md)**.
+
+---
+
+## 📜 Citation & Credits
+
+- **Paretrix Quantization Suite**: measured per-class matrices, an exact multiple-choice knapsack under a fitted composition law, duel-gated adoption, and a cross-architecture knowledge base (THE MATRIX).
+- **llama.cpp** by Georgi Gerganov & ggml contributors: GGUF/GGML runtime, `llama-imatrix`, `llama-quantize`, `llama-perplexity`, and `llama-server`.
+- **GSQ / RCO ([IST-DASLab](https://github.com/IST-DASLab))**: [GSQ: Gumbel-STE quantization (arXiv:2604.18556)](https://arxiv.org/abs/2604.18556) · [RCO: relaxed knapsack allocation (arXiv:2605.00649)](https://arxiv.org/abs/2605.00649). The exact-budget allocation builds on these lines, adapted to measured cells.
+- **wepiqx ASHQ1**: priority-queue knapsack formulation, tied-group activation hashing, and MSE scheduling.
+- **Empero AI**: GDN state preservation (`ssm_alpha`/`ssm_beta` at Q8_0).
+- **XHToken**: the [Spark-X2.6](https://huggingface.co/XHToken/Spark-X2.6-4B) models, their official DSpark drafts ([4B](https://huggingface.co/XHToken/Spark-X2.6-4B-DSpark-GGUF) · [1.7B](https://huggingface.co/XHToken/Spark-X2.6-1.7B-DSpark-GGUF)), the layers that `16_dspark-generator.py` converts and prunes, and the [llama.cpp fork](https://github.com/XHToken/llama.cpp) with Spark2.5 and DSpark support (the `dflash` graph and `draft-dspark` speculation, merged here onto [llama.cpp b12020](https://github.com/ggml-org/llama.cpp/releases/tag/b12020)), whose runtime contract 16 reproduces literally.
+- **rasyosef**: [train-dspark-draft-models](https://github.com/rasyosef/train-dspark-draft-models) and [K2-Horizon-3.7B-DSpark](https://huggingface.co/rasyosef/K2-Horizon-3.7B-DSpark), a DSpark draft trained for a model of its own: the lead that the trained drafts of 16 (lite and home modes) follow.
+- **RX5950XT**: [Unlimited-OCR-2-GGUF](https://huggingface.co/RX5950XT/Unlimited-OCR-2-GGUF) and its `unlimited-ocr2` llama.cpp patch on b11913 (DASH routed attention, page-2D RoPE), which 01 applies to the route tree of baidu/Unlimited-OCR-2.
+- **Nanbeige**: [Nanbeige4.2-3B-DSpark](https://huggingface.co/Nanbeige/Nanbeige4.2-3B-DSpark), the q/k-norm SiLU layout of the dflash drafts and the HF-folder form that 16 converts.
+- **mlabonne**: [open-perfectblend](https://huggingface.co/datasets/mlabonne/open-perfectblend), the prompt mix behind the on-policy trajectories of 16.
+- **Decision models**: TypeSafe's System One API and the `/v1/systemone` endpoint of [llama.cpp](https://github.com/ggml-org/llama.cpp) (decision types and their converters); [JevBench](https://github.com/fstandhartinger/jevbench), [LocalLLaMA/typed-decisions](https://huggingface.co/datasets/LocalLLaMA/typed-decisions) (Apache-2.0) and [openbmb/JevOCRBench](https://huggingface.co/datasets/openbmb/JevOCRBench), the task sets of 12's arena; the deciders of the catalogue by [vllm-sr](https://huggingface.co/vllm-sr/d3-mini) (d3-mini, Apache-2.0), [Fastino](https://huggingface.co/fastino/GLiDE-2B), [LiquidAI](https://huggingface.co/LiquidAI/d1-2B) and [OpenBMB](https://huggingface.co/openbmb/MiniCPM-OCR-Jev); the protocols the adapters of 01 reproduce: JuneoAI's Laplace helper, agentscope's FlexDM layout (Piccolo) and inclusionAI's soft-choice render (SingVL).
+- **Fastino**: the [GLiDE](https://huggingface.co/fastino/GLiDE-2B) deciders ([0.8B](https://huggingface.co/fastino/GLiDE-0.8B) · [2B](https://huggingface.co/fastino/GLiDE-2B)) and their quick-think readout, under the Fastino Community License (built on Qwen3.5, Apache-2.0): the quantized files ship with both licenses and the notice, and the commercial terms («Built with Fastino GLiDE», a separate agreement above a revenue threshold) are the license's own.
+- **LiquidAI**: the [LFM3](https://huggingface.co/LiquidAI/LFM3-1.7B) family (text, [VL](https://huggingface.co/LiquidAI/LFM3-VL-2B), [Omni](https://huggingface.co/LiquidAI/LFM3-Omni-2B), [Audio](https://huggingface.co/LiquidAI/LFM3-Audio-2B)) and its ASR prompt, and the d1 deciders ([d1-2B](https://huggingface.co/LiquidAI/d1-2B), [d1-Omni-2B](https://huggingface.co/LiquidAI/d1-Omni-2B)).
+- **EAGLE-3 ([SafeAILab](https://github.com/SafeAILab/EAGLE))**: [EAGLE-3: Scaling up Inference Acceleration of Large Language Models via Training-Time Test (arXiv:2503.01840)](https://arxiv.org/abs/2503.01840). Its reduced draft vocabulary, mapped to the target's ids by a `d2t` table, is the readout that 16 gives the DSpark drafts (`draft-32K`, `draft-lite`); the teacher and the trajectories of 16 come from the suite's EAGLE-3 pipeline, whose draft serves as the control of `--diag`.

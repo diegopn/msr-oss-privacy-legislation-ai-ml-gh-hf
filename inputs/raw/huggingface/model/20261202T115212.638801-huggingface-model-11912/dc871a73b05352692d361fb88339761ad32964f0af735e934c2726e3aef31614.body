@@ -1,0 +1,80 @@
+---
+license: apache-2.0
+library_name: mlx
+pipeline_tag: image-to-3d
+base_model:
+- speridlabs/idol
+- speridlabs/idol-turbo
+tags:
+- mlx
+- gaussian-splatting
+- 3dgs
+- image-to-3d
+- idol
+---
+
+# Idol Turbo · MLX 8-bit denoiser
+
+[Idol](https://huggingface.co/speridlabs/idol)'s denoiser with the [Idol Turbo](https://huggingface.co/speridlabs/idol-turbo) high-noise ("slow") expert merged in, quantized to 8-bit for [mlx-serve](https://github.com/ddalcu/mlx-serve) on Apple Silicon. It turns one photo into a 3D Gaussian splat in 5 steps instead of 50: about 15 s on an M3 Max instead of about 3 minutes.
+
+This is the file [idol-mlx](https://github.com/cfahlgren1/idol-mlx) downloads. You don't need to download it yourself:
+
+```bash
+uvx idol-mlx photo.jpg --view
+```
+
+## Use it with mlx-serve directly
+
+Without idol-mlx, set up the model folder yourself and call [mlx-serve](https://github.com/ddalcu/mlx-serve)'s API. Start from the regular 8-bit Idol pack and swap in this denoiser:
+
+```bash
+brew tap ddalcu/mlx-serve https://github.com/ddalcu/mlx-serve && brew install mlx-serve
+
+hf download ddalcu/Idol-MLX-Serve-8bit --local-dir ~/.mlx-serve/models/Idol-Turbo
+hf download cfahlgren1/Idol-Turbo-MLX-8bit denoiser.safetensors --local-dir ~/.mlx-serve/models/Idol-Turbo
+
+mlx-serve --serve --host 127.0.0.1 --model-dir ~/.mlx-serve/models
+```
+
+The model's id is its folder name, `Idol-Turbo`. In another terminal, send a photo and save the splat:
+
+```bash
+curl -s localhost:11234/v1/3d/generations \
+  -H 'content-type: application/json' \
+  -d "{\"model\": \"Idol-Turbo\", \"image\": \"$(base64 -i photo.jpg)\", \"steps\": 5, \"guidance_scale\": 0,
+       \"geometry\": \"splat\", \"num_gaussians\": 262144, \"mode\": \"real\", \"seed\": 42}" \
+  | jq -r .data | base64 -d > photo.glb
+```
+
+- **Use 5 steps and `guidance_scale` 0.** Guidance is already part of Turbo's weights.
+- **Set `"geometry": "splat"`.** Without it, mlx-serve returns a regular mesh instead of a Gaussian splat.
+- **Set `mode` for your input:** `"real"` for photographs, `"synthetic"` for renders and AI-generated images, which crops tighter around the object.
+
+The result is a GLB using `KHR_gaussian_splatting`. For the standard 3DGS `.ply` that most splat viewers open:
+
+```bash
+uvx --from idol-mlx python -c "from idol_mlx import Splat; Splat.from_glb(open('photo.glb', 'rb').read()).save('photo.ply')"
+```
+
+## What's here
+
+| File | What it is |
+|---|---|
+| `denoiser.safetensors` | The merged, 8-bit denoiser (447 MB) |
+| `idol-mlx.json` | Exactly which source revisions it was built from, and its SHA-256 |
+
+It is **only the denoiser**. The rest of the model (decoders, background remover, image encoders) comes from [ddalcu/Idol-MLX-Serve-8bit](https://huggingface.co/ddalcu/Idol-MLX-Serve-8bit), and this file drops into a copy of that folder in place of its `denoiser.safetensors`. To mlx-serve it is plain Idol, so it runs Turbo without adapter support.
+
+## How it was made
+
+1. Merge the slow LoRA expert into Idol's full-precision denoiser: `W' = W + (128 / 32) · B · A` on each of the 112 adapted layers.
+2. Quantize exactly like the published 8-bit pack: block Linear layers to affine 8-bit, group size 64, everything else as in that pack.
+
+The build is deterministic. idol-mlx's tests check that its quantizer reproduces the published 8-bit pack exactly, and that rebuilding this file from the revisions in `idol-mlx.json` gives identical tensors. (The file's bytes can differ between `mlx` versions, which lay out the same tensors differently.) To rebuild it yourself, see `idol_mlx.pack.merge_and_quantize`.
+
+Using only the slow expert for all 5 steps is Idol Turbo's documented "simple" path. Colours come out a little darker than the full two-expert recipe or the 50-step base model.
+
+## License and credits
+
+- [Idol](https://huggingface.co/speridlabs/idol) by Speri Labs and the [Idol Turbo](https://huggingface.co/speridlabs/idol-turbo) adapter by AK, both Apache-2.0. This merged file is Apache-2.0 as well.
+- Unofficial, and not affiliated with Speri Labs.

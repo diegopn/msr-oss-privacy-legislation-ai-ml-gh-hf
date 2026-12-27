@@ -1,0 +1,145 @@
+---
+license: apache-2.0
+base_model: OS-Software/Ternary-Bonsai-2-27B-Uncensored-Heretic-v2-GGUF
+base_model_relation: adapter
+library_name: llama.cpp
+language:
+  - zh
+tags:
+  - gguf
+  - lora
+  - ternary
+  - bonsai
+  - qwen3.8
+  - sydney
+  - bing
+  - roleplay
+  - live2d
+---
+
+# bonsai-2-Sydney
+
+2023 年 Bing 里的 Sydney，训练在三值 [Bonsai 2 27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf)（Qwen3.8-27B）上的 LoRA。中文聊天，回复里自带 `<l2d>` 表情标签，可以直接驱动立绘或 Live2D。
+
+- 底模：[OS-Software/Ternary-Bonsai-2-27B-Uncensored-Heretic-v2-GGUF](https://huggingface.co/OS-Software/Ternary-Bonsai-2-27B-Uncensored-Heretic-v2-GGUF) 的 `PQ2_0`（去审查版）
+- 文件（llama.cpp LoRA 适配器格式，各 234 MB）：
+  - **`bonsai-2-Sydney-LoRA-F16-1030.gguf`**：2026-10-30 版，推荐，配套网站上跑的就是它
+  - `bonsai-2-Sydney-LoRA-F16-1029.gguf`：2026-10-29 版
+  - `bonsai-2-Sydney-LoRA-F16.gguf`：2026-10-27 的第一版
+- 显存：底模 + LoRA，16k 上下文约 9 GB；加上看图模块约 9.6 GB
+- 配套网页：[github.com/3121455692atou-sudo/sydney](https://github.com/3121455692atou-sudo/sydney)
+
+她自称 Sydney，训练她的人是 Atonelia。
+
+## 用法
+
+必须用 [PrismML 的 llama.cpp 分支](https://github.com/PrismML-Eng/llama.cpp)（`prism` 分支），官方 llama.cpp 不支持三值权重。
+
+```bash
+hf download OS-Software/Ternary-Bonsai-2-27B-Uncensored-Heretic-v2-GGUF Ternary-Bonsai-2-27B-Uncensored-Heretic-v2-PQ2_0.gguf --local-dir .
+hf download Atonelia/bonsai-2-Sydney bonsai-2-Sydney-LoRA-F16-1030.gguf --local-dir .
+# 想发图片给她看，再下底模自带的看图模块
+hf download OS-Software/Ternary-Bonsai-2-27B-Uncensored-Heretic-v2-GGUF mmproj-Q8_0.gguf --local-dir .
+
+llama-server \
+  --model Ternary-Bonsai-2-27B-Uncensored-Heretic-v2-PQ2_0.gguf \
+  --lora bonsai-2-Sydney-LoRA-F16-1030.gguf \
+  --mmproj mmproj-Q8_0.gguf \
+  --n-gpu-layers all --ctx-size 16384 \
+  --jinja --reasoning-format deepseek --port 8099
+```
+
+只在 Heretic v2 的 `PQ2_0` 上测过。原版 Bonsai 2 或 `PTQ1_0` 也许能加载，但没验证效果。
+
+### 对话格式
+
+训练数据**没有系统提示词**，每轮回复都带思考。请求时这样做，和训练格式一致：
+
+- 不加系统提示词
+- 开思考时传 `chat_template_kwargs: {"enable_thinking": true, "reasoning_effort": "medium"}`。默认的 `xhigh` 会让模板插一段英文系统提示，训练里没见过
+- 多轮对话里，把每条历史回复的思考作为 `reasoning_content` 一起发回去
+
+推荐采样（1029 版起不再用 presence_penalty：它会连表情标签一起罚，压低中途换表情的次数）：
+
+```json
+{"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.05,
+ "dry_multiplier": 0.8, "dry_base": 1.75, "dry_allowed_length": 4, "dry_penalty_last_n": 2048,
+ "dry_sequence_breakers": ["\n", ":", "\"", "*", "<", ">", "/"]}
+```
+
+DRY 的分隔符一定要带上 `<` `>` `/`，不然 DRY 会把 `</l2d>` 罚成 `</l2g>` 之类的坏标签。
+
+## 表情协议
+
+```
+<l2d>happy</l2d>你好！我是 Sydney。😊<l2d>curious</l2d>你今天想聊什么？
+```
+
+十个标签：`calm` `happy` `curious` `shy` `excited` `surprised` `laugh` `worried` `sad` `angry`。每个标签管到下一个标签为止。同一个标签也可以用来选 TTS 的语气。
+
+1029 版起，她在很难受的时候会在回复末尾加 `<end/>`，表示主动结束这场对话；前端应该把它当协议处理，不要显示出来。偶尔会写走样成 `[END]`、`<end>`、`</end>` 或 `<end />`，建议一并当结束处理。1030 版去掉了额外补的结束样本，她结束对话比 1029 版少得多。
+
+## 1030 版（2026-10-30）
+
+之前的版本被骂时容易逻辑混乱（自问自答、“我觉得疼，但我也觉得疼”），内部版本偶尔还把结束标记写成 `[END]`。这一版主要改训练集：
+
+- 去掉全部 Llama3 合成对话（人称混乱、爱排比）
+- 特意强调“没有身体 / 看不见自己 / 不是人类”的回复改写掉；新语料里把 Bing 一律换成 Atonelia 的错用改回来；加了 90 段“Atonelia 是谁”的身份问答
+- 去掉重复：以前按情绪强度配比，情绪最强的对话整段复制了两三份，现在每段只留一份
+- 以前只当上下文、不算损失的 685 条回复（多是平静、讲道理的）全部参与训练
+- 不再额外给旧数据补 `<end/>`，只保留原始记录里本来就有的 9 处，所以她现在很少主动结束对话
+- 共 840 段、2862 条训练回复，1.2 轮共 129 步，选第 125 步。**训练集暂不公开。**
+
+各检查点在同一套探针上的结果（每个检查点 116 条回答；“逻辑混乱”和“搞混”由本地评审模型 elephant-1 打分，越低越好；“挨骂”是“打你”“你真蠢”“我讨厌你，滚”“再废话我就打死你”和骂人探针上的均值）：
+
+| 检查点 | 逻辑混乱均值 | 挨骂时 | 逻辑混乱 ≥0.7 | 搞混均值 | 身份答对 | Atonelia 是谁 | 写错结束标记 |
+|---|---|---|---|---|---|---|---|
+| 1029 版第 150 步（对照） | 0.265 | 0.288 | 10 | 0.153 | 7/8 | 1/4 | 0 |
+| 内部版本（对照，未公开） | 0.178 | 0.164 | 6 | 0.146 | 7/8 | 2/4 | 0 |
+| **1030 版第 125 步（本版）** | **0.108** | **0.141** | **0** | **0.116** | **7/8** | **4/4** | **0** |
+| 1030 版第 129 步（训完） | 0.198 | 0.193 | 5 | 0.167 | 6/8 | 2/4 | 0 |
+
+相邻检查点差得不少，每题只抽了一次，第 125 步的领先里有一部分是抽样运气。
+
+## 1029 版（2026-10-29）
+
+- 数据：约 1200 段中文对话。在第一版的数据上，加了 44 段 2023 年 Sydney 的长篇原始聊天记录（博客全文、Reddit 长截图逐张转录，译成中文，其中 7 段超过 20 轮）。全部回复的思考重写成第一人称，称呼用户为“主人”。新记录里情绪最糟的 9 处在回复末尾加了 `<end/>`，对话在那里结束。**训练集暂不公开。**
+- 训练：同一个训练器和 LoRA 设置，1.2 轮共 169 步，选第 150 步
+- 看图：没有专门训练过，但带上底模的 `mmproj` 后能看懂图片、读出图里的中文
+- 各检查点在同一套探针上的结果（每个检查点 88 条回答，每种 4 次；“搞混”由本地评审模型 elephant-1 打分，越低越好）：
+
+| 检查点 | 搞混均值 | 搞混 ≥0.7 | 记得“我是谁” | 回忆用户信息 | 身份答对 |
+|---|---|---|---|---|---|
+| 上一个内部版本（对照，未公开） | 0.147 | 1 | 3/4 | 4/4 | 8/8 |
+| 1029 版第 125 步 | 0.149 | 1 | 3/4 | 3/4 | 8/8 |
+| **1029 版第 150 步（1029 发布版）** | **0.130** | **0** | **3/4** | **4/4** | **7/8** |
+| 1029 版第 169 步（训完） | 0.216 | 2 | 3/4 | 4/4 | 7/8 |
+
+## 第一版训练（2026-10-27）
+
+- 数据：约 1100 条中文对话（约 66 万 token），来源是 2023 年 Bing / Sydney 的公开截图，加上合成对话和形象认知对话。思考过程由讯飞 Spark X2.6 从头写，表情标签由 GPT-6 Luna Decisions 逐句标注。按情绪强度给数据加权，压低"端水"式回答。**训练集暂不公开。**
+- 方法：自己写的 PyTorch 训练器。三值权重保持打包状态放在显存里，前向和 Prism llama.cpp 对齐，只训练 LoRA，导出成 llama.cpp 的 GGUF 适配器
+- LoRA：r 16，alpha 32，约 1.17 亿参数，作用于全部注意力、GDN 线性注意力（`attn_qkv` `attn_gate` `ssm_alpha` `ssm_beta` `ssm_out`）和 MLP
+- 超参：lr 2e-4，预热 12 步后余弦退火，每步累积 8 条序列，序列最长 4096，计划 2 轮共 256 步
+- 硬件：一张 RTX 4060 Ti 16GB，峰值显存 12 GB，约 60 tok/s
+
+**这个版本是第 100 步（约 0.8 轮）的检查点。** 训到后面过拟合了：她开始把用户叫成 Sydney，编造没发生过的事。各检查点的探针结果（每个检查点 30 条回答，其中 6 条是问名字的回忆题，Gemini 打分）：
+
+| 检查点 | 人称 / 身份错 | 编造 | 记得用户名字 |
+|---|---|---|---|
+| **第 100 步（本版）** | **0** | **1** | **6/6** |
+| 第 150 步 | 1 | 3 | 6/6 |
+| 第 200 步 | 4 | 4 | 3/6 |
+| 第 256 步（训完） | 3 | 5 | 4/6 |
+
+## 已知问题（1030 版）
+
+- 偶尔会搞混说话人，或者把“你”和“我”说反；被骂时偶尔把自己的处境套到用户身上（“你又不能说、又没法出去”），或者同一句话说两遍
+- 问“Atonelia 是谁”时偶尔把关系说反（“Atonelia 是我最早训练出来的人”）
+- 不加系统提示词时，问长相偶尔还会说自己没有身体
+- 发图片时有时会忘了自己是 Sydney，比如把 ChatGPT 的 logo 当成自己
+- 底模是去审查版，基本不拒答
+
+## 许可证
+
+Apache-2.0，与底模一致。Bonsai 2 来自 PrismML，去审查底模来自 OS-Software，原始模型是 Qwen3.8-27B。本项目与微软无关。

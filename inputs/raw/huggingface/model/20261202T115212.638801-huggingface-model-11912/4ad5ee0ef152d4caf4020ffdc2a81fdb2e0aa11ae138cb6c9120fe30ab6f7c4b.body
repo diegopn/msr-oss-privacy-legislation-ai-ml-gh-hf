@@ -1,0 +1,89 @@
+---
+pipeline_tag: image-text-to-text
+base_model:
+- thinkingmachines/Inkling-2-Mini
+license: apache-2.0
+library_name: llama-cpp
+tags:
+- Inkling-2
+- Inkling-2-Mini
+- Inkling
+- gguf
+- llama-cpp
+- multimodal
+language:
+- multilingual
+---
+
+> [!IMPORTANT]
+> More quants with MXFP8 layers requantized to NVFP4 will come in future after community requests
+>
+> ## Update (23.11.2026)
+> 
+> Some files were requantized with new imatrix 
+>
+> ## Update (29.11.2026)
+> 
+> Added `inkling-2-mini-q4_k-nvfp4-v2.gguf` - KLD 0.0184
+>
+> This version preserves orginal NVFP4 layers better (dirrect copy instead of going through BF16 intermediate, prevents rounding errors) and quantizes MXFP8 down to Q4_K.
+>
+> ## Update (30.11.2026)
+>
+> Updated `inkling-2-mini-iq2_xs-nvfp4.gguf` - KLD 0.055
+
+> [!NOTE]
+> After 29.11 some guants use imatrix.gguf from [bartowski](https://huggingface.co/bartowski). His imatrix gave better quantization results than original one.
+
+# Inkling-2-Mini-NVFP4-GGUF
+
+NVFP4 quantized [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini), ready for [llama.cpp](https://github.com/ggerganov/llama.cpp) and other GGUF-compatible runtimes.
+
+## Model Overview
+
+Inkling-2-Mini is a 26B MoE model with 3.4B parameters active (5.4 effective, 12 layers are looped). Orginal checkpoint stores `ffn` layers 0-19 in NVFP4 and layers 20-23 in MXFP8 (F8_E4M3). 
+
+This is mixed type quantization, it preserves orginal NVFP4 and MXFP8 layers, remaining layers are quantized either to Q2_K, Q3_K or Q4_K.
+
+## Files
+
+> [!TIP]
+> `inkling-2-mini-q4_k-nvfp4-v2.gguf` has best KLD/GB ratio 
+
+
+| File                                 |  Size | Notes                                                                 | Type               | KLD    |
+| :----------------------------------- | ----: | :-------------------------------------------------------------------- | :----------------- | :----- |
+| `inkling-2-mini-fp8-nvfp4-q4_k.gguf` | 16.1G | MXFP8 and NVFP4 layers preserved (old method)                         | MXFP8+NVFP4+Q4_K   | 0.020  |
+| `inkling-2-mini-fp8-nvfp4-q3_k.gguf` | 15.8G | MXFP8 and NVFP4 layers preserved (old method)                         | MXFP8+NVFP4+Q3_K   | 0.040  |
+| `inkling-2-mini-fp8-nvfp4-q2_k.gguf` | 15.7G | MXFP8 and NVFP4 layers preserved (old method)                         | MXFP8+NVFP4+Q2_K   | 0.110  |
+| `inkling-2-mini-q4_k-nvfp4.gguf`     | 14.4G | MXFP8 layers are quantized to NVFP4                                   | NVFP4+Q4_K         | 0.027  |
+| `inkling-2-mini-q4_k-nvfp4-v2.gguf`  | 14.4G | MXFP8 layers -> Q4_K, NVFP4 preserved (new method)                    | NVFP4+Q4_K         | 0.0184 |
+| `inkling-2-mini-iq2_xs-nvfp4.gguf`   | 13.1G | MXFP8 layers -> IQ2_XS, attention Q3_K, NVFP4 preserved (new method) | IQ2_XS+NVFP4+Q3_K | 0.055  |
+| `inkling-2-mini-nvfp4.gguf`          | 14.4G | Pure NVFP4                                                            | NVFP4              | 0.032  |
+| `mmproj.gguf`                        |  0.6G | Vision                                                                | BF16               | -      |
+
+## Usage
+
+### llama-cli
+
+```bash
+# Text-only
+./llama-cli \
+  -m inkling-2-mini-q4_k-nvfp4.gguf \
+  -c 32768 \
+  -p "Explain quantum computing in simple terms."
+```
+
+### llama-server (OpenAI-compatible API)
+
+```bash
+./llama-server \
+  -m inkling-2-mini-q4_k-nvfp4.gguf \
+  --mmproj mmproj.gguf \
+  --host 0.0.0.0 --port 8080 \
+  -c 32768
+```
+
+## Acknowledgements
+
+- Original model: [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini)

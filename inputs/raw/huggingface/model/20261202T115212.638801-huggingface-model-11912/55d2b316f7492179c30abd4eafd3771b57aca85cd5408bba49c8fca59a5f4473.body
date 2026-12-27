@@ -1,0 +1,79 @@
+---
+license: apache-2.0
+base_model: thinkingmachines/Inkling-2-Small
+base_model_relation: quantized
+library_name: gguf
+pipeline_tag: image-text-to-text
+tags:
+- gguf
+- llama.cpp
+- inkling2
+- moe
+- quantized
+---
+
+# Inkling-2-Small GGUF (~150 GB and ~130 GB)
+
+Two GGUFs of [thinkingmachines/Inkling-2-Small](https://huggingface.co/thinkingmachines/Inkling-2-Small) for
+llama.cpp, ~150 GB and ~130 GB, made to keep as much of the original model's quality as possible at each size. All
+credit for the model goes to Thinking Machines; it is released under the Apache-2.0 license, and so are these quants.
+
+## Files
+
+| File | Size | What |
+|---|---|---|
+| `Inkling-2-Small-IQ2_XXS-mix-00001-of-00004.gguf` ... `-00004-of-00004.gguf` | 150.0 GB in total | the language model (pass the first shard; keep all four in one folder) |
+| `Inkling-2-Small-IQ1_S-mix-00001-of-00003.gguf` ... `-00003-of-00003.gguf` | 129.7 GB in total | the smaller language model (pass the first shard; keep all three in one folder) |
+| `mmproj-Inkling-2-Small-F16.gguf` | 0.66 GB | vision projector (`--mmproj`) |
+| `Inkling-2-Small-MTP-BF16.gguf` | 3.4 GB | the model's multi-token-prediction block, weights unchanged (BF16) |
+
+The MTP file holds Inkling's draft block (its DSpark speculator), weights unchanged. These files run with llama.cpp
+PR 32187 (text and vision), which does not load the draft block. llama.cpp's DSpark support for Inkling 2
+(PR 32218, on top of PR 32217) uses a different GGUF layout for both the language model and the draft; files for
+that layout will follow once it is final.
+
+## How it was made
+
+Routed experts in a calibrated, measured mix of IQ1 and IQ2 types; every other tensor kept at higher precision.
+
+## Quality
+
+Both GGUFs measured against the original model on held-out text never used for calibration (159 conversations of
+chat, code, tool use, reasoning and long-form text, thinking included; 160,588 scored tokens; the reference is the
+original model's own output distribution at every scored position):
+
+| Quant | Size (GB) | Mean KLD | Median KLD | Same top token | PPL vs original |
+|---|---|---|---|---|---|
+| IQ2_XXS-mix | 150.0 | 0.053 | 0.0054 | 93.1% | +5.0% |
+| IQ1_S-mix | 129.7 | 0.062 | 0.0061 | 92.6% | +6.2% |
+
+## Running
+
+Inkling 2 needs a llama.cpp build with Inkling 2 support. Until it is merged upstream, build the pull request
+(ggml-org/llama.cpp PR 32187):
+
+```bash
+git clone https://github.com/ggml-org/llama.cpp
+git -C llama.cpp fetch origin pull/32187/head:inkling2
+git -C llama.cpp checkout inkling2
+cmake -S llama.cpp -B llama.cpp/build -DGGML_CUDA=ON && cmake --build llama.cpp/build -j --target llama-server
+```
+
+```bash
+hf download peasantsmith/Inkling-2-Small-GGUF --local-dir Inkling-2-Small-GGUF
+./llama.cpp/build/bin/llama-server \
+    -m Inkling-2-Small-GGUF/Inkling-2-Small-IQ2_XXS-mix-00001-of-00004.gguf \
+    --mmproj Inkling-2-Small-GGUF/mmproj-Inkling-2-Small-F16.gguf \
+    --jinja -ngl 99 -c 32768 \
+    --temp 1.0 --top-p 1.0 --top-k 0 --min-p 0.0
+```
+
+For the smaller file, download only its shards (`--include "Inkling-2-Small-IQ1_S-mix-*" "mmproj-*"`) and pass
+`Inkling-2-Small-IQ1_S-mix-00001-of-00003.gguf` instead. Keep all shards in one folder. If the model does not fit in
+your GPU memory, keep some or all experts in system RAM with `--n-cpu-moe N` (the experts of the first N layers) or
+`--cpu-moe` (all of them). The chat template is embedded; `--chat-template-kwargs '{"reasoning_effort":"medium"}'`
+changes the thinking effort (`none` ... `max`, default `high`).
+
+## License
+
+Apache-2.0, like the original model. Model by Thinking Machines.

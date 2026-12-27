@@ -1,0 +1,86 @@
+---
+license: agpl-3.0
+language:
+- multilingual
+tags:
+- retrieval
+- embeddings
+- matryoshka
+- quantization
+- mmbert
+- onnx
+library_name: ria
+---
+
+# riea-r1-small
+
+**Riea (`riea-r1-small`)** is an open-weight, CPU-first, multilingual, long-context semantic retrieval model initialized from `jhu-clsp/mmBERT-small` and released under **GNU AGPL-3.0**.
+
+## 1. Architecture & Research Contributions
+
+1. **Mid-Layer Adaptive Token Compression (`ATRR + SMRA`):** Compresses sequences after layer 6 using learned salience + local surprise scoring and linear-time block-local Soft-Merge Residual Absorption (`O(L * B_d)`), with decoupled RoPE `position_ids` and contiguous compressed-index sliding-window attention.
+2. **Multi-Scale Salience-Weighted Pooling (`MS-SWP`) & Sparse Lexical Head:** Combines mean and learned attention pooling with a `ReLU(Linear)` lexical head trained via `LexicalInfoNCELoss`.
+3. **Dual-Geometry Knowledge Distillation:** Joint embedding alignment and similarity-matrix KL divergence.
+4. **Joint Matryoshka & Self-Distilled Quantization (`MRL-STE-QAT + SDQC`):** Nested `[384, 256, 128]` dimensions trained in FP32, per-vector absmax INT8-STE, and 1-bit Binary-STE with bit decorrelation.
+
+## 2. Quickstart
+
+```python
+from ria import RIAEmbedder
+
+model = RIAEmbedder.from_pretrained("Cyrax321/riea-r1-small")
+query_vec = model.encode_query("How does adaptive token compression work?", output_dim=256)
+doc_vecs = model.encode_documents(
+    ["Mid-layer compression retains high-salience entities after layer 6."],
+    output_dim=256,
+    compression_ratio=0.5,
+    precision="int8",
+)
+scores = model.similarity(query_vec, doc_vecs)
+```
+
+## 3. Training Methodology & Dataset Governance
+
+- **Curriculum:** Stage 1 Alignment -> Stage 2 Contrastive + Lexical -> Stage 3 Long-Context Asymmetric Compression -> Stage 4 `MRL-STE-QAT + SDQC + Bit Decorrelation`.
+- **Commercial-Safe Data:** Trained exclusively on permissive datasets (`apache-2.0`, `mit`, `bsd-*`, `cc-by-*`, `cc-by-sa-*`, `cc0-1.0`, `odc-by`), explicitly excluding MS MARCO / mMARCO and deduplicated against all 13 `NanoBEIR-en` subsets (`0` overlap).
+
+## 4. Evaluation & Model Variants
+
+| Model / Mode | recall@1 | recall@5 | recall@10 | ndcg@10 | mrr@10 | map@10 | precision@10 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `riea-r1-small-fp32 (384d, rho=1.0)` | 0.3566 | 0.5965 | 0.6862 | 0.5552 | 0.5521 | 0.4869 | 0.1104 |
+| `riea-r1-small-int8 (384d, rho=1.0)` | 0.3566 | 0.5972 | 0.6865 | 0.5552 | 0.5521 | 0.4868 | 0.1106 |
+| `riea-r1-small-binary (384d, rho=1.0)` | 0.3212 | 0.5313 | 0.6566 | 0.5143 | 0.5075 | 0.4446 | 0.1041 |
+| `riea-r1-small-fp32 (128d, rho=1.0)` | 0.3329 | 0.5845 | 0.6637 | 0.5311 | 0.5228 | 0.4638 | 0.1050 |
+| `riea-r1-small-int8 (128d, rho=1.0)` | 0.3412 | 0.5837 | 0.6637 | 0.5339 | 0.5265 | 0.4678 | 0.1050 |
+| `riea-r1-small-binary (128d, rho=1.0)` | 0.2425 | 0.5054 | 0.6077 | 0.4461 | 0.4263 | 0.3713 | 0.0966 |
+| `riea-r1-small-fp32 (384d, rho=0.5)` | 0.3542 | 0.5776 | 0.6563 | 0.5354 | 0.5321 | 0.4708 | 0.1050 |
+| `riea-r1-small-fp32 (128d, rho=0.5)` | 0.3379 | 0.5630 | 0.6615 | 0.5265 | 0.5189 | 0.4581 | 0.1056 |
+| `riea-r1-small-hybrid (384d)` | 0.4030 | 0.6823 | 0.7714 | 0.6327 | 0.6245 | 0.5612 | 0.1251 |
+
+**Efficiency:** `mean_p50_ms_per_doc`: `1118.70`, `max_peak_rss_mb`: `1448.76`
+
+| Variant | Size (MB) | CPU p50 (ms) | Cosine vs. FP32 | Finite |
+| :--- | :---: | :---: | :---: | :---: |
+| `riea-r1-small-fp32` | 570.051 | 95.87 | 1.0 | True |
+| `riea-r1-small-fp16` | 268.648 | 144.967 | 1.0 | True |
+| `riea-r1-small-int8` | 415.763 | 61.613 | 0.839186 | True |
+| `riea-r1-small-onnx-fp32` | 537.037 | 63.101 | 1.0 | True |
+| `riea-r1-small-onnx-int8` | 135.028 | 44.004 | 0.1253 | True |
+
+## 5. Known Limitations & Hardware Requirements
+
+- Trained on budgeted single-GPU (NVIDIA T4 16 GB) pilot/staged runs; full multilingual MTEB/MIRACL coverage depends on the published training stage.
+- Inference runs on CPU, Apple Silicon, or CUDA GPUs; ONNX FP32 and INT8 variants are provided for CPU deployment.
+
+## 6. License
+
+Released under the **GNU Affero General Public License v3.0 (AGPL-3.0)**.
+
+## 7. Training & Benchmark Diagrams
+
+### Benchmark Comparison
+![Benchmark Comparison](plots/benchmark_comparison.png)
+
+### Efficiency Vs Quality
+![Efficiency Vs Quality](plots/efficiency_vs_quality.png)

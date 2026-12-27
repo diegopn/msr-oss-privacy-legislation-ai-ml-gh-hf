@@ -1,0 +1,75 @@
+---
+license: apache-2.0
+base_model:
+  - Qwen/Qwen3.8-27B
+  - AEON-7/Qwen3.8-27B-AEON-ULTIMATE-UNCENSORED-BF16
+base_model_relation: adapter
+pipeline_tag: image-text-to-text
+language:
+  - en
+tags:
+  - comfyui
+  - qwen3.8
+  - lora
+  - abliterated
+  - uncensored
+---
+
+# Qwen3.8-27B for ComfyUI
+
+ComfyUI-format LoRAs for the Qwen3.8-27B text encoder.
+
+| File | Size | |
+| --- | --- | --- |
+| `loras/qwen3.8-27b-aeon_uncensored_lora_rank1_fp32.safetensors` | 5.4 MB | Re-expresses [`AEON Ultimate Uncensored`](https://huggingface.co/AEON-7/Qwen3.8-27B-AEON-ULTIMATE-UNCENSORED-BF16) as a LoRA for the stock encoder instead of a second 20 GB checkpoint. Removes refusal behaviour. |
+
+## Use
+
+LoRA into `models/loras/`, plus `qwen3.8_27b_w4a8.safetensors` from
+[Comfy-Org/Qwen3.8-27B](https://huggingface.co/Comfy-Org/Qwen3.8-27B/tree/main/text_encoders) into
+`models/text_encoders/`.
+
+```
+CLIPLoader -> Load LoRA (Text Encoder) -> Generate Text
+```
+
+- Leave CLIPLoader's `type` on the default — Qwen3.8-27B is detected from the weights.
+- Strength `1.0` is the full edit; lower values blend back toward stock behaviour.
+
+## How it was made
+
+A weight diff, `uncensored − stock`, taken between two 4-bit files rather than the bf16 originals:
+[afkaf's W4A8 quantization](https://huggingface.co/afkaf/Qwen3.8-27B-uncensored-w4a8-convrot-ComfyUI)
+of the AEON model and Comfy-Org's `qwen3.8_27b_w4a8`. Both were dequantized to fp32 with
+comfy-kitchen's own decoders and each changed matrix was factored with SVD.
+
+- Both files use the same quantizer, so every matrix the edit did not touch decodes bit-identically
+  and the changed set is unambiguous: 81 matrices, language model only — `mlp.down_proj`
+  (layers 19–61) and the attention outputs `linear_attn.out_proj` / `self_attn.o_proj`
+  (layers 26–63).
+- Each changed matrix is one rank-1 component, 2–9% of the weight's norm, 14–39× above the
+  quantization noise floor. Rank 1 keeps that component and drops the rest, which is the two
+  files' independent 4-bit rounding (about 7–10% of each weight's norm) and not part of the edit.
+- The kept component has the form of a directional ablation, `ΔW ∝ −r rᵀW`, to cosine
+  0.991–0.999 in every matrix, with one direction `r` per layer shared by its attention and MLP
+  outputs.
+- A weaker second component, confined to a single output channel and the same channel in every
+  layer, was treated as a quantization artifact and left out.
+- Not compared: `embed_tokens`, `lm_head`, the vision tower and the MTP head. Layers 0 and 63 are
+  bf16 in one file and 4-bit in the other; apart from `layers.63.self_attn.o_proj` nothing there
+  rose above quantization noise.
+
+Because it comes from quantized files, this is an estimate of the bf16 edit, not an exact copy.
+It has not been scored against the uncensored model's outputs.
+
+Keys are ComfyUI's generic text-encoder form
+(`text_encoders.transformer.model.layers.N.<module>.lora_{down,up}.weight`), fp32, no alpha.
+
+## Credits
+
+[Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) (Apache-2.0) ·
+[AEON-7](https://huggingface.co/AEON-7/Qwen3.8-27B-AEON-ULTIMATE-UNCENSORED-BF16) (Apache-2.0) —
+all uncensoring behaviour is theirs, this only re-expresses it as a LoRA ·
+[afkaf](https://huggingface.co/afkaf/Qwen3.8-27B-uncensored-w4a8-convrot-ComfyUI) (Apache-2.0)
+for the W4A8 quantization the diff was taken from ·
+[Comfy-Org](https://huggingface.co/Comfy-Org/Qwen3.8-27B) (Apache-2.0) for the stock encoder file.

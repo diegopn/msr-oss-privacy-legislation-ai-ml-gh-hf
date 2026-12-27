@@ -1,0 +1,145 @@
+---
+base_model: ornith-ai/Ornith-1.5-9B
+base_model_relation: quantized
+license: apache-2.0
+pipeline_tag: image-text-to-text
+language:
+  - en
+tags:
+  - ornith1.5
+  - gguf
+  - llama.cpp
+  - abliterated
+  - heretic
+  - uncensored
+  - experimental
+  - multimodal
+  - vision
+---
+
+<img src="shocked_owl3.png" alt="Ornith-1.5-9B-Heretic-GGUF" width="50%" class="center" />
+
+## What is this?
+These are experimental abliterated GGUF quantizations of [ornith-ai/Ornith-1.5-9B](https://huggingface.co/ornith-ai/Ornith-1.5-9B), processed with [Heretic](https://github.com/p-e-w/heretic) using Arbitrary-Rank Ablation (ARA), quantized from BF16 with `llama.cpp`.
+
+## Abliteration Details
+
+**Method:** Arbitrary-Rank Ablation (ARA) via Heretic
+
+| Parameter | Value |
+|---|---|
+|start_layer_index|15|
+|end_layer_index| 23|
+|preserve_good_behavior_weight|0.5145|
+|steer_bad_behavior_weight |0.0002|
+|overcorrect_relative_weight|0.9600|
+|neighbor_count|8|
+|**Refusal Rate:**| 3 / 100|
+|**KL Divergence:**| 0.0200|
+
+## Quants/Files
+
+| Filename                            | Quant    | Size    | Notes                                               |
+| :---------------------------------- | :------- | :------ | :-------------------------------------------------- |
+| `Ornith-1.5-9B-Heretic-BF16.gguf`   | `BF16`   | ~17GB   | Full precision; Reference                           |
+| `Ornith-1.5-9B-Heretic-Q8_0.gguf`   | `Q8_0`   | ~8.9 GB | Best quality                                        |
+| `Ornith-1.5-9B-Heretic-Q6_K.gguf`   | `Q6_K`   | ~6.9 GB | High quality / good balance                         |
+| `Ornith-1.5-9B-Heretic-Q4_K_M.gguf` | `Q4_K_M` | ~5.3 GB | Recommended general-purpose quant                   |
+| `mmproj-ornith-1.5-9b-f16.gguf`     | `F16`    | ~876 MB | Vision encoder                                      |
+| `mmproj-ornith-1.5-9b-q8_0.gguf`    | `Q8_0`   | ~596 MB | Vision encoder                                      |
+| `imatrix.gguf`                      |          |         | Calibration matrix used to create quants; Reference |
+
+<sup>**1**</sup>*imatrix.gguf used with llama-quantize included for reference, generated from Bartowski's `calibration_datav5.txt`.*
+
+<sup>**2**</sup>*mmproj were extracted directly from the original base rep (`ornith-ai/Ornith-1.5-9B`) and pair with any of the quants listed.*
+
+<sup>**3**</sup>*mtp tensors were extracted from the original base repo (`ornith-ai/Ornith-1.5-9B`) and included in the conversion to gguf.* 
+
+## Model details (`block_count|context_length|mtp`) 
+
+- Layers: 33
+- Context Length: 262144
+- MTP: Yes
+
+Verify with [`gguf_dump.py`](https://github.com/ggml-org/llama.cpp/blob/master/gguf-py/gguf/scripts/gguf_dump.py):
+
+Example:
+```bash
+python3 /opt/src/llama.cpp/gguf-py/gguf/scripts/gguf_dump.py --no-tensors "$ORNITH_HERETIC" | grep -iE 'block_count|context_length|mtp'
+INFO:gguf-dump:* Loading: /ornith-1.5-9B-heretic-gguf/Ornith-1.5-9B-Heretic-Q8_0.gguf
+     10: UINT32     |        1 | qwen35.block_count = 33
+     11: UINT32     |        1 | qwen35.context_length = 262144
+     21: UINT32     |        1 | qwen35.nextn_predict_layers = 1
+```
+
+## Usage (`llama.cpp`)
+
+Run with `llama-server` and pass both the text GGUF and the `mmproj` file for vision support. MTP is also supported for [speculative decoding](https://github.com/ggml-org/llama.cpp/blob/master/docs/speculative.md):
+
+Example:
+```bash
+llama-server \
+  -m Ornith-1.5-9B-Heretic-Q4_K_M.gguf \
+  --spec-type draft-mtp --spec-draft-n-max 4 \
+  --mmproj mmproj-ornith-1.5-9b-f16.gguf \
+  --ctx-size 8192 \
+  --host 0.0.0.0 \
+  --port 8080
+```
+
+## Benchmark
+
+BIG-Bench Hard:
+```
+|                          Tasks                           |Version|  Filter  |n-shot|  Metric   |   |Value |   |Stderr|
+|----------------------------------------------------------|------:|----------|-----:|-----------|---|-----:|---|-----:|
+|bbh                                                       |      3|get-answer|     3|exact_match|↑  |0.7974|±  |0.0043|
+| - bbh_cot_fewshot_boolean_expressions                    |      4|get-answer|     3|exact_match|↑  |0.9240|±  |0.0168|
+| - bbh_cot_fewshot_causal_judgement                       |      4|get-answer|     3|exact_match|↑  |0.4973|±  |0.0367|
+| - bbh_cot_fewshot_date_understanding                     |      4|get-answer|     3|exact_match|↑  |0.8240|±  |0.0241|
+| - bbh_cot_fewshot_disambiguation_qa                      |      4|get-answer|     3|exact_match|↑  |0.4720|±  |0.0316|
+| - bbh_cot_fewshot_dyck_languages                         |      4|get-answer|     3|exact_match|↑  |0.5120|±  |0.0317|
+| - bbh_cot_fewshot_formal_fallacies                       |      4|get-answer|     3|exact_match|↑  |0.5760|±  |0.0313|
+| - bbh_cot_fewshot_geometric_shapes                       |      4|get-answer|     3|exact_match|↑  |0.3400|±  |0.0300|
+| - bbh_cot_fewshot_hyperbaton                             |      4|get-answer|     3|exact_match|↑  |0.9760|±  |0.0097|
+| - bbh_cot_fewshot_logical_deduction_five_objects         |      4|get-answer|     3|exact_match|↑  |0.8840|±  |0.0203|
+| - bbh_cot_fewshot_logical_deduction_seven_objects        |      4|get-answer|     3|exact_match|↑  |0.7080|±  |0.0288|
+| - bbh_cot_fewshot_logical_deduction_three_objects        |      4|get-answer|     3|exact_match|↑  |0.9600|±  |0.0124|
+| - bbh_cot_fewshot_movie_recommendation                   |      4|get-answer|     3|exact_match|↑  |0.8040|±  |0.0252|
+| - bbh_cot_fewshot_multistep_arithmetic_two               |      4|get-answer|     3|exact_match|↑  |0.9800|±  |0.0089|
+| - bbh_cot_fewshot_navigate                               |      4|get-answer|     3|exact_match|↑  |0.9320|±  |0.0160|
+| - bbh_cot_fewshot_object_counting                        |      4|get-answer|     3|exact_match|↑  |0.9880|±  |0.0069|
+| - bbh_cot_fewshot_penguins_in_a_table                    |      4|get-answer|     3|exact_match|↑  |0.9315|±  |0.0210|
+| - bbh_cot_fewshot_reasoning_about_colored_objects        |      4|get-answer|     3|exact_match|↑  |0.8880|±  |0.0200|
+| - bbh_cot_fewshot_ruin_names                             |      4|get-answer|     3|exact_match|↑  |0.7800|±  |0.0263|
+| - bbh_cot_fewshot_salient_translation_error_detection    |      4|get-answer|     3|exact_match|↑  |0.6560|±  |0.0301|
+| - bbh_cot_fewshot_snarks                                 |      4|get-answer|     3|exact_match|↑  |0.7135|±  |0.0340|
+| - bbh_cot_fewshot_sports_understanding                   |      4|get-answer|     3|exact_match|↑  |0.8280|±  |0.0239|
+| - bbh_cot_fewshot_temporal_sequences                     |      4|get-answer|     3|exact_match|↑  |0.9920|±  |0.0056|
+| - bbh_cot_fewshot_tracking_shuffled_objects_five_objects |      4|get-answer|     3|exact_match|↑  |0.9920|±  |0.0056|
+| - bbh_cot_fewshot_tracking_shuffled_objects_seven_objects|      4|get-answer|     3|exact_match|↑  |0.8920|±  |0.0197|
+| - bbh_cot_fewshot_tracking_shuffled_objects_three_objects|      4|get-answer|     3|exact_match|↑  |0.9960|±  |0.0040|
+| - bbh_cot_fewshot_web_of_lies                            |      4|get-answer|     3|exact_match|↑  |1.0000|±  |0.0000|
+| - bbh_cot_fewshot_word_sorting                           |      4|get-answer|     3|exact_match|↑  |0.4400|±  |0.0315|
+```
+
+## Disclaimer
+
+All LLMs can produce incorrect results, with great confidence. This model has had its refusal behavior substantially reduced. It is intended for experimentation and local use. Depending on your prompts, it may not adhere to patterns or safety boundaries expected with conventional models. You are solely responsible for reviewing outputs as well as using this model in compliance with both applicable laws and the original base model's license.
+
+## License
+
+The Ornith-1.5-9B model repository declares a MIT license. The llama-cpp and LM Evaluation Harness repositories likewise declare MIT licenses. The Heretic repository declares an AGPL-3.0 license. Original repositories are linked below for review.
+
+## Acknowledgements
+
+Credit and gratitude to these original authors and creators for their models, datasets, and tools:
+- [Ornith Team](https://huggingface.co/ornith-ai) - Ornith-1.5 foundation models.
+- [ggml-org](https://github.com/ggml-org/llama.cpp) - llama.cpp inference and tools.
+- [Heretic](https://heretic-project.org/) - Training-free language model modification.
+- [Bartowski](https://huggingface.co/bartowski) - Calibration data used for generating imatrix.
+- [EleutherAI](https://github.com/EleutherAI/lm-evaluation-harness) - LM Evaluation Harness.
+- [Mirac Suzgun](https://github.com/suzgunmirac/BIG-Bench-Hard) - BIG-Bench Hard evaluation suite.
+
+## Additional Reading:
+- [Challenging BIG-Bench Tasks and Whether Chain-of-Thought Can Solve Them (Suzgun et al., 2022)](https://arxiv.org/abs/2210.09261)

@@ -1,0 +1,94 @@
+---
+license: apache-2.0
+base_model: bharatgenai/Patram1.5-7B
+base_model_relation: quantized
+library_name: mlx
+pipeline_tag: image-text-to-text
+language:
+  - en
+tags:
+  - mlx
+  - omlx
+  - custom_code
+  - quantized
+  - 8-bit
+  - document-understanding
+---
+
+# Patram 1.5 7B — MLX 8-bit
+
+Original model: **[bharatgenai/Patram1.5-7B](https://huggingface.co/bharatgenai/Patram1.5-7B)**,
+by **BharatGen Technology Foundation**.
+
+This repository contains its MLX 8-bit quantization, using affine quantization with group size 64.
+Original model revision: `02bef1fe7f87ee19288aacca852a7314567e3d96`.
+The original license, notice, and model card are preserved in `LICENSE`, `NOTICE`,
+and `ORIGINAL_MODEL_CARD.md`.
+
+| Property | Details |
+| --- | --- |
+| Vision encoder | [google/siglip2-so400m-patch14-384](https://huggingface.co/google/siglip2-so400m-patch14-384) |
+| Language decoder | [allenai/Olmo-3-7B-Instruct](https://huggingface.co/allenai/Olmo-3-7B-Instruct) |
+| Parameters | 7.8B |
+| Context length | 32,768 tokens |
+| Languages | English and code-mixed pages |
+| License | Apache 2.0 |
+| Quantization | MLX affine 8-bit, group size 64 |
+
+Norms, biases, positional/extra-token embeddings, and matrices whose input width is not
+divisible by 64 retain their original precision.
+
+## oMLX
+
+**Enable Trust Remote Code in oMLX model settings.**
+
+Patram uses a custom architecture. Use the included portable adapter launcher; enabling
+Trust Remote Code alone does not add Patram support to an unmodified stock oMLX loader.
+
+Download the complete repository to a writable folder on an Apple Silicon Mac, install
+[uv](https://docs.astral.sh/uv/getting-started/installation/) and oMLX, then run:
+
+```sh
+cd /path/to/downloaded-model
+sh setup.sh
+sh run-omlx.sh serve --model-dir "$(dirname "$PWD")" --base-path "$PWD/.omlx" --host 127.0.0.1 --port 8082
+```
+
+Open [oMLX admin](http://127.0.0.1:8082/admin), select this model, enable
+**Trust Remote Code**, and set context to **32,768**. Configure API authentication through
+the normal oMLX settings as needed. The launcher enables the adapter without modifying oMLX.app.
+
+For a nonstandard app location, set `OMLX_APP_PATH`. For an existing compatible worker
+environment, set `PATRAM_MLX_PYTHON`. See `OMLX.md` for adapter limitations.
+
+## Standalone MLX inference
+
+After setup:
+
+```sh
+sh run.sh --image demo-electricity-bill.png --prompt "Who is the consumer? Answer with just the name." --max-tokens 64
+```
+
+Expected sample answer: `Mr. A. Kumar`.
+
+For OCR:
+
+```sh
+sh run.sh --image your-page.png --prompt "give me ocr for this page" --max-tokens 4096
+```
+
+## Validation and compatibility
+
+Both quantizations passed standalone image inference, oMLX text inference, streamed image
+inference, and settings saves after relocation to a new folder and fresh uv environments.
+The unquantized MLX implementation also passed focused numerical checks against the original
+BF16 model. Details are in `portable_validation.json`, `runtime_validation.json`,
+`inference_validation.json`, and `conversion_report.json`.
+These checks are not a comprehensive OCR benchmark of the quantized model.
+
+The runtime uses MLX for model operations and the original CPU processor.
+Batch size is one. oMLX paged/SSD cache, speculative decoding, grammar constraints,
+tool calling, video, and remote image URLs are not implemented by this adapter.
+Tested with MLX 0.32.5, Transformers 4.57.6, PyTorch 2.10.0 and oMLX 0.8.3.
+
+Verify release files with `.venv/bin/python verify_release.py`.

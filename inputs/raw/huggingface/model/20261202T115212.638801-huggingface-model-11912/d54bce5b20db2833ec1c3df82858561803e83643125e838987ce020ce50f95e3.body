@@ -1,0 +1,127 @@
+---
+license: apache-2.0
+base_model:
+  - thinkingmachines/Inkling-2-Mini
+  - harness-hub/Inkling-2-Mini-pi-adapted
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+library_name: gguf
+tags:
+  - gguf
+  - llama.cpp
+  - basalt
+  - inkling2_loop
+  - moe
+  - gsq-rco
+  - pi-adapted
+  - coding-agent
+  - agents
+  - harness-adapter
+---
+
+# Inkling-2-Mini-pi-adapted — GSQ-RCO GGUF (+ Q8_0 LoRA Attention)
+
+Community **GSQ-RCO GGUF** quantizations of [`harness-hub/Inkling-2-Mini-pi-adapted`](https://huggingface.co/harness-hub/Inkling-2-Mini-pi-adapted) — combining **ISTA-DASLab's GSQ-RCO** sensitivity-allocated MoE expert quants with the **96 exact `Q8_0` LoRA-adapted attention tensors** from `harness-hub`'s official BF16-merged `Q8_0` release.
+
+> Looking for standard `ggml-org` / `unsloth` UD / `Q4_K_M`–`Q6_K` / NVFP4 quants (8.56–23.60 GB)? See [`metazero/Inkling-2-Mini-pi-adapted-GGUF`](https://huggingface.co/metazero/Inkling-2-Mini-pi-adapted-GGUF).
+
+## Available Quants
+
+| File | Size | KLD vs `Q8_0` | Same top-1 | PPL | Base Quant Source | LoRA Attention | Target VRAM (64k ctx) | SHA-256 |
+|---|---:|---:|---:|---:|---|---|---|---|
+| [`Inkling-2-Mini-pi-adapted-GSQ-RCO-IQ2_S.gguf`](https://huggingface.co/metazero/Inkling-2-Mini-pi-adapted-GSQ-RCO-GGUF/blob/main/Inkling-2-Mini-pi-adapted-GSQ-RCO-IQ2_S.gguf) | 9.19 GB | `0.1218` | 85.2% | 7.8398 | `ISTA-DASLab` GSQ-RCO-IQ2_S | `Q8_0` | 12 GB | `c226c9fc88db6ef13fc5424b5b1ec411bf39c032e7ae3e63dff3f68bac284861` |
+| [`Inkling-2-Mini-pi-adapted-GSQ-RCO-Q2_K_XL.gguf`](https://huggingface.co/metazero/Inkling-2-Mini-pi-adapted-GSQ-RCO-GGUF/blob/main/Inkling-2-Mini-pi-adapted-GSQ-RCO-Q2_K_XL.gguf) | 9.99 GB | `0.0814` | 87.7% | 7.5320 | `ISTA-DASLab` GSQ-RCO-Q2_K_XL | `Q8_0` | 12–16 GB | `ff463de63f89c2b2e963583a280febe2d04474cf9aa4ef8f880866b3ad36ed3e` |
+| [`Inkling-2-Mini-pi-adapted-GSQ-RCO-IQ3_XXS.gguf`](https://huggingface.co/metazero/Inkling-2-Mini-pi-adapted-GSQ-RCO-GGUF/blob/main/Inkling-2-Mini-pi-adapted-GSQ-RCO-IQ3_XXS.gguf) | 10.79 GB | `0.0576` | 89.8% | 7.3956 | `ISTA-DASLab` GSQ-RCO-IQ3_XXS | `Q8_0` | 16 GB (w/ vision) | `8cb51ce22a6253568de1051e1db9822367fb6c29e07d618aa0acd50803e71fe8` |
+| [`Inkling-2-Mini-pi-adapted-GSQ-RCO-IQ3_S.gguf`](https://huggingface.co/metazero/Inkling-2-Mini-pi-adapted-GSQ-RCO-GGUF/blob/main/Inkling-2-Mini-pi-adapted-GSQ-RCO-IQ3_S.gguf) | 11.57 GB | `0.0403` | 91.3% | 7.3179 | `ISTA-DASLab` GSQ-RCO-IQ3_S | `Q8_0` | 16 GB (w/ vision) | `11cb2749e61f216fab8a4b53e55b97d1076cab12741ac7b4de0caaeca2fe7ad4` |
+
+* **KLD benchmark (WikiText-2):** Measured via `llama-perplexity --kl-divergence` against `harness-hub/Inkling-2-Mini-pi-adapted-GGUF/Inkling-2-Mini-pi-adapted-Q8_0.gguf` on `Salesforce/wikitext` (`wikitext-2-raw-v1` test split, 64 chunks × 512 ctx; `Q8_0` baseline PPL = `7.1416`). Lower KLD is closer to `Q8_0`.
+* **Optional vision projector (separate file):** [`mmproj-Inkling-2-Mini-BF16.gguf`](https://huggingface.co/metazero/Inkling-2-Mini-pi-adapted-GSQ-RCO-GGUF/blob/main/mmproj-Inkling-2-Mini-BF16.gguf) (mirrored from `ggml-org/Inkling-2-Mini-GGUF`; text-only users don't need to download it).
+* **Reproducibility:** The byte-for-byte `Q8_0` attention splice script is included at [`scripts/splice_q8_attn.py`](https://huggingface.co/metazero/Inkling-2-Mini-pi-adapted-GSQ-RCO-GGUF/blob/main/scripts/splice_q8_attn.py).
+
+## Agentic-Trace KLD Benchmark (Held-Out Terminal-Bench 2.1, `reasoning_effort="high"`)
+
+Measured on real `reasoning_effort="high"` + tool-call trajectories rolled out by `Q8_0` across **all 89 held-out tasks** of [`harborframework/terminal-bench-2.1`](https://huggingface.co/datasets/harborframework/terminal-bench-2.1) (64 chunks × 512 ctx):
+
+| Quant | Size | TB-2.1 KLD vs `Q8_0` | Same top-1 | PPL |
+|---|---:|---:|---:|---:|
+| `GSQ-RCO-IQ3_S` (`+ Q8_0` attn) | 11.57 GB | **`0.0277`** | **92.9%** | 4.2871 |
+| *Control: base `GSQ-RCO-IQ3_S` (no pi LoRA)* | *11.43 GB* | *`0.0287`* | *92.9%* | *4.2843* |
+| `GSQ-RCO-IQ3_XXS` (`+ Q8_0` attn) | 10.79 GB | `0.0393` | 91.8% | 4.2996 |
+
+Splicing the 96 `Q8_0` Pi attention tensors measurably improves KLD toward `pi-adapted Q8_0` (`0.0287 → 0.0277`) while keeping GSQ-RCO's compact Basalt expert footprint (`11.95 GiB` packed with vision).
+
+* **KV-cache quantization on `GSQ-RCO-IQ3_S` (same 89-task corpus):** `f16` KV = `0.0277` (`92.9%` top-1) | **`q8_0` KV = `0.0277` (`92.9%` top-1, lossless)** | `q4_0` KV = `0.0307` (`92.6%` top-1). Use **`q8_0` / `fp8` KV cache** rather than `q4_0`.
+* **Throughput (NVIDIA L4 24 GB, 5 TB-2.1 prompts, `temp=0.0`):** `47.5 tok/s` baseline (fastest baseline of all tested quants); `44.2 tok/s` (`28.9%` accept) with `dspark-Inkling-2-Mini-Q8_0.gguf`.
+
+## How it works
+
+This Pi RL adapter (`r=32`, `alpha=64`) **only modifies 96 tensors** (`blk.0`–`blk.23` `attn_q`, `attn_k`, `attn_v`, `attn_output`). Every MoE expert tensor is completely unchanged between `thinkingmachines/Inkling-2-Mini` and `harness-hub/Inkling-2-Mini-pi-adapted`.
+
+| Tensors | Precision | Source |
+|---|---|---|
+| 96 attention projections (`blk.0`–`blk.23` `attn_q/k/v/output.weight`) | `Q8_0` (459 MiB) | Copied byte-for-byte from `harness-hub/Inkling-2-Mini-pi-adapted-GGUF/Inkling-2-Mini-pi-adapted-Q8_0.gguf` (merged into BF16 prior to quantization) |
+| All other tensors (GSQ-RCO MoE experts, shared weights, metadata) | GSQ-RCO (untouched) | Preserved byte-for-byte from [`ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF`](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF) |
+
+### Why GSQ-RCO + `Q8_0` Attention?
+
+* **Full `Q8_0` LoRA fidelity:** The RL LoRA weight delta is very small (~0.15% of each matrix's norm). Keeping the 96 attention tensors at `Q8_0` avoids losing that signal to low-bit quantization rounding.
+* **Smaller & faster on 12–16 GB GPUs:** Compared to standard `llama-quantize IQ3_S` (`12.01 GiB`), the GSQ-RCO `IQ3_S` build is **1.24 GiB smaller** (`10.77 GiB`, and ~**1.93 GiB smaller** in Basalt expert memory), leaving more VRAM free for KV cache, vision (`mmproj`), and resident experts.
+* **Higher low-bit expert quality:** GSQ-RCO optimizes quantized expert weights with sensitivity allocation to minimize layer-wise output error.
+
+## Upstream Benchmark Results (Harness Hub)
+
+From the [adapter's model card](https://huggingface.co/harness-hub/Inkling-2-Mini-pi-adapted) (measured on unquantized BF16 + adapter in vLLM with `pi`, `reasoning_effort="high"`):
+
+| Benchmark (paired, unquantized vLLM) | Inkling-2-Mini | pi-adapted | Difference |
+|---|---:|---:|---:|
+| Terminal-Bench 2.1, avg@3 (1 h budget) | 44.2% | 56.9% | +12.7% |
+| Terminal-Bench 2.1, pass@3 (1 h budget) | 56.2% | 70.8% | +14.6% |
+| SWE-bench Pro (hard subset, 1 attempt, 2 h) | 66.7% | 70.6% | +3.9% |
+| Output tokens on tasks both solve (Terminal-Bench 2.1) | 15.8k | 9.8k | −38% |
+| Output tokens on tasks both solve (SWE-bench Pro) | 39.2k | 23.6k | −40% |
+| Tool calls on tasks both solve (SWE-bench Pro) | 72 | 48 | −33% |
+
+> **Evaluation note:** The figures above are Harness Hub's unquantized vLLM measurements. These GGUF builds have not been independently re-evaluated on those benchmarks.
+
+## How to Run (`llama.cpp` / Basalt)
+
+Requires `llama.cpp` commit `33aeb17f85869279e3821f746bc645357139bc2c` or newer (`inkling2_loop` support), or **Basalt** (`tools/convert/convert.py`).
+
+```bash
+# Quick start directly from Hugging Face
+llama-server \
+  -hf metazero/Inkling-2-Mini-pi-adapted-GSQ-RCO-GGUF:IQ3_S \
+  -ngl 99 -fa on -c 65536 -np 1 --jinja \
+  --temp 0.8 --top-p 1.0 \
+  --chat-template-kwargs '{"reasoning_effort":"high"}' \
+  --alias inkling-2-mini-pi \
+  --host 127.0.0.1 --port 8080
+```
+
+* **Vision (`mmproj`):** Optional [`mmproj-Inkling-2-Mini-BF16.gguf`](https://huggingface.co/metazero/Inkling-2-Mini-pi-adapted-GSQ-RCO-GGUF/blob/main/mmproj-Inkling-2-Mini-BF16.gguf) is available in this repo (`--mmproj ...`).
+* **Reasoning effort:** Keep `reasoning_effort="high"` (this adapter was trained for high reasoning effort; for `none`, see `harness-hub/Inkling-2-Mini-pi-adapted-preview`).
+
+### Using with `pi` (`~/.pi/agent/models.json`)
+
+```json
+{
+  "providers": {
+    "local": {
+      "baseUrl": "http://127.0.0.1:8080/v1",
+      "api": "openai-completions",
+      "apiKey": "dummy",
+      "models": [{ "id": "inkling-2-mini-pi" }]
+    }
+  }
+}
+```
+
+> Keep `"api": "openai-completions"` — the adapter was trained and evaluated with the Chat Completions API rather than the Responses API.
+
+## Credits & License
+
+* **Base model:** [Thinking Machines Lab (`thinkingmachines/Inkling-2-Mini`)](https://huggingface.co/thinkingmachines/Inkling-2-Mini) — Apache 2.0 (see also Thinking Machines' [Model Acceptable Use Policy](https://thinkingmachines.ai/model-acceptable-use-policy/))
+* **Pi RL adapter & official merged `Q8_0`:** [`harness-hub/Inkling-2-Mini-pi-adapted`](https://huggingface.co/harness-hub/Inkling-2-Mini-pi-adapted) — Apache 2.0
+* **GSQ-RCO quantizations:** [`ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF`](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF)
+* **`mmproj`:** [`ggml-org/Inkling-2-Mini-GGUF`](https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF)
+* **`Q8_0` attention splicing method:** Inspired by [`Makdok/Inkling-2-Mini-pi-adapted-AMD-GGUF`](https://huggingface.co/Makdok/Inkling-2-Mini-pi-adapted-AMD-GGUF)

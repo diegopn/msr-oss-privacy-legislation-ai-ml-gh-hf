@@ -1,0 +1,67 @@
+---
+base_model: thinkingmachines/Inkling-2-Mini
+tags:
+- gguf
+- qat
+- distillation
+- moe
+- inkling2_loop
+- bonsai
+- llama.cpp
+license: apache-2.0
+---
+
+# Inkling-2-Mini Bonsai QAT (`~6.19 GiB` GGUF)
+
+Ultra-low-bit **Quantization-Aware Training (QAT) + KL-Distillation** quantization of **`thinkingmachines/Inkling-2-Mini`** (`26.4B` MoE / `3.4B` active, `inkling2_loop`), designed to run smoothly on **12 GB RAM mobile devices** (verified on Samsung Galaxy Z Flip 6 / Snapdragon 8 Gen 3 at **`~7.0 tok/s`** in upstream `llama.cpp`).
+
+## Quantization Recipe (`bonsai_6g1`, `6.19 GiB`)
+- **Looped core experts (`layers 6..17`, executed 3× per token = 75% of compute):** native **`Q2_0`** (`2.25 bpw`) with learned signed FP16 per-64-block scales (`{-1, 0, +1, +2} * d`)
+- **Outer experts (`layers 0..5` & `18..23`):** native **`Q1_0`** (`1.125 bpw`) with learned FP16 per-128-block scales
+- **Attention & loop controllers:** **`Q8_0`** (calibrated with a 256K-token multi-domain `imatrix`: 35% Code, 25% Russian, 20% English STEM, 20% Math)
+- **Embeddings / LM head:** `Q4_K` / `Q6_K`; norms, routers, shortconv & AttnRes queries: `F32`
+
+## QAT + KL-Distillation Training (`2× NVIDIA H200 NVL`)
+Trained from the frozen BF16 teacher (`ggml-org/Inkling-2-Mini-GGUF`) using **FSDP2 + `torch._grouped_mm` + 8-bit blockwise AdamW** (`85%` KL-divergence at `T=2.0` + `15%` SFT anchor over balanced Code, Russian, English STEM, and Math traces).
+
+### Domain KL Divergence (`T²·KL` vs BF16 Teacher, lower is better)
+
+| Step | Tokens | English | Math | Code | Russian |
+|---:|---:|---:|---:|---:|---:|
+| `step=0` (OptimalPack, pre-QAT) | 0 | 3.70 | 4.94 | 4.96 | 6.79 |
+| `step=15` | 246K | 1.16 | 1.59 | 2.01 | 3.32 |
+| `step=30` | 492K | 1.10 | 1.36 | 1.69 | 2.22 |
+| `step=45` | 737K | 1.01 | 1.27 | 1.54 | 1.87 |
+| `step=60` | 983K | 1.05 | 1.58 | 1.43 | 2.21 |
+| `step=75` (final) | 1.23M | **0.99** | **1.25** | **1.33** | **1.82** |
+
+### WikiText-2 Perplexity (`llama-perplexity`, `wiki.test.raw`, `-c 512 --chunks 4`)
+
+| Model | WikiText-2 PPL | Change vs pre-QAT |
+|---|---:|---:|
+| OptimalPack `bonsai_6g1` (`step=0`, pre-QAT) | `18.99 ± 1.64` | — |
+| **Bonsai QAT v1 (`step=75`)** | **`10.72 ± 0.98`** | **−43.6%** |
+| Reference: `AD-IQ1_S` (`5.59 GiB`, imatrix PTQ) | `8.16 ± 0.64` | — |
+
+## Running in `llama.cpp`
+Works natively with upstream `llama.cpp` (`inkling2_loop` support, zero custom forks required):
+```bash
+llama-cli -m Inkling-2-Mini-Bonsai-QAT-bonsai_6g1-step75.gguf -fa on -c 4096 --temp 0.6 --top-p 0.95 --min-p 0.06 --repeat-penalty 1.05
+```
+
+## Roadmap: v2 (Hybrid QAT) & Supporting GPU Compute
+
+**v2 (in progress)** upgrades the recipe for maximum intelligence within ~7 GiB:
+- **Hybrid frozen + QAT experts:** early `ffn_gate_up_exps` (`0..12`) in imatrix `IQ1_S`, late looped core + coda (`13..23`) in imatrix `IQ2_XXS`, with **all 24 `ffn_down_exps`** initialized via imatrix-weighted signed-scale `Q2_0` and jointly refined via KL-distillation QAT alongside **`Q8_0` STE attention**, routers, loop controllers, and norms.
+- **Two builds from one run:** **Mobile** (`token_embd = Q8_0`, `~6.95 GiB`) for 8 GB GPUs & 12 GB phones, and **Desktop** (`token_embd = BF16`, `~7.35 GiB`) for partial GPU/CPU offload.
+- **Broader multilingual & reasoning coverage:** adds German (`DE`), French (`FR`), Spanish (`ES`), and Chinese (`ZH`) alongside EN / RU / Code / Math, plus varied `reasoning_effort` (`0.0`–`0.9`) and exact `T=1.0` KLD & Top-1 tracking against BF16.
+
+All models in this repo remain **100% open-source (Apache 2.0)**. Because QAT runs on rented `2× H200` GPUs out-of-pocket, any contribution goes directly toward GPU compute hours for longer v2/v3 training runs and future ultra-low-bit open releases:
+
+| Network / Asset | Address |
+|---|---|
+| **TON** (`USDT` / `TON` / `GRAM`) | `UQCT-LvIS4vS-XQZ-NEmQj3U_aeTyHKM_adcGjnTqfeMdHgN` |
+| **TRON TRC-20** (`USDT`) | `TKCigubRdJUTacbX8vHENW4E2YP7ZknbTC` |
+| **Solana** (`SOL` / `USDT` / `USDC`) | `5bA9TAtvGajk7SHPYr99ugT6JopSZ7ynH6pi1CQLqFys` |
+| **Ethereum ERC-20** (`USDC`) | `0xa0e28f7f463229b9c3b939744e96fe0c3ddbd900` |
+| **Bitcoin** (`BTC`) | `16pKamhj7JqDDcsnfWbQm8jYMRdHaTw3ns` |

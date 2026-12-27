@@ -1,0 +1,90 @@
+---
+license: apache-2.0
+base_model: unsloth/Inkling-2-Mini
+pipeline_tag: image-text-to-text
+tags:
+  - gguf
+  - inkling2_loop
+  - squidink
+  - research-preview
+---
+
+# SquidInk Inkling-2-Mini OpenUnc v0.1
+
+**Research preview.** Fully baked community derivative with native text and
+image support, a shared vision projector and an optional DSpark drafter.
+No runtime adapter is required. Production qualification remains incomplete.
+
+This release uses the published ISTA GSQ/RCO IQ3_S quantization and replaces
+20 attention-output tensors with the SquidInk BF16 edit. The remaining 684
+payloads, including all 48 expert tensors, are preserved. The model is
+11,594,576,000 bytes, approximately 3.558 whole-file bits per tensor element.
+It is not the separate experimental two-tensor learned-RCO model.
+
+## Files and verification
+
+The package contains one model, `mmproj-F16.gguf`, and
+`dspark-Inkling-2-Mini-Q8_0.gguf`. Check every size and SHA-256 against
+`release-manifest.json`. Shared assets add 1,143,238,112 bytes; the complete
+binary package is 12,737,814,112 bytes. Runtime memory also includes the KV
+cache and working buffers; a file-size comparison is not a device-fit test.
+
+## Measured results
+
+The comparison is against an equal-size **unedited BF16-attention control**
+derived from the same ISTA file, rather than against the published ISTA original.
+
+| Evaluation | Unedited control | SquidInk candidate |
+| --- | ---: | ---: |
+| Full GSM8K numeric, 1,319 questions | 1,243/1,319 (94.24%) | 1,244/1,319 (94.31%) |
+| Five-task LCB pilot, three samples each | 13/15 (86.67%) | 13/15 (86.67%) |
+
+The GSM8K paired difference is +0.0758 percentage points, with a 95% interval
+of [-0.9098, +1.0614] points. The LCB paired difference is zero. These results
+do not establish an accuracy gain or reproduce ISTA's reported 99.2% task
+retention. All 30 LCB judgments were validated; no failed or truncated answers
+were regenerated. The full 175-task LCB study remains incomplete.
+
+Arithmetic, JSON, tool-schema and synthetic-image smoke checks passed. They
+do not establish broad tool or vision accuracy. Reduced refusal rates have
+not yet been measured on a qualifying held-out set. The edit label describes
+the weight modification, not a measured universal behavior guarantee.
+
+## Runtime
+
+The tested source revision is llama.cpp
+`33aeb17f85869279e3821f746bc645357139bc2c`. Start without speculative decoding:
+
+```sh
+llama-server \
+  -m SquidInk-Inkling-2-Mini-OpenUnc-v0.1-edit-only-ISTA-IQ3_S-derived-attnout-bf16.gguf \
+  --mmproj mmproj-F16.gguf --jinja -c 8192 -ngl 99
+```
+
+Match the chat template and reasoning settings to the task. Benchmark settings
+and interactive chat settings are separate protocols. The LCB pilot used
+xhigh effort, temperature 1 and a 128,000-token output limit; it is not a
+low-latency chat preset.
+
+The optional drafter is included with its verified checksum. A long GSM8K run
+with root DSpark exposed a sequence-removal abort; the coding pilot therefore
+used DSpark off. Short drafting smoke tests do not clear that stability issue.
+Fresh-load and hardware qualification are required for other runtime builds
+and smaller devices. Published measurements used an approximately 96 GiB GPU.
+
+## Scope and terms
+
+This is an edit-only release. No domain post-training or reserved private
+training pool was used. Prime/Unbound changes are not merged into these bytes.
+More complete quality, refusal, smaller-device and release checks remain open.
+
+See `LICENSE` and `NOTICE` for attribution and modifications. Upstream cards
+identify Apache-2.0 and also reference the
+[Model Acceptable Use Policy](https://thinkingmachines.ai/model-acceptable-use-policy/).
+This release is intended for lawful research and use in accordance with the
+applicable terms. The linked circumvention provision addresses policy-prohibited
+conduct or content; the edit is not permission for such uses. No unrestricted
+rights or general legal clearance are claimed.
+
+Source, full protocols and limitations:
+[vincentkoc/squidink-inkling-mini](https://github.com/vincentkoc/squidink-inkling-mini).

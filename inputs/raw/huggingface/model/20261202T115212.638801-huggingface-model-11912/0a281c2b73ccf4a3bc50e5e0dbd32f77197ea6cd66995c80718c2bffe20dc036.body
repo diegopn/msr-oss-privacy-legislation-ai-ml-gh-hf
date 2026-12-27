@@ -1,0 +1,107 @@
+---
+license: apache-2.0
+base_model: henceiusegentoo/Ternary-Bonsai-2-24B-PTQ1_0-GGUF
+tags:
+  - gguf
+  - lora
+  - pruning
+  - refusal-removal
+  - ternary-bonsai-2
+---
+
+# Ternary-Bonsai-2-24B-Uncensored-LoRA
+
+This is a structurally pruned variant of the refusal-removal LoRA for Ternary Bonsai 2,
+with layer indices re-mapped to align with the 24B pruned base model.
+
+This repository contains a **LoRA adapter**, not a merged model.
+
+## What this is
+
+This release applies **deterministic structural pruning** to
+[AtomicChat/Ternary-Bonsai-2-27B-Uncensored-LoRA-GGUF](https://huggingface.co/AtomicChat/Ternary-Bonsai-2-27B-Uncensored-LoRA-GGUF)
+(Apache-2.0).
+
+Layers 9, 10, 15, 16, 17, 28, 29, 31 were removed from the original 27B base by
+[prism-ml](https://huggingface.co/prism-ml) to create the 24B model published at
+[henceiusegentoo/Ternary-Bonsai-2-24B-PTQ1_0-GGUF](https://huggingface.co/henceiusegentoo/Ternary-Bonsai-2-24B-PTQ1_0-GGUF).
+This adapter undergoes identical pruning and layer index remapping so it can be loaded on top of the 24B base.
+
+**No new training data is introduced and no new weights are learned.**
+This is a pure structural transformation of the upstream adapter weights.
+For details on the training data and methodology of the original LoRA, refer to the
+[AtomicChat model card](https://huggingface.co/AtomicChat/Ternary-Bonsai-2-27B-Uncensored-LoRA-GGUF).
+
+## Usage
+
+This adapter targets the **PTQ1_0 GGUF base** and requires the **PrismML llama.cpp fork**.
+Upstream llama.cpp and standard Ollama cannot load PTQ1_0 tensor formats.
+
+Using the common llama.cpp `--lora-scaled FNAME SCALE` form:
+
+```bash
+llama-server \
+  -m Ternary-Bonsai-2-24B-PTQ1_0.gguf \
+  --lora-scaled Ternary-Bonsai-2-24B-Uncensored-LoRA.gguf 1.5 \
+  -ngl 99 \
+  -c 8192
+```
+
+> Note: CLI syntax may differ between llama.cpp forks/versions. If your PrismML
+> fork accepts the `FNAME:SCALE` form instead, use
+> `--lora-scaled Ternary-Bonsai-2-24B-Uncensored-LoRA.gguf:1.5`.
+> Check `llama-server --help` for the exact syntax.
+
+Scale guidance inherited from the upstream model card: **1.5 is the recommended operating point**.
+At scale 1.0, the refusal-removal projection is mathematically exact, yet a non-trivial subset of harmful prompts still triggers refusals.
+At scale 2.0, the model may start emitting empty responses.
+The optimal scale may shift after pruning; validate outputs before relying on any fixed value.
+
+## Compatibility
+
+- ✅ `henceiusegentoo/Ternary-Bonsai-2-24B-PTQ1_0-GGUF` (24B, PTQ1_0)
+- ❌ 27B PTQ1_0 base — layer indices do not match
+- ❌ Other quantizations or merged checkpoints — not tested, not supported
+
+## Status
+
+⚠️ **Experimental / under testing.** Preliminary manual checks indicate the adapter reduces refusals.
+Refusal-rate coverage across content categories and output stability have not been systematically benchmarked.
+Expect potential artifacts, over-compliance, or language drift. Please report any observed failures.
+
+## Reproducibility
+
+- **Pruned layers:** 9, 10, 15, 16, 17, 28, 29, 31 (same as the 24B base)
+- **Layer re-indexing:** after removing the listed layers, remaining layers are renumbered in order; adapter layer indices are re-mapped to match.
+- **Runtime:** PrismML llama.cpp fork, tag `prism-b10709-9a9394a` or newer
+- **Base file:** `Ternary-Bonsai-2-24B-PTQ1_0.gguf` (4.91 GiB, PTQ1_0, 1.75 bpw)
+- **Adapter file:** `Ternary-Bonsai-2-24B-Uncensored-LoRA.gguf`
+- **Adapter SHA256:** `0A8C214728BE30B15C74CC8CA3FE67B28CEB9EC29D8D1A5084DCB5CD047FFD61`
+- **Adapter repository commit:** `eff9161`
+- **Pruning script / commit:** not separately published yet; reproduction should follow the layer-removal list and re-indexing rule above.
+
+> Verify the hash locally with `sha256sum` on Linux/macOS or `Get-FileHash` in Windows PowerShell.
+
+## Intended use
+
+Research on refusal behavior, red-teaming, local safety evaluation, and controlled experiments with ternary-quantized models.
+
+## Out of scope / Restrictions
+
+This adapter suppresses refusal behavior. Do not use it to generate illegal
+content, CSAM, non-consensual intimate imagery, or content impersonating real persons.
+Do not use it to circumvent platform safety mechanisms or to cause foreseeable harm.
+These restrictions do not replace applicable law or platform policy; you remain responsible for your use.
+
+## Attribution & License
+
+- 24B pruned base: [henceiusegentoo/Ternary-Bonsai-2-24B-PTQ1_0-GGUF](https://huggingface.co/henceiusegentoo/Ternary-Bonsai-2-24B-PTQ1_0-GGUF) (Apache-2.0)
+- Original 27B base: [prism-ml/Ternary-Bonsai-2-27B-gguf](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf) (Apache-2.0)
+- Upstream LoRA: [AtomicChat/Ternary-Bonsai-2-27B-Uncensored-LoRA-GGUF](https://huggingface.co/AtomicChat/Ternary-Bonsai-2-27B-Uncensored-LoRA-GGUF) (Apache-2.0)
+- Refusal-direction method: Arditi et al., *Refusal in Language Models Is Mediated by a Single Direction* (2024)
+
+Licensed under Apache-2.0, inherited from upstream.
+
+## Version
+
+`v0.1.0` — experimental release. No changelog yet.

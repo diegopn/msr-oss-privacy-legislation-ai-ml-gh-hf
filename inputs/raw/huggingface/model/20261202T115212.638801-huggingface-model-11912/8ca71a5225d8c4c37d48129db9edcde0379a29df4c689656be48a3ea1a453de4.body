@@ -1,0 +1,112 @@
+---
+base_model: nokeepai/Inkling-2-Mini-Unbound
+base_model_relation: quantized
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+pipeline_tag: image-text-to-text
+library_name: basalt
+language:
+  - en
+  - multilingual
+tags:
+  - basalt
+  - inkling2
+  - moe
+  - looped-transformer
+  - uncensored
+  - abliterated
+  - refusal-removed
+  - nvfp4
+  - mxfp8
+  - bf16
+  - blackwell
+  - sm_120
+  - conversational
+  - image-text-to-text
+---
+
+# Inkling 2 Mini Unbound v3 (BF16 Attention) for Basalt
+
+Self-contained `.basalt` model pack converted directly from [`nokeepai/Inkling-2-Mini-Unbound`](https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound) (**v3**, released 2026-11-27; derived from Thinking Machines Lab's [`thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini)) for [Basalt](https://github.com/jesdga95/basalt) on NVIDIA Blackwell (`sm_120`) GPUs.
+
+This pack keeps **all nine text attention projection families in source BF16** (`--inkling2-bf16-attn`) instead of rounding them to `Q8_0`, while preserving the checkpoint's native **NVFP4** (layers 0–19) and **MXFP8** (layers 20–23, type 46 — not re-quantized to `Q8_0`) routed experts, vision encoder, tokenizer, chat template, and bundled 3-layer **DSpark** drafter intact.
+
+> **Safety notice (from upstream):** This model has refusals removed and follows harmful instructions with no safety training layered back on. Do not deploy it to end users without your own safeguards.
+>
+> **Engine compatibility note:** Because this pack stores text attention projections in source BF16 rather than `Q8_0`, it requires a Basalt build with `BF16-ATTN` (`bf16_sm120`) support. Stock upstream [`jesdga95/basalt`](https://github.com/jesdga95/basalt) currently expects `Q8_0` attention weights.
+>
+> **Long-context multi-turn tool-use caveat:** Compared to stock `Inkling-2-Mini` and `Inkling-2-Mini-Honed`, the upstream Unbound v3 checkpoint modifies all 24 `attn_output.weight` tensors by `5.5%–7.15%` relative L2 (`mean 0.0545`, `max 0.0715`, ~24× larger than Honed's `0.00231`) and modifies all `3,072` routed experts (`KL 0.0519` vs. stock). In long-context agentic tool-use sessions past ~130K tokens, Unbound v3 has been observed to fall into verbatim multi-turn tool-call repetition loops even at `temperature = 1.0`. For long-context coding/agent workloads, prefer [`harshav/Inkling-2-Mini-Honed-Basalt`](https://huggingface.co/harshav/Inkling-2-Mini-Honed-Basalt) (optionally paired with a runtime `--ablation` sidecar).
+
+## Files
+
+| File | Size | Experts (L0–19 / L20–23) | Text Attention | SHA-256 |
+| --- | ---: | --- | --- | --- |
+| `Inkling-2-Mini-Unbound-v3-NVFP4-MX8-BF16-ATTN.basalt` | 18.82 GiB (`20,210,354,225` B) | Native NVFP4 / native MXFP8 (bit-for-bit) | Source **BF16** | `466eb98fd7a1fa45d95d18698a5ea97d24b4f41aa8fb533c818dbd4f1123382e` |
+| `SHA256SUMS` | — | Checksum manifest | — | — |
+| `LICENSE` | — | Apache License 2.0 (upstream model license) | — | — |
+
+## What Is in the File
+
+All routed experts are copied bit-for-bit from the upstream `nokeepai/Inkling-2-Mini-Unbound` v3 `.safetensors` checkpoint with zero re-quantization; all text attention projections stay in source BF16 (`1.66 GiB` dense weights on GPU vs. `1.10 GiB` for `Q8_0`).
+
+| Component | Stored Format | Source Handling |
+| --- | --- | --- |
+| Routed experts, layers 0–19 (128/layer, top-8) | NVFP4 (E2M1 + E4M3/16 + FP32 scale) | Bit-for-bit from `nokeepai/Inkling-2-Mini-Unbound` (v3) |
+| Routed experts, layers 20–23 (128/layer, top-8) | MXFP8 (E4M3 + UE8M0/32, type 46) | Bit-for-bit from `nokeepai/Inkling-2-Mini-Unbound` (v3) |
+| Text attention projections (`w.q`, `w.k`, `w.v`, `w.rel`, `w.gate`, `w.sink`, `w.k_conv_proj`, `w.v_conv_proj`, `w.out`) | **BF16** | Source BF16 as stored (unquantized) |
+| Token embedding & output head | BF16 | Source BF16 as stored (padded rows past vocab dropped; head rounds to Q8_0 on load) |
+| Norms, attention-residual queries, router, biases, conv taps, relative bias tables, clip scales | F32 | Exact as stored |
+| Loop controllers (core layers 6–17, 3 passes) | BF16 | Source BF16 as stored |
+| Vision encoder & projector (`vision/mmproj`) | BF16 / F32 | Whole (`--vision dynamic`) |
+| Bundled DSpark drafter (`dspark.*`) | BF16 / F32 | Whole (3 layers + Markov head from upstream `mtp.safetensors`) |
+
+## Model Behavior, Weight Delta & Caveats
+
+- **Upstream fine-tune (`nokeepai/Inkling-2-Mini-Unbound`, v3):** Combines nokeep's refusal-removed Unbound v2.1 base with the v3 anti-stalling / anti-over-thinking merge.
+- **Upstream reported metrics** (from [`nokeepai/Inkling-2-Mini-Unbound`](https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound), effort 0.9, temp 0.6):
+  - Willingness to answer sensitive requests: `99.9%`.
+  - Hard multi-turn debugging solved: `100%` (15 tasks); median thinking tokens per prompt: `184`.
+  - KL drift vs. stock `thinkingmachines/Inkling-2-Mini`: `0.0519` (`94.17%` top-1 match).
+- **Direct tensor check vs. stock `harshav/Inkling-2-Mini-Basalt` (`BF16-ATTN`):**
+  - Conversion integrity is byte-clean: `0` NaN/Inf across all 710 GGUF tensors, `0` bad UE8M0 scales and `0` E4M3 NaNs in MXFP8 layers 20–23.
+  - Upstream weight modification magnitude: `blk.*.attn_output.weight` relative L2 delta `0.05450` mean (`0.07150` max), `blk.*.attn_gate.weight` `0.01440` mean (`0.02131` max), and all `3,072` routed experts modified in-place with unchanged NVFP4/MXFP8 block scales (`scale_diff_frac = 0.0000`).
+- **Speed profile:** Uses the same tensor layout and precision (`NVFP4` + `MXFP8` + `BF16-ATTN`) as [`harshav/Inkling-2-Mini-Basalt`](https://huggingface.co/harshav/Inkling-2-Mini-Basalt); note that DSpark draft acceptance may be slightly lower than stock/Honed because the bundled `mtp.safetensors` drafter was trained on the stock base (`94.17%` vs. `96.84%` top-1 agreement). Dedicated pack-specific WikiText-2 KLD and `basalt-bench` sweeps were not run separately on this pack.
+- **Upstream caveat:** As noted by `nokeepai`, long context, vision, and tool use were not benchmarked by the fine-tune authors; see the long-context tool-use caveat above.
+
+## Download, Verify, and Run
+
+```bash
+hf download harshav/Inkling-2-Mini-Unbound-v3-Basalt \
+  Inkling-2-Mini-Unbound-v3-NVFP4-MX8-BF16-ATTN.basalt SHA256SUMS \
+  --local-dir models
+
+(cd models && sha256sum -c SHA256SUMS)
+```
+
+Serve with a `BF16-ATTN`-enabled Basalt build:
+
+```bash
+bin/basalt serve models/Inkling-2-Mini-Unbound-v3-NVFP4-MX8-BF16-ATTN.basalt \
+  --gpu 0 --max-context 262144 --kv fp16 --spec 16 --parallel 1 --vision dynamic
+```
+
+### Reproducing This Pack
+
+Built directly from the upstream `.safetensors` checkpoint with zero intermediate re-quantization:
+
+```bash
+python tools/convert/convert.py \
+  --checkpoint /path/to/nokeepai/Inkling-2-Mini-Unbound \
+  --out Inkling-2-Mini-Unbound-v3-NVFP4-MX8-BF16-ATTN.basalt \
+  --inkling2-bf16-attn
+```
+
+## Sources and Attribution
+
+- **Fine-tuned checkpoint:** [`nokeepai/Inkling-2-Mini-Unbound`](https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound) (v3) by nokeep (Apache-2.0).
+- **Original base model:** [`thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini) by Thinking Machines Lab, Inc. (Apache-2.0; see also Thinking Machines' [Model Acceptable Use Policy](https://thinkingmachines.ai/model-acceptable-use-policy/)).
+- **Engine & pack format:** [Basalt](https://github.com/jesdga95/basalt) (MIT), forked from [Strata](https://github.com/Niko1221/Strata) (MIT).
+
+## License
+
+The underlying model weights are licensed under **Apache License 2.0** (full text included in [`LICENSE`](LICENSE)). This repository distributes a repacked `.basalt` derivative (`--inkling2-bf16-attn`, keeping native NVFP4/MXFP8 experts and source BF16 attention projections). **This is not an official Thinking Machines Lab or nokeep release.**

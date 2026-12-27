@@ -1,0 +1,107 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+base_model: thinkingmachines/Inkling-2-Mini
+base_model_relation: quantized
+library_name: llama.cpp
+pipeline_tag: image-text-to-text
+tags:
+- gguf
+- quantized
+- inkling
+- moe
+- nvfp4
+- 24gb
+---
+
+# Inkling 2 Mini, ATX GGUF (24 GB)
+
+> Requires **llamAmpere v0.7.4** or newer. **v0.7.5** is faster with the same files (numbers below).
+
+[Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) quantized for 24 GB RTX 30-series (Ampere)
+cards. The whole model runs on the GPU, with a 262,144-token context by default (up to 385,024 on one 24 GB card
+with the 5.4 bpw file, and 614,400 with the 4.4 bpw file) and a speculative drafter.
+
+These files need **llamAmpere** (Linux and Windows). They will not load on stock llama.cpp. Image input works with the
+vision file `mmproj-Inkling-2-Mini-F16.gguf` (or the smaller `mmproj-Inkling-2-Mini-Q8_0.gguf`), from llamAmpere
+v0.7.4.1. For 8, 10 and 12 GB cards, see
+[jakeatx/Inkling-2-Mini-ATX-SmallCard-GGUF](https://huggingface.co/jakeatx/Inkling-2-Mini-ATX-SmallCard-GGUF).
+
+## Lineup
+
+| File | Size | Bits per weight | Use |
+|---|---|---|---|
+| `Inkling-2-Mini-ATX-NVFP4Q8-5.4bpw.gguf` | 17.56 GB | 5.4 | 24 GB, higher precision |
+| `Inkling-2-Mini-ATX-AI4-4.4bpw.gguf` | 14.37 GB | 4.4 | 24 GB, balanced: smaller file, faster at 100K |
+| `Inkling-2-Mini-ATX-Drafter-Q8_0.gguf` | 0.45 GB | Q8_0 | drafter, use with either file |
+| `mmproj-Inkling-2-Mini-F16.gguf` | 0.64 GB | F16 | vision projector (image input), optional |
+| `mmproj-Inkling-2-Mini-Q8_0.gguf` | 0.35 GB | Q8_0 | smaller vision projector, same answers in our tests |
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `Inkling-2-Mini-ATX-NVFP4Q8-5.4bpw.gguf` | 17,557,184,320 | `866b518988bb4ef349521cb0557694c562e4d4b6df193b3f05130fa1c2f4f4c4` |
+| `Inkling-2-Mini-ATX-AI4-4.4bpw.gguf` | 14,372,112,160 | `a74610607c0cb1f0ea667ea42339c9def371fa0cc4fcaedc5bf0cb2b12680069` |
+| `Inkling-2-Mini-ATX-Drafter-Q8_0.gguf` | 453,522,464 | `34075fcacd5b93f74c2e5ab7f31ac64de1f7a7d1c14183b9d4a51e557ea45dd2` |
+| `mmproj-Inkling-2-Mini-F16.gguf` | 639,348,192 | `b404b54d18491fe9ece1490640ca3296f73b70931a8f4151dad1f372b4405aa4` |
+| `mmproj-Inkling-2-Mini-Q8_0.gguf` | 345,910,752 | `efbc56529a00e805d9cfb0ef9c43e68150bb8746f33d48b89ed28d50013c2ef8` |
+
+## Run it
+
+**Linux**
+
+```bash
+hf download jakeatx/Inkling-2-Mini-ATX-GGUF Inkling-2-Mini-ATX-NVFP4Q8-5.4bpw.gguf Inkling-2-Mini-ATX-Drafter-Q8_0.gguf --local-dir models/inkling
+llama-server --preset 24ink -m models/inkling/Inkling-2-Mini-ATX-NVFP4Q8-5.4bpw.gguf -md models/inkling/Inkling-2-Mini-ATX-Drafter-Q8_0.gguf
+
+# smaller file:
+hf download jakeatx/Inkling-2-Mini-ATX-GGUF Inkling-2-Mini-ATX-AI4-4.4bpw.gguf Inkling-2-Mini-ATX-Drafter-Q8_0.gguf --local-dir models/inkling
+llama-server --preset 24ink -m models/inkling/Inkling-2-Mini-ATX-AI4-4.4bpw.gguf -md models/inkling/Inkling-2-Mini-ATX-Drafter-Q8_0.gguf
+```
+
+**Windows** (PowerShell, from the unzipped llamAmpere Windows release)
+
+```powershell
+hf download jakeatx/Inkling-2-Mini-ATX-GGUF Inkling-2-Mini-ATX-NVFP4Q8-5.4bpw.gguf Inkling-2-Mini-ATX-Drafter-Q8_0.gguf --local-dir models\inkling
+.\llama-server.exe --preset 24ink -m models\inkling\Inkling-2-Mini-ATX-NVFP4Q8-5.4bpw.gguf -md models\inkling\Inkling-2-Mini-ATX-Drafter-Q8_0.gguf
+```
+
+**Images:** download `mmproj-Inkling-2-Mini-F16.gguf` too and add `--mmproj models/inkling/mmproj-Inkling-2-Mini-F16.gguf`.
+The server then accepts `image_url` parts in `/v1/chat/completions`. On 24 GB the projector runs on the GPU (about
+0.75 GB of VRAM) and the drafter stays on.
+
+The server listens on http://127.0.0.1:8080 (OpenAI-compatible API). The preset sets a 262,144-token context, one
+slot and the 4-bit KV cache. Any flag you pass explicitly overrides the preset.
+
+## Speed
+
+llamAmpere v0.7.5 on one RTX 3090, `--preset 24ink` with the drafter, 262,144-token context. Decode in tokens per
+second for a chat reply after a prompt of the given length; in parentheses, the previous build v0.7.4.1 measured the
+same way. Stock llama.cpp on the same card for comparison:
+
+| Engine and file | Size | 3K prompt | 32K prompt | 100K prompt | Prefill at 100K | Max context |
+|---|---:|---:|---:|---:|---:|---:|
+| llamAmpere 0.7.5, `Inkling-2-Mini-ATX-NVFP4Q8-5.4bpw.gguf` | 17.6 GB | **185.2** (168.2) | **179.0** (160.0) | **141.8** (128.2) | **2,462** (1,697) tok/s | 385,024 |
+| llamAmpere 0.7.5, `Inkling-2-Mini-ATX-AI4-4.4bpw.gguf` | 14.4 GB | **188.7** (181.7) | **186.9** (171.4) | **144.9** (139.1) | **2,692** (1,954) tok/s | 614,400 |
+| stock llama.cpp b12627, Unsloth UD-Q4_K_XL | 17.6 GB | 51.3 | 48.4 | 33.3 | 249 tok/s | 278,528 |
+
+Chat template, temperature 1, 5,120-token replies, 6 seeds per build with both builds in ABBA order on the same card.
+Measured on an RTX 3090 Ti limited to 350 W and shown 2% lower as RTX 3090 figures; the 32K rows use a 31,985-token
+prompt. Ours use the 4-bit SJ-KVaRN KV cache; stock llama.cpp uses its 8-bit KV cache and no drafter. Max context = the
+largest context that starts and finishes a 100K-token prompt plus a reply within 23,552 MiB (stock llama.cpp fits that
+only at 32-token prompt batches; with 16-bit KV it reaches 147,456).
+
+## Quality
+
+KL divergence against the full-precision model (lower is closer) and how often the top token matches, on coding,
+agentic and RAG chats (16,200 scored tokens), 4-bit KV:
+
+| File | Size | Mean KLD | Same top token |
+|---|---:|---:|---:|
+| `Inkling-2-Mini-ATX-NVFP4Q8-5.4bpw.gguf` | 17.6 GB | 0.0032 | 98.1% |
+| `Inkling-2-Mini-ATX-AI4-4.4bpw.gguf` | 14.4 GB | 0.0060 | 97.1% |
+| Unsloth UD-Q4_K_XL (for comparison) | 17.6 GB | 0.0032 | 97.9% |
+
+## License
+
+Apache 2.0, the same as the base model. See the
+[Inkling 2 Mini model card](https://huggingface.co/thinkingmachines/Inkling-2-Mini) and its acceptable use policy.

@@ -1,0 +1,63 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+base_model: thinkingmachines/Inkling-2-Mini
+library_name: mlx
+pipeline_tag: image-text-to-text
+tags: [mlx, mlx-serve, inkling2, moe]
+---
+
+# Inkling 2 Mini, MLX 8-bit
+
+Runs on mlxserve.com [Download](https://github.com/ddalcu/mlx-serve/releases)
+
+[thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (26.4B total, 3.4B active,
+text + images) in mlx-lm's layout.
+
+- **Experts:** the release's own bytes, untouched (NVFP4 on layers 0-19, MXFP8 on 20-23).
+- **Attention, embedding and head:** affine 8-bit, group 64. The release stores these in bf16.
+- **Vision tower:** bf16.
+- **Draft heads:** the bundled block drafter, `mtp.safetensors` (0.64 GB), and the DFlash2 draft in `drafter/` (0.99 GB, below).
+- **Size:** 19.7 GB.
+
+## Quality
+
+Teacher-forced top-20 against the release, over 8 held-out files (7,318 positions):
+
+| | Mean KLD | Top-1 agreement | Perplexity |
+|---|---|---|---|
+| Release | – | – | 6.147 |
+| This pack | 0.0040 | 97.2% | 6.149 |
+
+0.0040 is the measurement's noise floor: two exact computations of one pack differ by 0.0037-0.0042.
+
+The pack also loads in mlx-lm #2086. Over 3,995 positions, mlx-serve and mlx-lm agree on it to KLD 0.0030 (top-1 97.9%).
+
+## Speed (mlx-serve)
+
+llmprobe 0.6.18, greedy, 192-token decode. Drafted rows use the bundled draft head, which mlx-serve loads on M3 and later.
+
+| Mac | Decode | Decode, drafted | Prompt processing |
+|---|---|---|---|
+| M5 Ultra | 118 tok/s | up to 155 tok/s | 4,900 tok/s |
+| M4 Max | 84 tok/s | up to 96 tok/s | 1,010 tok/s |
+| M1 Pro 32 GB | 28 tok/s | – | 190 tok/s |
+
+Against the release served as is, it decodes ~15% faster at the same quality. The bf16 attention and head are read in full every token; 8-bit halves those bytes.
+
+## The DFlash2 draft (`drafter/`)
+
+`drafter/config.json` and `drafter/model.safetensors` are
+[incoai/Inkling-2-Mini-DFlash2](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2) as published: bf16, both files
+unchanged, Apache-2.0. It is a draft model for speculative decoding, not a language model on its own: it proposes a
+block of tokens a step and Inkling 2 Mini checks every one, so the text stays the model's own.
+
+mlx-serve builds with DFlash2 support ([mlx-serve#1331](https://github.com/ddalcu/mlx-serve/pull/1331)) draft with it
+in place of the bundled head, for one chat and for several at once. Earlier builds decline the folder by name and serve
+the pack with the bundled head, as before.
+
+## Run
+
+```
+mlx-serve --model ddalcu/Inkling-2-Mini-MLX-8bit --serve
+```

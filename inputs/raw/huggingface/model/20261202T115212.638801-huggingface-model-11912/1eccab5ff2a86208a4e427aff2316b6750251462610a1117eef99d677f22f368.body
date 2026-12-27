@@ -1,0 +1,70 @@
+---
+library_name: mlx
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+base_model:
+- nokeepai/Inkling-2-Mini-Unbound
+- thinkingmachines/Inkling-2-Mini
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+tags:
+- mlx
+- oq
+- omlx
+- splash
+- quantized
+- inkling2
+- inkling2_loop
+- mtp
+- dspark
+- dflash2
+- uncensored
+- abliterated
+- image-text-to-text
+---
+
+# Inkling-2-Mini-Unbound-v3-oQ8e-mtp
+
+This model was quantized using [oQ](https://github.com/jundot/omlx) (oMLX v0.8.4) mixed-precision quantization with oQe imatrix calibration (`128 samples x 512 tokens` on `oqe_code_multilingual`).
+
+A mixed-precision MLX checkpoint of [nokeepai/Inkling-2-Mini-Unbound](https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound) (**v3**, released 2026-11-27), built on [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (26.4B total, 3.4B active parameters across a 3-pass middle loop). Unbound v3 adds the RL-trained Prime add-on on top of directional ablation to curb over-thinking and reasoning loops in coding and debugging tasks while keeping multimodal vision and tool-calling capabilities intact. Includes the language model, vision encoder, and bundled DSpark draft in `mtp.safetensors`.
+
+Requires oMLX 0.8.4+ (native MLX or Splash 1.7.3 + [incoai/Inkling-2-Mini-DFlash2](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2)).
+
+The effective average is 5.619 bits/weight for the language model and vision encoder, or 5.741 bits/weight including the DSpark draft.
+
+> **Warning:** The upstream Unbound v3 model has refusals removed and has no additional safety filtering layered on top.
+
+## Quantization and Bit Distribution
+
+oQ8e keeps the routed experts of layers 0 to 19 in their source NVFP4 format and layers 20 to 23 in their source MXFP8 format without re-quantization loss, while quantizing attention projections, embeddings, and the vocabulary head to affine 8-bit using oQe imatrix calibration. The vision encoder and the DSpark draft keep BF16, and the router and loop controllers keep FP32.
+
+| Storage format | Logical weights | Share of total | Tensor storage | Effective bits/weight |
+|---|---|---|---|---|
+| NVFP4, group 16 | 20.384B | 76.327% | 10.679 GiB | 4.50 |
+| Affine 8-bit, group 64 | 1.572B | 5.887% | 1.556 GiB | 8.50 |
+| MXFP8, group 32 | 4.077B | 15.265% | 3.916 GiB | 8.25 |
+| BF16 | 0.637B | 2.387% | 1.187 GiB | 16.00 |
+| FP32 | 0.036B | 0.133% | 0.133 GiB | 32.00 |
+| **Total** | **26.707B** | **100%** | **17.470 GiB** | **5.619** |
+
+## Storage Breakdown
+
+| Component | Logical weights | Storage |
+|---|---|---|
+| Language model | 26.388B | 18.122 GB / 16.877 GiB |
+| Vision | 0.318B | 0.637 GB / 0.593 GiB |
+| DSpark draft (MTP) | 0.318B | 0.636 GB / 0.592 GiB |
+| **Total** | **27.024B** | **19.394 GB / 18.062 GiB** |
+
+## Local Verification (Apple M3 Max 128 GB, oMLX 0.8.4 + Splash 1.7.3 + DFlash 2)
+
+| Check | Result |
+|---|---|
+| 3-Bug Python `TTLCache` debug (`reasoning_effort=high`, `max_tokens=2048`) | **22 s**, 807 tokens (554 reasoning), solved cleanly (`finish_reason=stop`) |
+| Function tool calling (`reasoning_effort=medium`) | **~1.6 s**, 75 tokens (28 reasoning), **65.2 tok/s**, valid JSON args |
+| Multimodal vision (`1200x760` PNG via `/v1/responses`) | **~6 s**, 132 tokens (103 reasoning), accurate scene description |
+
+## License
+
+Apache 2.0, following `nokeepai/Inkling-2-Mini-Unbound` and `thinkingmachines/Inkling-2-Mini`.

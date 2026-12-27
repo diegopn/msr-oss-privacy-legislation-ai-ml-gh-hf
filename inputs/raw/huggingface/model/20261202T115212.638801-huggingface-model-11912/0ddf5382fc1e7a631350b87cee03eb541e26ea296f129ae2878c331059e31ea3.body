@@ -1,0 +1,61 @@
+---
+license: apache-2.0
+pipeline_tag: image-text-to-text
+library_name: gguf
+base_model: thinkingmachines/Inkling-2-Mini
+tags:
+  - gguf
+  - inkling2
+  - moe
+  - gsq
+  - rco
+  - mixed-precision
+  - multimodal
+  - refusal-suppression
+---
+
+# Inkling-2-Mini · GSQ-RCO-derived standalone GGUFs
+
+Four standalone mixed-precision GGUFs derived from [ISTA-DASLab's Inkling-2-Mini GSQ-RCO releases](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF) and [AtomicChat's Inkling-2-Mini refusal-suppression adapter](https://huggingface.co/AtomicChat/Inkling-2-Mini-Uncensored-GGUF). The underlying model is [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini). Each GGUF contains the merged weights and runs without a separate adapter. The optional BF16 vision projector is unchanged from ISTA-DASLab's release.
+
+中文：本仓库提供四个可独立加载的 GGUF。它们基于 ISTA-DASLab 的 GSQ-RCO 量化版本，合并了 AtomicChat 的拒绝抑制权重；运行时不需要额外加载适配器。视觉投影文件沿用上游版本。
+
+## Files
+
+| Model file | Size | Intended trade-off |
+| --- | ---: | --- |
+| [IQ2_S](Inkling-2-Mini-GSQ-RCO-IQ2_S-Uncensored.gguf) | 8.98 GB | Smallest download and memory use |
+| [Q2_K_XL](Inkling-2-Mini-GSQ-RCO-Q2_K_XL-Uncensored.gguf) | 9.79 GB | Between IQ2_S and IQ3_XXS in size |
+| [IQ3_XXS](Inkling-2-Mini-GSQ-RCO-IQ3_XXS-Uncensored.gguf) | 10.61 GB | Intermediate size |
+| [IQ3_S](Inkling-2-Mini-GSQ-RCO-IQ3_S-Uncensored.gguf) | 11.43 GB | Largest of these four files |
+| [BF16 vision projector](mmproj-Inkling-2-Mini-BF16.gguf) | 0.64 GB | Optional image input; unchanged from [ISTA-DASLab](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF) |
+
+Sizes are decimal. Download **one** main GGUF; add the projector only for image input. [SHA256SUMS](SHA256SUMS) contains the file checksums.
+
+## Use with llama.cpp
+
+Use a [llama.cpp](https://github.com/ggml-org/llama.cpp) build that supports the Inkling 2 loop architecture. The local checks used commit [`2a8bf0f`](https://github.com/ggml-org/llama.cpp/commit/2a8bf0f593472159d8805e9c2a6efb482634db05) on one A100 80 GB GPU.
+
+```bash
+llama-server \
+  -m Inkling-2-Mini-GSQ-RCO-IQ3_S-Uncensored.gguf \
+  --mmproj mmproj-Inkling-2-Mini-BF16.gguf \
+  --jinja -ngl 99 -c 32768 -np 1 --port 8081
+```
+
+Omit `--mmproj` for text-only use. To select another precision, change the main GGUF filename. No `--lora` argument is needed.
+
+## How these files were made
+
+The four starting GGUFs are the corresponding [ISTA-DASLab GSQ-RCO quantizations](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF). [AtomicChat's rank-1 adapter](https://huggingface.co/AtomicChat/Inkling-2-Mini-Uncensored-GGUF) was merged into 49 target tensors with `llama-export-lora`. The 48 changed tensors that had quantized source types were converted back to **their source tensor types**; the edited token embedding remained BF16. All other tensors retained their original types and values. The resulting files contain no LoRA runtime metadata.
+
+The original GSQ-RCO search and calibration were **not rerun** after the edit. Thus these are GSQ-RCO-**derived** files, rather than newly calibrated GSQ-RCO results. No [Heretic](https://github.com/p-e-w/heretic) pass was used. The source GGUF revision was `f0da1097633dd7c2f5733e4077cff861be122245`; the adapter revision was `c311009ce2b34e35c07a0f374b7eeff24a8d95c6`.
+
+## Checks and limitations
+
+- All four source GGUFs matched their publishers' SHA-256 records. Each merged file has 704 tensors with the same names, shapes, and tensor types as its source, and no LoRA metadata.
+- Each precision loaded and answered a short text prompt in llama.cpp. IQ3_S also returned a correct color answer for a synthetic image using the unchanged projector.
+- These are functionality checks, **not** a quality or refusal-rate benchmark. Responses can still be refused; behavior varies by prompt and sampling settings. Quantizing edited tensors can differ from applying the adapter at runtime.
+- [ISTA-DASLab's reported benchmark results](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF) concern its unedited GGUFs. [AtomicChat's reported adapter results](https://huggingface.co/AtomicChat/Inkling-2-Mini-Uncensored-GGUF) concern its own evaluation setup. Neither is a measured score for these merged files.
+
+The base model, GSQ-RCO quantizations, and refusal-suppression edit belong to their respective authors. See the linked source cards and [Apache-2.0 license](LICENSE) for terms and further detail.

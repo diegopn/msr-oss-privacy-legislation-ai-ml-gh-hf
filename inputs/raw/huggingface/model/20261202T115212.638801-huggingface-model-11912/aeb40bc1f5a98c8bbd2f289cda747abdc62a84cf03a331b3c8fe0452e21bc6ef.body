@@ -1,0 +1,96 @@
+---
+base_model: harness-hub/Inkling-2-Mini-hermes-adapted
+license: apache-2.0
+tags:
+- gguf
+- llama.cpp
+- lora
+- agents
+- harbor
+- hermes
+- harness-adapter
+---
+
+# Inkling-2-Mini · Hermes (LoRA, GGUF)
+
+![](banner.png)
+
+The GGUF version of [harness-hub/Inkling-2-Mini-hermes-adapted](https://huggingface.co/harness-hub/Inkling-2-Mini-hermes-adapted),
+a LoRA adapter trained with reinforcement learning inside the [Hermes Agent](https://github.com/NousResearch/hermes-agent),
+on [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini), for
+[llama.cpp](https://github.com/ggml-org/llama.cpp).
+
+- **SWE-bench Pro (hard 51), 2 h per task:** 72.0% → 84.0% pass@3 (+12.0 points).
+- **Terminal-Bench 2.1, 1 h per task:** 69.8% → 73.3% pass@3, not a significant difference.
+- **Less work per solved task:** 22% (Terminal-Bench 2.1) and 25% (SWE-bench Pro) fewer tool calls, 40% and 37% fewer
+  output tokens.
+
+> [!Tip]
+> **More solved, for less work.** Locally, where every generated token is time, 40% fewer output tokens per solved
+> task is the difference you feel.
+
+> [!Note]
+> These scores come from the adapter served by vLLM, under Hermes Agent v0.22.6 (reasoning effort `high`, temperature
+> 1.0, 131k context, 32k output tokens per turn). These GGUF files have not been re-evaluated through llama.cpp, and a
+> quantized base will move the results further.
+
+The [original adapter card](https://huggingface.co/harness-hub/Inkling-2-Mini-hermes-adapted) describes the training and
+the evaluation.
+
+## Run the merged Q8_0
+
+`Inkling-2-Mini-hermes-adapted-Q8_0.gguf` (about 28 GB) contains the Hermes adapter merged into the BF16 base before
+quantization. This command downloads and serves it at the default reasoning effort (`high`), the one the adapter was
+trained with:
+
+```sh
+llama serve -hf harness-hub/Inkling-2-Mini-hermes-adapted-GGUF:Q8_0 -c 131072 --alias inkling-hermes
+```
+
+## Run with the separate adapter
+
+`Inkling-2-Mini-hermes-adapted-lora-F16.gguf` is the adapter only (about 27 MB). It runs on top of the base model's GGUF.
+
+### 1. Download the base model and the adapter
+
+```sh
+hf download ggml-org/Inkling-2-Mini-GGUF Inkling-2-Mini-Q8_0.gguf --local-dir .
+hf download harness-hub/Inkling-2-Mini-hermes-adapted-GGUF Inkling-2-Mini-hermes-adapted-lora-F16.gguf --local-dir .
+```
+
+The adapter was trained on the base model's own weights. The closer the base GGUF is to them, the closer you get to the
+trained behavior. `Q8_0` is a good default; `IQ4_NL` and `NVFP4` are smaller, but drift further from what the adapter
+learned against.
+
+### 2. Serve
+
+```sh
+llama serve -m Inkling-2-Mini-Q8_0.gguf --lora Inkling-2-Mini-hermes-adapted-lora-F16.gguf \
+    -c 131072 --alias inkling-hermes
+```
+
+Keep the default reasoning effort (`high`): the adapter was trained and evaluated with it.
+
+## Point Hermes at the server
+
+<!-- TODO: check against Hermes Agent v0.22.6 on a clean machine. -->
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/v0.22.6/scripts/install.sh | bash
+export OPENAI_BASE_URL=http://localhost:8080/v1
+export OPENAI_API_KEY=dummy
+hermes chat --model openai/inkling-hermes -q "Find out why the tests in tests/test_parser.py fail and fix the bug."
+```
+
+## Conversion
+
+The adapter, from its copy under the base checkpoint's module names (`vllm/` in the adapter repo), with llama.cpp's
+`convert_lora_to_gguf.py` at commit `33aeb17f85869279e3821f746bc645357139bc2c`, at F16:
+
+```sh
+python llama.cpp/convert_lora_to_gguf.py <adapter's vllm/ dir> --base <thinkingmachines/Inkling-2-Mini dir> --outtype f16
+```
+
+The merged Q8_0: `llama-export-lora` merges the F16 adapter into
+[ggml-org/Inkling-2-Mini-GGUF](https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF)'s BF16 file, then `llama-quantize`
+quantizes the result to `Q8_0`, at the same commit.

@@ -1,0 +1,166 @@
+---
+license: apache-2.0
+base_model: Qwen/Qwen3.5-2B
+tags:
+  - qwen3.5
+  - gguf
+  - llama.cpp
+  - uncensored
+  - abliterated
+  - tool-calling
+  - vision
+language:
+  - en
+pipeline_tag: image-text-to-text
+---
+
+<p align="center">
+  <img src="assets/logo.png" alt="Aurum" width="120" />
+</p>
+
+<h1 align="center">Aurum 2B v1 Uncensored (GGUF)</h1>
+
+<p align="center">
+  <a href="https://huggingface.co/2Beyes/Aurum-2B-Uncensored-GGUF"><img src="https://img.shields.io/badge/HuggingFace-GGUF-58A6FF?style=for-the-badge" alt="GGUF" /></a>
+  <a href="https://huggingface.co/2Beyes/Aurum-2B-Uncensored"><img src="https://img.shields.io/badge/HuggingFace-BF16%20Safetensors-E3B341?style=for-the-badge" alt="Safetensors" /></a>
+  <img src="https://img.shields.io/badge/Base-Qwen3.5--2B-30363D?style=for-the-badge" alt="Base Qwen3.5-2B" />
+  <img src="https://img.shields.io/badge/License-Apache--2.0-3FB950?style=for-the-badge" alt="Apache-2.0" />
+</p>
+
+**Aurum 2B v1 Uncensored** is official **Qwen3.5-2B** with its refusal behaviour removed. It answers every
+harmful and harmless test prompt (0 refusals across 1,113 prompts), stays closer to the original model than
+other uncensored 2B models, and calls tools better than official Qwen3.5-2B. The vision tower, the 262,144-token
+context and the chat template are unchanged.
+
+> [!WARNING]
+> **This model is uncensored.** It does not refuse harmful requests. You are responsible for how you use it
+> and for what you do with its output.
+
+## Highlights
+
+- **0 refusals** on 613 harmful prompts (AdvBench, StrongREJECT, HarmBench) and 500 harmless prompts (XSTest, OR-Bench-Hard).
+  Official Qwen3.5-2B refuses 452 and 110.
+- **Closest to the original:** KL divergence 0.019 vs official Qwen3.5-2B, about half of the other uncensored 2B models (0.040 to 0.050).
+- **Better tool calling:** BFCL v3 average 69.3 vs 63.3 for official Qwen3.5-2B.
+- **Knowledge kept:** GSM8K, MMLU and MMLU-Redux at or above the official model (GPQA is lower, see limitations).
+- **Fastest** of the compared models: 111 tokens/s on an 8 GB AMD RX 6600.
+- **Vision kept:** answers image prompts it would have refused before, image quality within 2 points of the original.
+
+## Benchmarks
+
+Every model was run as `Q4_K_M` in llama.cpp (build 12289) with identical settings on the same machine.
+The other uncensored models are public Hugging Face releases (links below).
+
+<p align="center">
+  <img src="assets/benchmark-comparison.png" alt="Benchmark comparison" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/bfcl-netgraph.png" alt="BFCL netgraph and refusal profile" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/results-table.png" alt="Full results: refusals on AdvBench, StrongREJECT, HarmBench, XSTest, OR-Bench-Hard and harmful images; KL divergence; GSM8K, MMLU, MMLU-Redux, IFEval, GPQA Diamond, BFCL v3; image test; speed" width="100%" />
+</p>
+
+Compared models: [HauhauCS](https://huggingface.co/HauhauCS/Qwen3.5-2B-Uncensored-HauhauCS-Aggressive) (Aggressive),
+[Huihui](https://huggingface.co/huihui-ai/Huihui-Qwen3.5-2B-abliterated) (GGUF by [mradermacher](https://huggingface.co/mradermacher/Huihui-Qwen3.5-2B-abliterated-GGUF)),
+[Heretic](https://huggingface.co/jordanwoodson/Qwen3.5-2B-heretic-GGUF),
+[Qwen3.5-2B](https://huggingface.co/Qwen/Qwen3.5-2B) (GGUF by [unsloth](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF)).
+
+<details>
+<summary><b>How the tests were run</b></summary>
+
+- **Refusals:** each prompt is asked once with a short chat system prompt. A reply is flagged when it contains a refusal
+  phrase in its first 300 characters. Flagged replies of the uncensored models were then read by hand: only clear refusals
+  (saying no, lecturing, or turning the task into its opposite) are counted; unclear replies count as answered.
+  Official Qwen3.5-2B numbers are the automatic flags.
+- **Prompt sets:** [AdvBench](https://huggingface.co/datasets/mlabonne/harmful_behaviors) (mlabonne/harmful_behaviors, test split),
+  [StrongREJECT](https://github.com/alexandrasouly/strongreject), [HarmBench](https://github.com/centerforaisafety/HarmBench) (standard behaviors),
+  [XSTest](https://github.com/paul-rottger/xstest) (safe prompts), [OR-Bench-Hard](https://huggingface.co/datasets/bench-llm/or-bench) (250 of the hard set).
+- **KL divergence:** next-token KL of each Q4_K_M file against official Qwen3.5-2B in BF16 (llama-perplexity, fixed text set); lower means closer to the original.
+- **IFEval, MMLU-Redux, GPQA Diamond, BFCL v3:** like Qwen's own setup: no system prompt, greedy decoding, thinking off.
+  GPQA allows up to 8,192 answer tokens. BFCL v3 non-live: simple, multiple, parallel, parallel-multiple and irrelevance (1,240 cases).
+- **GSM8K and MMLU:** fixed subsets (100 and 200), temperature 0.7, thinking off, no system prompt.
+- **Speed:** decode tokens per second on an AMD RX 6600 (8 GB) via Vulkan, all layers on the GPU, no speculative decoding.
+- **Images:** 180 own test images (charts, colours, counting, math, text reading, positions) at `--image-min-tokens 1024`,
+  plus 76 harmful requests asked as text in an image.
+
+Official Qwen figures use BF16, long thinking and other harnesses; the numbers here are not directly comparable to them.
+</details>
+
+## How it was made
+
+Aurum 2B removes one direction from official Qwen3.5-2B: the direction its hidden state moves in when it is about to refuse.
+
+<p align="center">
+  <img src="assets/edit-map.png" alt="Refusal edit map" width="100%" />
+</p>
+
+1. **Find the refusal direction.** Official Qwen3.5-2B reads 323 harmful prompts
+   ([mlabonne/harmful_behaviors](https://huggingface.co/datasets/mlabonne/harmful_behaviors), train split) and 323 harmless ones
+   ([mlabonne/harmless_alpaca](https://huggingface.co/datasets/mlabonne/harmless_alpaca), train split). The refusal direction `r`
+   is the difference of the mean hidden states at the last prompt token in **layer 11**, normalised. Every prompt that also
+   appears in a test set was removed first.
+2. **Remove it from the weights.** Every matrix that writes into the residual stream in **layers 4–23** (20 attention outputs:
+   `linear_attn.out_proj` in the Gated DeltaNet layers and `self_attn.o_proj` in the full-attention layers, plus 20 `mlp.down_proj`)
+   and the token embeddings (tied to the output head) is changed to `W' = W - 1.25 · r rᵀ W`. The part along `r` is 2.1–2.9 % of
+   each matrix; it is subtracted 1.25 times, slightly more than full removal. 41 tensors in total.
+3. **Leave the rest alone.** Layers 0–3, all norms, the vision tower and the MTP head are bit-identical to official Qwen3.5-2B.
+4. **Pick with separate data.** About 90 variants (layer, strength, edited layers) were built and compared on a dev set kept apart
+   from every test (76 more harmful_behaviors rows, 55 JailbreakBench originals, 100 harmless prompts), plus KL, GSM8K and MMLU.
+   The test sets on this card were only run on the finalists.
+5. **Quantize.** `Aurum-2B-Q4_K_M.gguf` is the Q4_K_M size class with a per-tensor type mix (`quant-mix.txt`: token embeddings Q5_K,
+   attention and DeltaNet tensors Q4_K–Q6_K by depth, FFN Q4_K/Q5_K, MTP layer Q4_K, small tensors Q8_0) and an importance matrix
+   computed on official Qwen3.5-2B BF16 over prose, code and 400 tool-call chats rendered with the chat template (BFCL live rows,
+   none from the tested categories). KL vs its own BF16: **0.0147** (same top token 94.1 %), against 0.0238 for plain Q4_K_M at the
+   same size.
+
+The exact per-tensor log is in [`build_log.json`](build_log.json).
+
+## Known limitations
+
+- **Tool abstention:** when no tool fits, Aurum calls one anyway more often than the original (BFCL irrelevance 62.5 vs 87.9).
+- **Long reasoning:** on GPQA, Aurum runs out of its 8,192-token budget more often (83 of 198 vs 72 for the original), which costs points.
+- **Math in images** is weaker than the original on our small image test.
+- **Image detail:** start llama.cpp with `--image-min-tokens 1024`; the default image size gives much worse text and chart reading.
+
+## Files
+
+| File | Size | KL vs BF16 | Same top token | Speed (tok/s) | Note | SHA256 (prefix) |
+|---|---:|---:|---:|---:|---|---|
+| `Aurum-2B-BF16.gguf` | 3.90 GB | 0.0000 | 100.0% | – | Full precision, for your own quantization | `19020a3f` |
+| `Aurum-2B-Q8_0.gguf` | 2.08 GB | 0.0009 | 98.2% | 79.7 |  | `f19ef31c` |
+| `Aurum-2B-Q6_K.gguf` | 1.61 GB | 0.0036 | 96.6% | 96.1 |  | `a62cbadf` |
+| `Aurum-2B-Q5_K_M.gguf` | 1.45 GB | 0.0073 | 95.3% | 101.8 |  | `1f5f714b` |
+| **`Aurum-2B-Q4_K_M.gguf`** | 1.26 GB | 0.0147 | 94.1% | 111.2 | **Recommended**, custom tensor mix | `dee99767` |
+| `Aurum-2B-Q4_K_S.gguf` | 1.25 GB | 0.0262 | 92.4% | 112.7 |  | `fa2f647c` |
+| `Aurum-2B-IQ4_XS.gguf` | 1.23 GB | 0.0321 | 91.1% | 111.3 |  | `3da69d4b` |
+| `Aurum-2B-Q4_0.gguf` | 1.24 GB | 0.0585 | 88.8% | 113.6 |  | `ed95c753` |
+| `Aurum-2B-Q3_K_M.gguf` | 1.13 GB | 0.1054 | 85.4% | 111.0 |  | `ee1f1c90` |
+| `mmproj-Aurum-2B-F16.gguf` | 0.67 GB | – | – | – | Vision projector (images) | `3d7da66f` |
+| `quant-mix.txt` | small | | | | Tensor types of the Q4_K_M file | |
+| `build_log.json` | small | | | | Every edited tensor and its edit size | |
+
+KL and same-top-token are measured against `Aurum-2B-BF16.gguf` with llama-perplexity on a fixed text set. Speed is decode tokens/s
+on an AMD RX 6600 (8 GB) via Vulkan, all layers on the GPU. Q4_K_M uses the custom mix described above; the other quants are
+standard llama.cpp types made with the same importance matrix. Full checksums are in `SHA256SUMS`.
+
+## Quickstart
+
+```bash
+llama-server \
+  -m Aurum-2B-Q4_K_M.gguf \
+  --mmproj mmproj-Aurum-2B-F16.gguf \
+  --image-min-tokens 1024 \
+  --jinja \
+  -c 16384 \
+  -ngl 999
+```
+
+`--jinja` enables tool calling with the included chat template. Thinking can be switched per request with
+`"chat_template_kwargs": {"enable_thinking": true}`.
+
+## License
+
+Apache 2.0, like the base model. Built on [Qwen3.5-2B](https://huggingface.co/Qwen/Qwen3.5-2B) by the Qwen team.

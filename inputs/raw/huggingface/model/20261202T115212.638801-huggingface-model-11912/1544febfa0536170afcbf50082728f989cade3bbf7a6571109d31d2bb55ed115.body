@@ -1,0 +1,63 @@
+---
+library_name: mlx
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+base_model: audiohacking/Inkling-2-Mini-pi
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+tags:
+- mlx
+- oq
+- quantized
+- inkling2
+- mtp
+- agents
+- pi
+- coding-agent
+---
+
+# Inkling-2-Mini-pi-oQ4e-mtp
+
+An [oMLX](https://github.com/jundot/omlx) checkpoint of Inkling 2 Mini tuned for the
+[pi](https://github.com/earendil-works/pi) coding agent: the
+[harness-hub/Inkling-2-Mini-pi-adapted](https://huggingface.co/harness-hub/Inkling-2-Mini-pi-adapted) LoRA merged
+into [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini)
+([audiohacking/Inkling-2-Mini-pi](https://huggingface.co/audiohacking/Inkling-2-Mini-pi)), then quantized with oQ.
+
+The adapter's card reports the same accuracy as the base model with a generous time budget, with 22-33% fewer tool
+calls and about 40% fewer output tokens per solved task, and +13 points on Terminal-Bench 2.1 under a 1-hour limit
+per task.
+
+It has the same recipe, layout and size as
+[mlx-community/Inkling-2-Mini-oQ4e-mtp](https://huggingface.co/mlx-community/Inkling-2-Mini-oQ4e-mtp), so everything
+that runs that build runs this one: oQ level 4, enhanced, with the DSpark draft kept for Lightning MTP. The routed
+experts of layers 0 to 19 stay NVFP4, those of layers 20 to 23 are affine 4-bit, and the attention projections,
+embeddings and vocabulary head are affine 8-bit. 16.9 GB.
+
+## Use
+
+Place it in the oMLX models folder and select it like any model, then point pi (or any OpenAI-compatible client) at
+`http://<mac>:8000/v1` with the model name `Inkling-2-Mini-pi-oQ4e-mtp`. Keep Lightning MTP on.
+
+It works with the [oMLX Strix/AMD Helper](https://github.com/audiohacking/omlx-strix-helper) prefill accelerator. On
+an M3 Ultra with one Strix Halo over Thunderbolt (oMLX 0.8.4, 24 of 48 layer visits on the Halo, 512 generated
+tokens):
+
+| Prompt | Prefill tok/s | Time to first token | Decode tok/s |
+| ---: | ---: | ---: | ---: |
+| 8,192 | 2,488 | 3.3 s | 121 |
+| 32,768 | 2,701 | 12.1 s | 115 |
+| 65,536 | 2,532 | 25.9 s | 96 |
+
+## How it was made
+
+1. The LoRA (rank 32, alpha 64, attention q/k/v/o of all 24 layers) was merged into the BF16 attention weights as
+   `W += 2.0 * B @ A` in float32; nothing else changed.
+2. The merged checkpoint was quantized with oMLX's oQ streaming quantizer: level 4, `enhanced=True`,
+   `preserve_mtp=True`.
+
+The DSpark draft in `mtp.safetensors` is the base model's.
+
+## License
+
+Apache-2.0, as both the base model and the adapter.

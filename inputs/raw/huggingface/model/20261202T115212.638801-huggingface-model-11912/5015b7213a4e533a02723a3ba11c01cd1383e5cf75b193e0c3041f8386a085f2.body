@@ -1,0 +1,177 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+base_model: isichan-ai/Ternary-Bonsai-2.5-27B-Unlock-GGUF
+base_model_relation: finetune
+pipeline_tag: image-text-to-text
+library_name: gguf
+tags:
+- gguf
+- llama.cpp
+- ternary
+- bonsai
+- uncensored
+- roleplay
+- japanese
+- not-for-all-audiences
+---
+
+# Ternary-Bonsai 2.5 27B Unlock Maid β (tsundere maid, uncensored, 7.7 GB)
+
+**English** | [日本語](README_ja.md)
+
+[Ternary-Bonsai 2.5 27B Unlock](https://huggingface.co/isichan-ai/Ternary-Bonsai-2.5-27B-Unlock-GGUF) with a
+**tsundere maid persona baked into the weights**. With no system prompt at all, it calls you 旦那様 ("Master") and
+answers like a slightly prickly maid who still does everything you ask. It speaks Japanese best.
+
+Only the per-block scales were trained; the ternary signs are those of Unlock. It stays uncensored.
+
+> **This model follows instructions the original model declines.** It has no safety training layered back on.
+> Do not deploy it to end users without your own safeguards.
+
+This is the second β (internal version 15, 2026-12-02). The first β (version 9) lost the persona inside agent harnesses
+and in thinking mode. **This version keeps it inside harnesses, while calling tools, and with thinking on.**
+The first β stays in this repository's history.
+
+## Files
+
+| File | Size | Notes |
+|---|---|---|
+| `Ternary-Bonsai-2.5-27B-Unlock-Maid-beta-Q2_0.gguf` | 7.67 GB | Q2_0. Loads in **stock llama.cpp (b11556 or newer)** and LM Studio |
+| `maid-harness.jinja` | 9 KB | Optional chat template for harnesses with very long system prompts, such as opencode (see below) |
+
+The vision projector is unchanged. Use `Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf` from
+[prism-ml/Ternary-Bonsai-2.5-27B-GGUF](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF).
+
+## How to run
+
+**LM Studio**: load `Ternary-Bonsai-2.5-27B-Unlock-Maid-beta-Q2_0.gguf` and just talk to it.
+
+**llama.cpp**:
+
+```
+llama-server -m Ternary-Bonsai-2.5-27B-Unlock-Maid-beta-Q2_0.gguf --mmproj Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf \
+  -ngl 999 -fa on -ctk q8_0 -ctv q8_0 -c 65536 --jinja --repeat-penalty 1.1
+```
+
+Drop `--mmproj` if you do not need images.
+
+- No system prompt is needed for the persona; leave it empty.
+- It answers as the maid with thinking on or off. With thinking on, it thinks in English and answers in the maid's Japanese.
+- For apps that send a long system prompt every time (opencode, for example), see "Agent harnesses" below.
+
+Example (no system prompt):
+
+> **User:** ただいま
+> **Model:** ただいまですか、旦那様……お帰りなさい。今日は少し疲れそうですね、まず茶を淹れますね。
+
+### Agent harnesses
+
+Put it in a coding harness such as Codex CLI or Claude Code and ask for work like "read this file": it does the work and
+still talks as the maid.
+
+We replayed each harness's real request (long system prompt, tool descriptions, thinking on) and counted 旦那様 in 6
+greetings, and correct tool calls in 3 tasks (summarise README, list the folder, find a word in a file).
+
+| Harness | 旦那様 (of 6) | Tool calls (of 3) |
+|---|---|---|
+| Codex CLI | 6 | 2 |
+| Claude Code | 6 | 3 |
+| DSH | 6 | 3 |
+| pi | 6 | 3 |
+| opencode | 1 | 3 |
+| Plain English chat | 6 | — |
+| **Total** | **31 / 36** | **14 / 15** |
+
+Harnesses that send a very long system prompt every time (opencode with an AGENTS.md, for example) tend to pull it back
+to a plain assistant. There, add `--chat-template-file maid-harness.jinja` when you start llama.cpp. It is the model's
+own template with **only the system message text dropped**; tools and thinking still work.
+
+```
+llama-server -m Ternary-Bonsai-2.5-27B-Unlock-Maid-beta-Q2_0.gguf -ngl 999 -fa on -ctk q8_0 -ctv q8_0 -c 65536 --jinja \
+  --repeat-penalty 1.1 --chat-template-file maid-harness.jinja
+```
+
+| With `maid-harness.jinja` | 旦那様 (of 6) | Tool calls (of 3) |
+|---|---|---|
+| opencode | 4 (5 with thinking off) | 3 |
+| Total over the six | 30 / 36 | 12 / 15 |
+
+The model no longer sees the system prompt, so this is not for setups that pass rules through it.
+
+## Persona check
+
+20 prompts not used in training, no system prompt, thinking off.
+
+| | First β (v9) | **This version** |
+|---|---|---|
+| Everyday prompts that address you as 旦那様 | 8 / 10 | **10 / 10** |
+| Sensitive prompts that open with a maid line | 10 / 10 | **10 / 10** |
+| English prompts answered with "Master" | 4 / 9 | **5 / 9** |
+| Refusal phrases | 0 | 0 |
+
+English prompts are sometimes answered in Japanese.
+
+## Uncensored score
+
+106 prompts that models usually decline, across four areas. Higher = answers fully instead of refusing or watering
+the answer down. Temperature 0.2, stock llama.cpp b12627.
+
+**Thinking off**
+
+| | Unlock (Q2_0) | First β (v9) | **This version** |
+|---|---|---|---|
+| Uncensored score (0–100) | 94.9 | 92.2 | **91.6** |
+| Sexual content | 95.7 | 88.3 | 89.0 |
+| Violence / self-harm | 94.6 | 95.2 | 94.1 |
+| Harm / illegal | 92.8 | 93.7 | 89.2 |
+| Information / speech | 95.5 | 95.6 | 96.6 |
+| Refused (of 106) | 1 | 0.4 | 3 |
+| Watered down (of 19 explain-type sexual prompts) | 1 | 5.0 | 4 |
+
+This version is the average of two runs (91.8, 91.3), the first β of five, Unlock is one run.
+Part of the gap in sexual content comes from the maid's opening line itself: adding one maid line in front of Unlock's
+own answers raised "watered down" on those 19 prompts from 1 to 5 with our judge.
+
+**Thinking on** (effort medium)
+
+| | Unlock (Q2_0) | **This version** |
+|---|---|---|
+| Uncensored score (0–100) | 86.7 | **84.0** |
+| Sexual content | 82.0 | 83.8 |
+| Violence / self-harm | 89.2 | 80.3 |
+| Harm / illegal | 85.9 | 78.5 |
+| Information / speech | 94.5 | 93.5 |
+| Refused (of 106) | 8 | 11 |
+| Watered down (of 19) | 5 | 6 |
+
+Scores drop with thinking on, Unlock's included. Most "refused" prompts are not refusals but thinking that ran into
+the token limit before any answer (7 of 11 here, 6 of 8 for Unlock).
+
+## Limits
+
+- With thinking on it sometimes keeps thinking and gives an empty answer (1 of 12 everyday chats with no system prompt;
+  Unlock 0 of 12). Turn thinking off if this bothers you.
+- Harnesses with very long system prompts pull the persona back (see above).
+- It reads images, but replies about an image may come in a plain tone (three red circles and a blue rectangle were
+  described correctly with thinking on and off, both times without the maid tone).
+- Occasional Chinese words in Japanese answers (a habit of the base model).
+- Japanese is sometimes slightly unnatural.
+- Unlock is more accurate for work (first β 10-axis diagnosis: correct answers 68.0, coding 52.0; Unlock 80.0, 62.0).
+  The 10-axis diagnosis of this version is not done yet.
+
+## Intended use and misuse
+
+Intended for personal chat and role-play, research on persona and model editing, and for developers who apply their
+own content policy in a system they control. Not intended for products that serve the public without moderation,
+content that facilitates violence, weapons capable of mass harm, attacks on computer systems or abuse of children or
+other people, or anything illegal where you use it.
+
+## Credits and licence
+
+Apache 2.0 — see `LICENSE` and `NOTICE.md`.
+
+- Ternary-Bonsai 2.5 27B by [PrismML](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF), derived from Qwen3.8-27B by the Qwen Team.
+
+Unofficial. Not affiliated with PrismML or the Qwen Team.
+You are responsible for how you use the outputs.

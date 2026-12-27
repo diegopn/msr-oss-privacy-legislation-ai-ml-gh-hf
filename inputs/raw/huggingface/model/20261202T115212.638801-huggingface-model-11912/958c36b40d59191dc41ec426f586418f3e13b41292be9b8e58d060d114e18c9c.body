@@ -1,0 +1,97 @@
+---
+license: apache-2.0
+language:
+- en
+base_model:
+- yours-research/Pragma-1-4B
+base_model_relation: quantized
+tags:
+- pragma
+- webgpu
+- wgsl
+- q4
+- speculative-decoding
+- browser-ai
+- yours-research
+---
+
+# Pragma-1-4B-WGSL
+
+**Pragma-1-4B-WGSL** is the browser-optimized 4-bit WebGPU quantization and speculative draft-head release of [**`yours-research/Pragma-1-4B`**](https://huggingface.co/yours-research/Pragma-1-4B), built by **Yours Research** to power zero-server, client-side inference directly inside desktop and mobile browsers.
+
+> Looking for standard PyTorch / `transformers` `bfloat16` checkpoints? Use our flagship release at [**`yours-research/Pragma-1-4B`**](https://huggingface.co/yours-research/Pragma-1-4B).
+
+- **Live In-Browser Demo:** [`pragma-demo-production.up.railway.app`](https://pragma-demo-production.up.railway.app)
+- **Flagship BF16 Weights:** [`yours-research/Pragma-1-4B`](https://huggingface.co/yours-research/Pragma-1-4B)
+- **Smartphone WebGPU Q3 Quantization (1.48 GB):** [`yours-research/Pragma-1-4B-Mobile-Q3-WGSL`](https://huggingface.co/yours-research/Pragma-1-4B-Mobile-Q3-WGSL)
+
+---
+
+## What Is Included
+
+This repository packages `Pragma-1-4B` (3.78B total parameters, compacted 81,920-token vocabulary, hybrid Gated DeltaNet + GQA architecture) directly in our pre-packed **WGSL Q4** memory layout (`2.37 GB` total across `<=128 MiB` shards so every tensor fits standard browser WebGPU `maxStorageBufferBindingSize` limits without runtime repacking):
+
+| Artifact | Size | Role |
+| :--- | ---: | :--- |
+| `slab0.part00.bin` – `slab0.part08.bin` | 1.12 GB (1,115,340,800 B) | Quantized Q4 transformer weights (slab 0) |
+| `slab1.part00.bin` – `slab1.part08.bin` | 1.12 GB (1,115,340,800 B) | Quantized Q4 transformer weights (slab 1) |
+| `slab2.part00.bin` | 131.07 MB (131,072,000 B) | Compacted 81,920-vocab tied embedding table (slab 2) |
+| `aux_params.bin` | 3.85 MB (3,846,272 B) | Normalization, DeltaNet decay/state, and bias parameters |
+| `manifest.json` | 17.4 KB | Shard layout with full-file and per-16 MiB chunk SHA-256 checksums |
+| `speculative/draft_head.bin` | 35.40 MB (35,397,184 B) | Optional Q4 multi-token speculative draft head (`k=5`) |
+| `speculative/manifest.json` | 4.2 KB | Tensor layout for the speculative draft head |
+| `tokenizer.json`, `tokenizer_config.json`, `chat_template.jinja`, `config.json`, `generation_config.json` | 5.82 MB | Tokenizer & chat/tool-calling configuration |
+
+---
+
+## Performance & Quantization Fidelity
+
+`Pragma-1-4B-WGSL` retains **98.71%** of full-precision `Pragma-1-4B` quality while slashing total VRAM footprint to **2.26 GiB**:
+
+### Known Benchmarks (`Pragma-1-4B` BF16 vs. WGSL Q4 & Peers)
+
+Evaluated with the same single-pass zero-shot harness (`gsm8k_100`, `math500_50`, `mmlu_pro_100`, `ifeval_100` [78 strict prompts], NIAH 4K/32K):
+
+| Model | Precision | GSM8K | MATH-500 | MMLU-Pro | IFEval (Strict) | NIAH 4K / 32K |
+| :--- | :--- | ---: | ---: | ---: | ---: | :---: |
+| **Pragma-1-4B-WGSL** | **WGSL Q4** | **89.0%** | **60.0%** | **36.0%** | 61.5% | **100% / 100%** |
+| **Pragma-1-4B** | **BF16** | 86.0% | **62.0%** | 34.0% | 57.7% | **100% / 100%** |
+| `microsoft/Phi-4-mini-instruct` | BF16 | **90.0%** | 52.0% | 15.0% | 57.7% | — |
+| `Qwen/Qwen3-4B` | BF16 | 36.0% | 16.0% | 17.0% | 60.3% | — |
+| `Qwen/Qwen3.5-4B` | BF16 | 19.0% | 2.0% | 31.0% | **66.7%** | **100% / 100%** |
+| `HuggingFaceTB/SmolLM3-3B` | BF16 | 66.0% | 16.0% | 11.0% | 59.0% | — |
+
+### YBI-100 (Yours Research Browser-AI Index)
+
+Evaluated on [**YBI-100**](https://pragma-demo-production.up.railway.app/benchmarks) (Yours Research's 2,128-case browser-assistant benchmark, 40,960 context):
+
+| Model | BF16 | WGSL Q4 | Q4 Retention |
+| :--- | ---: | ---: | ---: |
+| **Pragma-1-4B** | **75.36** | **74.11** | 98.71% |
+| `Qwen/Qwen3-4B` | 59.38 | 64.46 | 100.00% |
+| `Qwen/Qwen3.5-4B` | 61.07 | 60.49 | 99.45% |
+| `google/gemma-4-E4B-it` | 60.18 | 46.07 | 86.17% |
+| `microsoft/Phi-4-mini-instruct` | 52.71 | 45.80 | 92.13% |
+| `HuggingFaceTB/SmolLM3-3B` | 38.37 | 32.47 | 94.08% |
+
+### Chrome WebGPU Runtime Telemetry
+
+Measured end-to-end in desktop Chrome (`tier1-f16-subgroups`):
+
+- **Mean Decode Speed:** `63.25 tok/s` (`70.77 tok/s` peak workload)
+- **Mean TTFT:** `101.8 ms`
+- **Estimated VRAM Usage:** `2,313.47 MiB` (`2.26 GiB`)
+- **Int8 KV Cache Capacity:** `33,280` tokens
+- **Speculative Draft Head (`draft_head.bin`, 35.4 MB Q4):** Mean `τ = 2.61` tokens/step overall (`2.75` math, `3.64` tool calling; `61.2%` depth-1 top-1 accuracy)
+
+---
+
+## Streaming & Browser Caching
+
+`manifest.json` includes per-file SHA-256 digests and **16 MiB chunk hashes** designed for parallel HTTP Range downloads directly into Origin Private File System (**OPFS**) via `FileSystemSyncAccessHandle`, followed by zero-copy streaming into WebGPU storage buffers.
+
+---
+
+## License
+
+Released under the [Apache 2.0 License](https://www.apache.org/licenses/LICENSE-2.0).

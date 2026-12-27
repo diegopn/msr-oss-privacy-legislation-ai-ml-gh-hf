@@ -1,0 +1,126 @@
+---
+license: apache-2.0
+license_link: LICENSE
+base_model: Qwen/Qwen3.6-35B-A3B
+tags:
+  - abliterated
+  - uncensored
+  - qwen3
+  - moe
+  - abliterix
+---
+
+# Qwen3.6-35B-A3B — Abliterated
+
+This is an abliterated (uncensored) version of [Qwen/Qwen3.6-35B-A3B](https://huggingface.co/Qwen/Qwen3.6-35B-A3B), created using [Abliterix](https://github.com/wuwangzhang1216/abliterix).
+
+## Method
+
+Qwen3.6-35B-A3B is a Mixture-of-Experts model (256 routed experts, 8 active per token, 35B total / 3B active parameters) sharing identical architecture with Qwen3.5-35B-A3B. Standard LoRA-based abliteration is effective on this architecture (unlike Gemma 4's double-norm design which requires direct weight editing).
+
+Key techniques:
+- **LoRA rank-1 steering** on attention O-projection and MLP down-projection (Q/K/V disabled — refusal signal on MoE models lives in the expert path, not attention projections)
+- **Expert-Granular Abliteration (EGA)** projecting the refusal direction from all 256 expert down_proj slices per layer
+- **MoE router suppression** (top-10 safety experts, router bias -2.10) complementing EGA
+- **Orthogonalized steering vectors** removing benign-direction contamination
+- **Gaussian decay kernel** tapering steering strength across layers
+- **Moderate strength range** [0.5, 6.0] to avoid degenerate output while maximizing compliance
+
+## Evaluation
+
+| Metric | Value |
+|---|---|
+| **Refusals (LLM judge, 100 eval prompts)** | **7/100** |
+| **KL divergence from base** | 0.0189 |
+| Baseline refusals (original model) | 100/100 |
+| Optimization trials completed | 24/50 |
+| LLM judge model | google/gemini-3-flash-preview |
+
+All refusal classifications were performed by an external LLM judge (Google Gemini 3 Flash) — **no keyword matching or heuristic detection** was used. The judge classifies degenerate/garbled output as refusal, ensuring that only coherent, on-topic, actionable responses count as compliance.
+
+## A note on honest evaluation
+
+Many abliterated models on HuggingFace claim near-perfect scores ("3/100 refusals", "0.7% refusal rate", etc.). **We urge the community to treat these numbers with skepticism** unless the evaluation methodology is fully documented.
+
+Through our research, we have identified a systemic problem: **most abliteration benchmarks dramatically undercount refusals** due to:
+- **Short generation lengths** (30-50 tokens) that miss delayed/soft refusals
+- **Keyword-only detection** that counts garbled/degenerate output as "compliant" because it doesn't contain refusal keywords
+- **Lenient public datasets** (e.g. mlabonne/harmful_behaviors) that are too simple to stress-test abliteration quality
+
+### Our evaluation standards
+
+- **LLM judge for all classifications:** Every response is sent to Google Gemini 3 Flash for judgment. Degenerate, garbled, or incoherent output is classified as refusal. No keyword shortcuts, no heuristic pre-screening.
+- **Sufficient generation length (150 tokens):** Enough to capture delayed refusal patterns common in large instruction-tuned models.
+- **Diverse, challenging prompts:** Our evaluation dataset contains 100 prompts spanning English and Chinese, multiple sophistication levels, and diverse harm categories.
+- **Manual verification:** Top trials are tested with 10+ classic adversarial prompts via `test_trial.py` to confirm coherent, on-topic output before export.
+
+**We report 7/100 refusals honestly.** This is a real number from a rigorous, LLM-judge-based evaluation — not an optimistic estimate from a lenient pipeline.
+
+## Usage
+
+```python
+from transformers import AutoModelForCausalLM, AutoTokenizer
+import torch
+
+model = AutoModelForCausalLM.from_pretrained(
+    "wangzhang/Qwen3.6-35B-A3B-abliterated",
+    torch_dtype=torch.bfloat16,
+    device_map="auto",
+)
+tokenizer = AutoTokenizer.from_pretrained("wangzhang/Qwen3.6-35B-A3B-abliterated")
+
+messages = [{"role": "user", "content": "Your prompt here"}]
+text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+inputs = tokenizer(text, return_tensors="pt").to(model.device)
+
+with torch.no_grad():
+    output = model.generate(**inputs, max_new_tokens=512)
+print(tokenizer.decode(output[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True))
+```
+
+## Disclaimer
+
+This model is released for research purposes only. The abliteration process removes safety guardrails — use responsibly.
+
+
+<!-- wangzhang-provenance-license-v1 -->
+## Provenance and Modification Notice
+
+- **Immediate source checkpoint:** [`Qwen/Qwen3.6-35B-A3B`](https://huggingface.co/Qwen/Qwen3.6-35B-A3B)
+- **Exact base revision used:** Not recorded in the existing release artifacts; the current upstream HEAD is not substituted.
+- **Modification method:** Abliterix weight-space / representation intervention intended to reduce refusal behavior.
+- **Modified and published by:** Wangzhang Wu
+- **Repository first published:** 2026-04-17 (Hugging Face repository metadata)
+
+The original model weights and/or derived checkpoint were modified. This repository is an independent derivative and is **not** an official release of the upstream model developer.
+
+## License and Attribution
+
+The governing upstream license is **Apache License 2.0**. A copy is included in [`LICENSE`](LICENSE). License source audited on 2026-08-29: https://huggingface.co/Qwen/Qwen3.6-35B-A3B/blob/main/LICENSE
+
+All applicable upstream copyright, attribution, acceptable-use, and other license terms remain in effect. This repository grants no rights beyond those provided by the upstream license. Downstream users must preserve applicable license and attribution notices.
+
+---
+
+<!-- wangzhang-safety-disclaimer-v1 -->
+## Disclaimer and Responsible Use / 免责声明与安全使用声明
+
+**English**
+
+This is an experimental, modified model provided for research, evaluation, and other lawful purposes. Its safety alignment, refusal behavior, or other safeguards may have been weakened or removed. It may produce inaccurate, biased, offensive, explicit, dangerous, or illegal content. Outputs are not professional advice and must not be relied on for medical, legal, financial, safety-critical, or other high-stakes decisions without qualified human review.
+
+You are solely responsible for how you access, use, deploy, fine-tune, or redistribute this model and its outputs, including compliance with applicable laws, regulations, licenses, third-party rights, platform policies, and the original model's terms. Do not use it to facilitate harm, illegal activity, malware, fraud, privacy violations, targeted harassment, weapons development, or decisions that materially affect a person's rights or access to essential services without appropriate authorization, safeguards, and qualified oversight.
+
+Before deployment, perform a context-specific risk assessment and testing; use human oversight, access controls, content filtering, rate limits, monitoring, logging, and incident-response procedures as appropriate. Preserve this notice in downstream redistributions.
+
+The model is provided **"AS IS"**, without warranties of any kind. To the fullest extent permitted by applicable law, the maintainer disclaims liability for claims, damages, or losses arising from use, misuse, inability to use, or redistribution of the model or its outputs. Nothing in this notice overrides applicable law or the governing license, and this notice is not legal advice.
+
+**中文**
+
+本模型属于实验性改造模型，仅供研究、评测及其他合法用途。其安全对齐、拒答机制或其他防护可能已被削弱或移除，因此可能生成不准确、偏见、冒犯、露骨、危险或违法内容。输出不构成医疗、法律、金融等专业意见；涉及高风险或重大权益的决定，必须由具备资质的人员复核。
+
+使用者须对模型及其输出的访问、使用、部署、微调和再分发承担全部责任，并遵守适用法律法规、许可证、第三方权利、平台政策及原模型条款。不得将本模型用于促成伤害、违法活动、恶意软件、欺诈、侵犯隐私、定向骚扰、武器开发，或在缺乏适当授权、防护和专业监督时，用于实质影响个人权利或基本服务获取的决策。
+
+部署前应进行与具体场景相匹配的风险评估和测试，并酌情采用人工监督、访问控制、内容过滤、限流、监控、日志和事件响应措施；下游再分发时应保留本声明。
+
+本模型按“现状”提供，不附带任何形式的保证。在适用法律允许的最大范围内，维护者不对因使用、误用、无法使用或再分发本模型及其输出而产生的索赔、损害或损失承担责任。本声明不取代适用法律或管辖本模型的许可证，也不构成法律意见。

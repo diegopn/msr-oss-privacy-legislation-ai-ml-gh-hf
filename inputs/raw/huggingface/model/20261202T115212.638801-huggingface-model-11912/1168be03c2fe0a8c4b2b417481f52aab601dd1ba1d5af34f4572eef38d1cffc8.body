@@ -1,0 +1,71 @@
+---
+license: agpl-3.0
+license_link: https://github.com/0xBakeer/TandemLLM/blob/main/LICENSE
+base_model: [turboderp/Qwen3.8-Flash-Next-exl3, Qwen/Qwen3.8-Flash-Next]
+base_model_relation: adapter
+tags: [speculative-decoding, mtp, draft-corrector, exl3, qwen3.8, flash-next, tandemllm]
+---
+# Draft corrector for Qwen3.8-Flash-Next, EXL3 3.05 pack
+
+This 35 MB file makes [TandemLLM](https://github.com/0xBakeer/TandemLLM)'s drafts for Qwen3.8-Flash-Next better guesses. Qwen3.8-Flash-Next has a multi-token-prediction (MTP) layer that guesses the next 4 tokens, and the full model then checks them in one pass. Each accepted guess is a token the server did not have to decode on its own.
+
+For a seeded sampled request, TandemLLM drafts with the target's own keyed noise: the same random numbers the target uses to sample each position. A guess lands when the draft head and the target put the same token on top of that noise. Before that pick, the corrector re-ranks the draft head's top 8 guesses at each of the 4 depths. Its score is the draft logit plus a learned correction, a small network over the MTP layer's output and each candidate's token.
+
+Only the guesses change. Every token the server sends is still the target's own draw, so a seeded request gets the same text with the corrector on or off. In all 4 A/B sessions below, that text was bit-identical.
+
+## What it works with
+
+It fits one pack and one sampling profile:
+
+- the EXL3 pack [`turboderp/Qwen3.8-Flash-Next-exl3`](https://huggingface.co/turboderp/Qwen3.8-Flash-Next-exl3) at revision `3.05bpw_h5_ng5` (commit `69e33439`), TandemLLM's `flashnext-3.05` profile; the pack is turboderp's quantisation of [`Qwen/Qwen3.8-Flash-Next`](https://huggingface.co/Qwen/Qwen3.8-Flash-Next)
+- requests sampled at temperature 1.0, top-k 20, top-p 0.95 and no min-p, with their own seed or one the server draws at admission
+
+Other packs and other sampling settings keep the plain coupled drafting: the server compares each request's sampling settings with the `sampling` record in the file. Greedy requests draft as before and never touch it. A sampled request without a seed gets one at admission when `/health` shows `sampling.unseeded.keyed: true`, as in the default setup, so it uses the corrector too.
+
+## How to use it
+
+TandemLLM's installer fetches the file for the `flashnext-3.05` profile and checks its sha256. To get it by hand, run this in your TandemLLM directory:
+
+    hf download 0xBakeer/TandemLLM-Qwen3.8-Flash-Next-EXL3-3.05-corrector flashnext-3.05.corrector.safetensors --local-dir ops/correctors/qwen3.8-flash-next
+    echo "fe903accaf2dc18510fa4cee58701237c17dfd579d80a26c267fe0545c2c318b  ops/correctors/qwen3.8-flash-next/flashnext-3.05.corrector.safetensors" | sha256sum -c
+
+TandemLLM's Flash-Next profiles switch it on with `QWEN38_FN_MTP_CORRECTOR=1`. Set it to `0` to draft without it, or point `QWEN38_FN_MTP_CORRECTOR_FILE` at another path. A missing or broken file costs nothing: the server logs one line and drafts as before. `/health` reports the state under `weights.corrector`, with `loaded`, the reason when it did not load, and the file's name and sha256.
+
+The file also carries its own calibration tables. TandemLLM reads them to decide how many drafted tokens to send to the target for checking. Without them the gain shrinks: in one session, one request gained 1.8 % and eight at once 0.0 %.
+
+## Results
+
+We ran four A/B sessions on one NVIDIA DGX Spark, on the bare engine: raw `/v1/completions`, a fresh server for each arm, 3 rounds, the median. Both arms ran the same code and the same coupled drafting; only the corrector was on or off. Every request was prose at temperature 1.0, top-k 20, top-p 0.95 and 512 tokens long, and the prompts and seeds stayed fixed.
+
+| workload | change in tok/s | sessions where every round beat every round without it |
+|-|-|-|
+| one short request | +3.3 to +4.9 % | 3 of 4 |
+| eight requests at once | +1.3 to +2.0 % | 1 of 4 |
+
+With the corrector on and off, the texts matched token for token in all 3 rounds of every session. Eight requests decoded at once in every eight-request round.
+
+We also measured acceptance offline, with the target checking every draft. Each row gives the share of rounds in which the target accepted the first drafted token, and the first two, without and then with the corrector. For one request the draft head scores the 32,768 most used token ids; for two or more requests it scores 65,536.
+
+| text | head | first token | first two |
+|-|-|-|-|
+| 51 held-out prompts | 32k | 0.690 to 0.702 | 0.463 to 0.477 |
+| 51 held-out prompts | 64k | 0.718 to 0.731 | 0.502 to 0.518 |
+| 8 benchmark prose texts, DGX Spark | 32k | 0.674 to 0.697 | 0.444 to 0.463 |
+| 8 benchmark prose texts, DGX Spark | 64k | 0.704 to 0.727 | 0.480 to 0.502 |
+
+Its own cost is 0.014 to 0.026 ms a draft step on the DGX Spark (one and eight rows, both heads, CUDA graph replay).
+
+## Training data
+
+We wrote 410 prompts for this file: 220 prose (essays, stories, explanations, letters), 70 chat questions and 120 code tasks, some with a system turn and most with thinking on. None of them is a benchmark prompt. For each one the target wrote its own 512-token continuation, sampled at temperature 1.0, top-k 20, top-p 0.95 with a fixed seed. At every position and draft depth we kept the MTP layer's output and the draft head's top 32 candidates, 803,044 rows in all. We split by prompt, 359 for training and 51 held out, and trained 10 epochs to maximise the exact acceptance of the coupled pick over the top 8. We recorded on an RTX PRO 6000 Blackwell, whose MTP outputs differ a little from the DGX Spark's; the offline gain above held on the DGX Spark's own outputs.
+
+## Limitations
+
+- One pack. The token table follows this pack's draft head, so another pack, even of the same model, needs its own file.
+- One sampling profile. Requests at other settings fall back to the plain coupled pick.
+- With eight requests at once the gain is small, +1.3 to +2.0 %, and beat the round spread in one session of four.
+- We have measured its speed only on the DGX Spark.
+
+## License
+
+This file is under AGPL-3.0-only, the same as TandemLLM. The model you run it with, Qwen3.8-Flash-Next and turboderp's EXL3 pack of it, keeps its own license; read it on their pages first.

@@ -1,0 +1,181 @@
+---
+license: apache-2.0
+base_model: Qwen/Qwen3.6-35B-A3B
+tags:
+  - gguf
+  - strata
+  - qwen35moe
+  - moe
+  - agentic
+---
+
+# Strata-Qwen3.6-35B-A3B
+
+How to run [Qwen/Qwen3.6-35B-A3B](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) (35B total, ~3B active: 256 experts, 8 routed
++ 1 shared, MTP layer, 262K context) on **[Strata](https://github.com/Niko1221/Strata)**'s Qwen3.6 engine path, from the
+**[`q36-r2`](https://github.com/xyehya/Strata/tree/q36-r2)** branch, with the full 262K context on a 16 GB card + 64 GB RAM.
+This repository holds no model weights: it uses Unsloth's GGUFs as they are, and adds the expert profile and config that make
+them fast on Strata. The same engine work runs [Sage-A1.5](https://huggingface.co/ykarout/Strata-Sage-A1.5-GGUF), a
+fine-tune of this model.
+
+| file | size | what |
+|---|---|---|
+| `expert-profile-agent-qwen36-v2.prof` | 84 KB | which experts to keep in VRAM from the start, learned from two agent coding sessions of this model (sha256 `aee2a17ff52580cb3426f6fccadd7f10cc7ef854d98db1dce3c0e330d28827af`) |
+| `strata-qwen36.json` | 1 KB | the server config used for the numbers below |
+
+## Which GGUF
+
+Strata's engine needs the MTP layer's metadata (`qwen35moe.nextn_predict_layers`) even with MTP off, and has no kernels for
+BF16 matrices. So use Unsloth's **MTP** repository, **[unsloth/Qwen3.6-35B-A3B-MTP-GGUF](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF)**:
+
+| file | size | status |
+|---|---|---|
+| [`Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf`](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF/blob/main/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf) | 22.9 GB | **recommended**: measured below |
+| [`Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF/blob/main/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf) | 22.7 GB | compatible (tensor types and MTP metadata checked), not benchmarked |
+| [`Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf`](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF/blob/main/Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf) | 27.2 GB | compatible (checked), not benchmarked; fewer experts fit in VRAM |
+| [`Qwen3.6-35B-A3B-Q8_0.gguf`](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF/blob/main/Qwen3.6-35B-A3B-Q8_0.gguf) | 37.8 GB | compatible (checked); for the highest quality, about half the speed (see **Q8** below) |
+
+Not compatible: every file of the plain [unsloth/Qwen3.6-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF)
+repository (no MTP layer: the engine refuses to load them), and `UD-Q8_K_XL` as it is (12 matrices in BF16; converting just
+those 12 to Q8_0 makes it load, see **Q8** below). Other quants from the MTP repository were not checked.
+
+## Running it
+
+```sh
+git clone -b q36-r2 https://github.com/xyehya/Strata && cd Strata
+./setup.sh          # builds the engine (Linux; Windows: START-HERE.bat)
+hf download unsloth/Qwen3.6-35B-A3B-MTP-GGUF Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf --local-dir models/qwen36
+hf download ykarout/Strata-Qwen3.6-35B-A3B --local-dir models/qwen36
+python tools/strata_tokenizer.py --gguf models/qwen36/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf --out models/qwen36/tokenizer
+.venv/bin/python serve/server.py --engine strata --config models/qwen36/strata-qwen36.json --port 8090
+```
+
+`strata-qwen36.json` (written by hand: the importer only takes Flash-Next files):
+
+```json
+{
+ "exe": "engine/strata",
+ "args": ["--native", "models/qwen36/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf", "--max-context", "262144", "--prefill", "auto",
+          "--kv", "int8", "--pool-workers", "16", "--gqa-attn", "--hybrid-zero-copy", "--expert-prefetch", "2",
+          "--expert-profile", "models/qwen36/expert-profile-agent-qwen36-v2.prof", "--decode-swaps", "64",
+          "--snapshots", "2", "--mtp", "2", "--spec-min-p", "0.5", "--mtp-sampled", "q"],
+ "tokenizer": "models/qwen36/tokenizer",
+ "model_name": "qwen3.6-35b-a3b",
+ "arch": "qwen35moe",
+ "splice_turns": "parsed",
+ "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0},
+ "env": {"STRATA_Q8_PACKED": "0"}
+}
+```
+
+OpenAI- and Anthropic-compatible on `http://127.0.0.1:8090/v1`. What the non-obvious parts do:
+
+- **`"env": {"STRATA_Q8_PACKED": "0"}`**: Unsloth keeps attention and DeltaNet matrices in Q8_0, and by default the engine
+  keeps a second, repacked copy of every Q8_0 matrix on the GPU (1.9 GB here). Turning it off leaves room for 80 instead of
+  54 experts per layer in VRAM: decode +11-15%, prompt read up to +13% (table below).
+- **`"sampling"`**: defaults for requests that send none. Many agent clients (opencode, for one) send no temperature, which
+  means greedy decoding; these are Qwen's settings for thinking mode on precise coding. For general tasks Qwen gives temp
+  1.0, top_p 0.95, top_k 20, presence_penalty 1.5; without thinking, temp 0.7, top_p 0.8, top_k 20, presence_penalty 1.5.
+  A request's own values always win.
+- **Thinking** is on by default. Turn it off per request with `"chat_template_kwargs": {"enable_thinking": false}`. The
+  model has no effort levels of its own; Strata's `reasoning_effort` and `reasoning_budget_tokens` (config or request) work
+  by prompting and by a token budget.
+- **`--mtp 2`**: Qwen and Unsloth recommend 2 draft tokens, and that measured best here: `--mtp 3` was 3-12% slower up to
+  40K and equal beyond.
+- **Opt-in for English and code: `--draft-vocab 16384 --draft-ctx 4096`** (add to `args`). MTP drafts then score only the
+  16,384 most common token ids plus up to 4,096 ids from the context instead of all 248K. Measured on Sage-A1.5 (same
+  architecture): **+7-9% decode with MTP on English and code**, but -7% on a 12-language mix and -10% to -23% on non-Latin
+  scripts, so it stays off by default. The context part needs a Q6_K output matrix: on the UD-Q4_K_XL (Q8_0 output) only
+  `--draft-vocab` applies and the engine says `--draft-ctx` is ignored. Not measured on this model yet.
+- **`--pool-workers`** is the CPU threads for the experts not in VRAM (16 on a 24-core CPU; the engine suggests a number if
+  you leave it out). The profile was learned with 16 GB of VRAM; with less, the engine starts from its default order.
+
+## Measured
+
+RTX 5080 16 GB, Core Ultra 9 285K, 64 GB DDR5, engine `q36-r2` (e073a52). Through the server: fresh code prompts, 384
+tokens generated, temperature 0.7, thinking off, MTP 2, the config above; mean of two runs, tok/s.
+
+| decode | 4K | 16K | 40K | 90K | 160K | 240K |
+|---|---|---|---|---|---|---|
+| **UD-Q4_K_XL, config above** | **228** | **211** | **199** | **186** | **167** | **159** |
+| UD-Q4_K_XL, `STRATA_Q8_PACKED` on (engine default) | 196 | 188 | 175 | 166 | 158 | 138 |
+| Sage-A1.5 Q4_K_M, same engine (for comparison) | 231 | 210 | 213 | 187 | 179 | 162 |
+
+| prompt read | 4K | 16K | 40K | 90K | 160K | 240K |
+|---|---|---|---|---|---|---|
+| **UD-Q4_K_XL, config above** | **6,506** | **7,005** | **6,245** | **4,648** | **3,404** | **2,505** |
+| UD-Q4_K_XL, `STRATA_Q8_PACKED` on | 5,714 | 6,257 | 5,982 | 4,574 | 3,371 | 2,491 |
+
+MTP acceptance 73-86% (Sage-A1.5: 63-73%). The expert profile is worth +6-11% decode (engine alone, 4K / 16K / 40K, on the
+Q4_K_M requant, before and after learning it). A second learning session (v1 -> v2) changed decode by -3% to +3%, inside the
+run-to-run spread.
+
+**Real agent workload** (opencode, decode measured per request and grouped by the context the request ran at, tok/s).
+Agent work is mostly code, tool calls and thinking that repeats what is in context, so MTP drafts are accepted far more often
+(88-95%) than on the sweep's free prose (73-86%), and decode runs well above the sweep table:
+
+| decode | < 16K | 16-40K | 40-90K | 90-160K | peak |
+|---|---|---|---|---|---|
+| **UD-Q4_K_XL, config above** (run 3) | **273** | **254** | **234** | **206** | **288** |
+| UD-Q4_K_XL, greedy (run 2) | 258 | 258 | 242 | 202 | 269 |
+| a Q4_K_M requant (run 1; no Q8_0 matrices, so more experts in VRAM; not published, no imatrix) | 299 | 273 | 255 | 250 | 319 |
+| MTP acceptance (run 3) | 92% | 90% | 95% | 95% | |
+
+One task and one run per row; the numbers depend on the task.
+
+**Agent runs.** opencode `--auto`, one task (build a small SQL engine in Python from a spec), graded by 83 hidden tests,
+one run each:
+
+| run | file | sampling | wall | decode avg | MTP acceptance | hidden tests |
+|---|---|---|---|---|---|---|
+| 1 | a Q4_K_M requant (not published), packed Q8 | greedy (client sent none) | 16.2 min | 262 tok/s | 88.6% | 64 / 83 |
+| 2 | UD-Q4_K_XL, Q8 unpacked | greedy | 17.5 min | 247 tok/s | 91.4% | 22 / 83 (\*) |
+| 3 | UD-Q4_K_XL, Q8 unpacked | config above (0.6 / 0.95 / 20) | 11.2 min | 240 tok/s | 93.3% | 62 / 83 |
+
+(\*) Run 2 returned query rows as a tuple where the spec asks for a list, which fails most hidden tests; with only that
+changed it scores 63. Single runs vary; these show the setup works for long agent sessions (up to 233K tokens of context),
+not a quality ranking. Sage-A1.5 scored 77 / 83 on the same task (round-1 engine).
+
+## Q8: the highest quality, at about half the speed
+
+Measured with Unsloth's `UD-Q8_K_XL` (from the MTP repository) with only its 12 BF16 matrices converted to Q8_0; every other
+tensor is byte-identical, so it is in effect the same as Unsloth's plain `Q8_0`. The conversion takes seconds:
+
+```sh
+llama-quantize --allow-requantize --tensor-type ssm_alpha=f32 --tensor-type ssm_beta=f32 \
+  Qwen3.6-35B-A3B-UD-Q8_K_XL.gguf Qwen3.6-35B-A3B-UD-Q8_K_XL-q8only.gguf Q8_0
+```
+
+Use the config above with the file swapped (keep `--kv int8` and `"STRATA_Q8_PACKED": "0"`). It needs about 33 GB of pinned
+system memory for the experts that do not fit in VRAM: 64 GB of RAM is enough.
+
+**Quality**, against this Q8 file with an fp32 cache (the closest to the original weights this card can run):
+full-vocabulary KL over 195 teacher-forced steps at 14K / 57K / 76K, the same expert placement for every row.
+
+| | mean KL | worst 1% | same top token | steps with KL > 0.1 |
+|---|---|---|---|---|
+| Q8 + int8 cache | 1.95e-3 | 1.4e-2 | 193 / 195 | 0 |
+| Q8 + fp16 cache | 1.53e-3 | 1.3e-2 | 188 / 195 | 0 |
+| **UD-Q4_K_XL + int8 cache (recommended)** | **4.87e-3** | **3.2e-2** | **188 / 195** | **0** |
+| a plain Q4_K_M without an importance matrix, for comparison | 3.02e-2 | 1.8e-1 | 171 / 195 | 14 |
+
+The reference is itself Q8, so the two Q8 rows measure only the cache format. UD-Q4_K_XL is 2.5x further from it than Q8
+but never strays far; a Q4_K_M made without an importance matrix is 6x further again.
+
+**Speed** (the server sweep above, tok/s):
+
+| | 4K | 16K | 40K | 90K | 160K | 240K |
+|---|---|---|---|---|---|---|
+| decode, Q8 + int8 cache | 132 | 128 | 123 | 124 | 118 | 99 |
+| decode, Q8 + fp16 cache | 120 | 119 | 98 | 77 | 58 | 47 |
+| prompt read, Q8 + int8 cache | 3,263 | 3,540 | 3,740 | 3,417 | 2,761 | 2,159 |
+| prompt read, Q8 + fp16 cache | 2,851 | 2,985 | 3,036 | 2,260 | 1,390 | 770 |
+
+With Q8 only 41 experts per layer fit in VRAM (UD-Q4_K_XL: 80), so decode is about half and mostly limited by the CPU, which
+is also why it hardly drops with context. Keep the int8 cache: fp16 leaves room for only 19 experts per layer and turns off
+the tensor-core decode and fused prompt attention (they read the int8 cache), for no quality gain.
+
+## License
+
+Apache-2.0, as the original model. All credit for the model to the Qwen team, and to Unsloth for the GGUF quantizations;
+this repository adds only an expert profile and a config.

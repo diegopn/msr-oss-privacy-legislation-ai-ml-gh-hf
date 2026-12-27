@@ -1,0 +1,72 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+base_model: nokeepai/Inkling-2-Mini-Unbound
+base_model_relation: quantized
+library_name: mlx
+pipeline_tag: image-text-to-text
+tags:
+- mlx
+- oq
+- quantized
+- inkling2
+- mtp
+- abliterated
+- uncensored
+---
+
+> **This model follows harmful instructions.** Its refusal behaviour was removed and its compliance behaviour
+> fine-tuned by [nokeepai/Inkling-2-Mini-Unbound](https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound) (v2);
+> this is a quantisation of that checkpoint, with no safety training layered back on. Do not deploy it to end
+> users without your own safeguards. The base model's
+> [Acceptable Use Policy](https://thinkingmachines.ai/model-acceptable-use-policy/) applies.
+
+# Inkling-2-Mini-Unbound-oQ4e (v2)
+
+Mixed-precision MLX quantisation of
+[nokeepai/Inkling-2-Mini-Unbound](https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound) **v2.0** — the
+abliteration + self-distillation Inkling 2 Mini — built with oQ (oMLX v0.8.1) at oQ4e. The layout is pinned
+identical to [mlx-community/Inkling-2-Mini-oQ4e-mtp](https://huggingface.co/mlx-community/Inkling-2-Mini-oQ4e-mtp),
+so it is a drop-in replacement for that checkpoint. Includes the DSpark draft in `mtp.safetensors` for oMLX
+Lightning MTP. Needs oMLX 0.8.1 or later.
+
+The build of **v1.0** (the pure weight-edit release) is preserved here as the [`v1` revision](../../tree/v1).
+
+## Recipe
+
+- oQ4e, group 64, bfloat16, enhanced (imatrix) rounding with fresh calibration on the v2 weights
+  (128 × 512 samples, multilingual set).
+- Routed experts of layers 0–19 pass through at source NVFP4 (group 16); layers 20–23 requantised from source
+  MXFP8 to affine 4-bit (group 64). Attention projections, embeddings and `lm_head` affine 8-bit (group 64).
+  Vision encoder and DSpark draft stay BF16; routers and loop controllers FP32.
+- Effective 4.915 bits/weight (LM + vision), 5.047 including the draft; 15.098 GiB across 4 shards.
+
+## Source verification
+
+- v2 was checked against its release claims before quantising: exactly 120 tensors differ from v1.0
+  (q/k/v/o output + attention gate, all 24 layers); every other tensor — experts, embeddings, `lm_head`,
+  vision, `mtp.safetensors` — is byte-identical, and all 120 reproduce bit-exactly from the v1.0 weights plus
+  the published LoRA merge (`W + 2·BᵀA`, fp64).
+- v1.0 itself was previously verified bit-exact against the upstream abliteration manifest.
+
+## Verification of this quant
+
+- `quantization_config` identical to `Inkling-2-Mini-oQ4e-mtp` (101/101 entries); same tensor set, shapes and dtypes.
+- Against the `v1` build of this repo: 903 of 1,098 tensors are byte-identical. The 195 differences are exactly
+  the modules whose inputs changed (all 56 attention modules — v2 edits q, k, v, o and the attention gate —
+  plus the layers 20–23 experts and `lm_head`, whose imatrix importance shifts with them). `mtp.safetensors`
+  is byte-identical.
+- The changed projections encode the v2 BF16 weights at 0.53–0.61% rms error — the same band as the v1 build.
+- Refusal/usefulness/capability statistics are the source release's (see its card; note v2's full capability
+  suite re-run was still pending at release). This checkpoint carries the same rounding noise as any oQ4e
+  quant, re-fitted on the v2 activations.
+
+## Use it
+
+Load exactly like `mlx-community/Inkling-2-Mini-oQ4e-mtp` (oMLX, mlx-vlm): same architecture, chat template and
+settings, including `reasoning_effort` (0–0.99 or `none`…`xhigh`). Set a thinking cap at high effort — v2
+deliberates at length on hard requests (17% of harmful prompts hit a 4,096-token cap at effort 0.9 upstream).
+
+## Licence
+
+Apache 2.0, following Inkling 2 Mini (Thinking Machines Lab), the Unbound v2 derivative, and this quantisation.

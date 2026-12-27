@@ -1,0 +1,118 @@
+---
+license: apache-2.0
+base_model:
+- prism-ml/Ternary-Bonsai-2.5-27B-GGUF
+- AtomicChat/Ternary-Bonsai-2.5-27B-Uncensored-GGUF
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+library_name: gguf
+tags: [gguf, rocmfpx, amd, vulkan, strix-halo, ternary, bonsai, qwen3.8, uncensored, low-bit]
+---
+
+# Ternary Bonsai 2.5 27B Uncensored ROCmFPX (Strix Halo)
+
+A Strix Halo build of Prism ML's [Ternary Bonsai 2.5 27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF),
+in the uncensored version from [AtomicChat](https://huggingface.co/AtomicChat/Ternary-Bonsai-2.5-27B-Uncensored-GGUF).
+
+Bonsai's weights are exactly ternary (-1, 0 or +1 times a scale), so they need no real quantization. They only need
+to be packed in a layout the GPU reads fast. This repository packs them in `Q1_0_ROCMFPT`, the ternary format of
+the [ROCmFPX](https://github.com/HarshaVardhan3002/ROCmFPX) fork, at 1.75 bits per weight. On Strix Halo it decodes
+as fast as the stock 2-bit file while using 22% less memory.
+
+> **This is the new low-bit line for Strix Halo, so please test it.** Upcoming models will come with a low-bit file
+> made for Strix Halo next to the regular file. For Bonsai the low-bit file is the whole model, because the weights
+> are ternary already. Please post in the Community tab: your GPU, backend (Vulkan or ROCm) and driver, the
+> `llama-bench` numbers, and how the answers look to you.
+
+## Files
+
+| File | Size | What it is |
+|---|---:|---|
+| `Ternary-Bonsai-2.5-27B-Uncensored-Q1_0_ROCMFPT.gguf` | 5.99 GB | the language model, ternary, 1.75 bits per weight |
+| `Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf` | 0.93 GB | optional vision tower for image input, Prism ML's file unchanged |
+
+## Quality
+
+Measured against AtomicChat's original file (`PTQ1_0`, run in Prism ML's llama.cpp fork) over 40 chunks of 512
+tokens of English Wikipedia text (wikitext-2), on the CPU. Lower is better for perplexity and KL. "Same top token" is
+how often the most likely next token matches the original.
+
+| Build | Size | Perplexity | KL to original | Same top token |
+|---|---:|---:|---:|---:|
+| AtomicChat `PTQ1_0` (reference, Prism fork only) | 5.99 GB | 10.052 | | |
+| stock `Q2_0`, exact repack (not published) | 7.67 GB | 10.051 | 0.0003 | 99.2% |
+| **`Q1_0_ROCMFPT` (this repository)** | **5.99 GB** | **10.050** | **0.0046** | **96.5%** |
+
+The ternary codes are kept exactly. The only change is that each scale is stored in 8 bits for every 64 weights,
+instead of in 16 bits for every 128 weights. The same file gives the same perplexity on Strix Halo with Vulkan
+(10.050).
+
+Chat and vision checks before upload: it explains why the sky is blue correctly in two sentences, and it names the
+three shapes and colours in a test image correctly.
+
+## Speed on Strix Halo
+
+Radeon 8060S, Vulkan, all layers on the GPU, flash attention on, `llama-bench -p 512 -n 128`:
+
+| Build | Size | Prompt (tokens/s) | Generation (tokens/s) |
+|---|---:|---:|---:|
+| stock `Q2_0` | 7.14 GiB | 308 | 20.2 |
+| **`Q1_0_ROCMFPT`** | **5.57 GiB** | 273 | **20.2** |
+
+Generation speed is the same, with 1.6 GiB more room left for context. Prompt processing is 11% slower for now.
+
+## Running it
+
+`Q1_0_ROCMFPT` is a format of the ROCmFPX fork of llama.cpp. Upstream llama.cpp does not load it. Build branch
+`rocmfpx-sub2` with Vulkan:
+
+```
+git clone -b rocmfpx-sub2 https://github.com/HarshaVardhan3002/ROCmFPX
+cd ROCmFPX
+cmake -B build -DGGML_VULKAN=ON
+cmake --build build --config Release -j
+```
+
+Then, with the sampling settings Prism ML recommends for thinking mode:
+
+```
+llama-server -m Ternary-Bonsai-2.5-27B-Uncensored-Q1_0_ROCMFPT.gguf \
+    --mmproj Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf \
+    -ngl 99 -fa on -c 32768 -np 1 --jinja \
+    --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0
+```
+
+- This is a reasoning model and it thinks by default. Leave enough room for the thinking (for example `-n 16384` with
+  `llama-cli`). For non-thinking mode Prism ML recommends `--temp 0.7 --top-p 0.8 --top-k 20 --min-p 0 --presence-penalty 1.5`.
+- The context goes up to 262,144 tokens.
+- `--mmproj` is only needed for image input.
+
+Tested so far: Vulkan on Strix Halo (fast), and the CPU (correct but slow). ROCm/HIP and other GPUs have not been
+tried yet, so please report what you see.
+
+## The uncensoring edit
+
+AtomicChat baked their edit into the ternary codes of 36 matrices in layers 27 to 44 (12.5 million codes changed).
+Every scale and every other byte matches Prism ML's file. Their measurements: refusals on their held-out harmful
+prompts dropped from 24 of 24 to 0 of 24, with no refusals on ordinary prompts, and MMLU went from 80.2% to 81.2%. See
+their card for details.
+
+This model will answer requests that the original refuses. You are responsible for how you use it.
+
+## How it was made
+
+- AtomicChat's `PTQ1_0` file was repacked losslessly into stock `Q2_0` (the same ternary codes and FP16 scales).
+- Then it was requantized with `llama-quantize` from the ROCmFPX fork to `Q1_0_ROCMFPT`, with ROCmFPX tensor scales on
+  (`LLAMA_ROCMFPX_TENSOR_SCALE=1`). The small state-space gate tensors stay in F32.
+- Prism ML's Hadamard rotation settings are carried over unchanged in the file metadata.
+
+## Credits and license
+
+- Model: [prism-ml/Ternary-Bonsai-2.5-27B-GGUF](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF),
+  Apache-2.0. Created using Bonsai by Prism ML. Bonsai is built from Qwen3.8-27B by Alibaba Cloud (Apache-2.0).
+- Uncensoring edit: [AtomicChat/Ternary-Bonsai-2.5-27B-Uncensored-GGUF](https://huggingface.co/AtomicChat/Ternary-Bonsai-2.5-27B-Uncensored-GGUF), Apache-2.0.
+- Vision tower: Prism ML's `mmproj` file, unchanged.
+- Runtime: [llama.cpp](https://github.com/ggml-org/llama.cpp), with the ternary Strix Halo kernels in
+  [ROCmFPX](https://github.com/HarshaVardhan3002/ROCmFPX).
+
+Apache-2.0. See `LICENSE` and `NOTICE.txt`.

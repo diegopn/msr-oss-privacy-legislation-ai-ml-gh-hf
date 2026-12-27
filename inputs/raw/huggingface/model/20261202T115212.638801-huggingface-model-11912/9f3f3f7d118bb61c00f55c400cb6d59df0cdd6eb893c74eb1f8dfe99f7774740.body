@@ -1,0 +1,84 @@
+---
+license: apache-2.0
+base_model: sensenova/SenseNova-Loop-9B
+language:
+- en
+- zh
+pipeline_tag: image-text-to-text
+library_name: gguf
+tags:
+- gguf
+- sensenova-loop
+- multimodal
+- quantized
+---
+
+# SenseNova-Loop-9B-GGUF
+
+The GGUFs are based on the official [sensenova/SenseNova-Loop-9B](https://huggingface.co/sensenova/SenseNova-Loop-9B) release, revision [`3cc220e9c14bd7a74813c1299765e22147b1a3d5`](https://huggingface.co/sensenova/SenseNova-Loop-9B/tree/3cc220e9c14bd7a74813c1299765e22147b1a3d5).
+
+All four text files include the replacement one-layer MTP head from `step9000.safetensors`. Download one text file; for image inputs, also download the shared projector. Tokenizer and chat template are embedded in each text GGUF.
+
+| File | Format | GB | GiB | Role |
+|---|---|---:|---:|---|
+| [SenseNova-Loop-9B-BF16.gguf](SenseNova-Loop-9B-BF16.gguf) | BF16 | 18.420 | 17.155 | Text model + MTP |
+| [SenseNova-Loop-9B-Q8_0.gguf](SenseNova-Loop-9B-Q8_0.gguf) | Q8_0 | 9.799 | 9.126 | Text model + MTP |
+| [SenseNova-Loop-9B-Q5_K_M.gguf](SenseNova-Loop-9B-Q5_K_M.gguf) | Q5_K_M | 6.669 | 6.211 | Text model + MTP |
+| [SenseNova-Loop-9B-Q4_K_M.gguf](SenseNova-Loop-9B-Q4_K_M.gguf) | Q4_K_M | 5.819 | 5.419 | Text model + MTP |
+| [mmproj-SenseNova-Loop-9B-F16.gguf](mmproj-SenseNova-Loop-9B-F16.gguf) | F16 | 0.918 | 0.855 | Shared image projector |
+
+GB = 1,000,000,000 bytes; GiB = 1,073,741,824 bytes. File size does not include runtime KV cache and work buffers.
+
+## Compatibility
+
+Requires a llama.cpp build with `sensenova_loop` architecture and MTP support. The text files were validated with [llama.cpp PR #32588](https://github.com/ggml-org/llama.cpp/pull/32588) at commit `2683845da`. Architecture tracking: [llama.cpp issue #31571](https://github.com/ggml-org/llama.cpp/issues/31571).
+
+The model stores 32 decoder-layer groups and executes 56 logical trunk layers, followed by an optional MTP draft head. Context metadata is 524288 tokens, with YaRN factor 2 and original context 262144. Long-context accuracy has not been tested here.
+
+Q8_0, Q5_K_M and Q4_K_M were quantized directly from the BF16 GGUF using llama.cpp's standard quantizer without an importance matrix. Precision-sensitive mHC routing, convolution and normalization tensors retain F32 precision.
+
+## Text generation
+
+Run from this directory with compatible binaries on PATH:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 llama-cli \
+  -m ./SenseNova-Loop-9B-Q4_K_M.gguf \
+  -ngl 99 -sm none -fa on -c 4096 \
+  --reasoning on --single-turn -n 512 \
+  -p "What is 13 times 7?"
+```
+
+Replace the model filename to use BF16, Q8_0 or Q5_K_M.
+
+## MTP server
+
+```bash
+CUDA_VISIBLE_DEVICES=0 llama-server \
+  -m ./SenseNova-Loop-9B-Q4_K_M.gguf \
+  -ngl 99 -sm none -fa on -c 8192 -np 1 \
+  --spec-type draft-mtp --spec-draft-n-max 3 \
+  --host 127.0.0.1 --port 8080
+```
+
+MTP is enabled by the speculative decoding flags. Ordinary generation can use the same file without these flags. Weight quantization and KV cache precision are independent settings.
+
+## Image understanding
+
+```bash
+CUDA_VISIBLE_DEVICES=0 llama-cli \
+  -m ./SenseNova-Loop-9B-Q4_K_M.gguf \
+  --mmproj ./mmproj-SenseNova-Loop-9B-F16.gguf \
+  --image ./image.png \
+  -ngl 99 -sm none -fa on -c 8192 \
+  --reasoning on --single-turn -n 512 \
+  -p "Describe this image."
+```
+
+## Validation
+
+All four text variants passed tensor and metadata integrity checks. The BF16 export contains all 15 tensors from `step9000.safetensors`. All 280 F32 tensors are preserved exactly in the quantized files. All four variants generated tokens with MTP enabled. Dataset accuracy and long-context inference have not been evaluated for these exports.
+
+## License
+
+Apache License 2.0; see [LICENSE](LICENSE). Upstream project: [OpenSenseNova/SenseNova-Loop](https://github.com/OpenSenseNova/SenseNova-Loop).

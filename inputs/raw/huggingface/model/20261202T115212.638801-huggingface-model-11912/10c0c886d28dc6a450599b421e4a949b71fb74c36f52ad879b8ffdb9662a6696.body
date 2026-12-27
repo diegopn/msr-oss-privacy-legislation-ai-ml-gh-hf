@@ -1,0 +1,243 @@
+---
+license: apache-2.0
+language:
+  - en
+pipeline_tag: image-text-to-text
+library_name: gguf
+base_model:
+  - thinkingmachines/Inkling-2-Mini
+  - caveman-so/caveling-2-mini
+  - ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF
+base_model_relation: quantized
+tags:
+  - gguf
+  - llama-cpp
+  - gsq
+  - rco
+  - inkling-2-mini
+  - caveling
+  - reasoning
+  - moe
+  - vision
+  - apache-2.0
+---
+
+# Inkling-2-Mini-Caveling-GSQ-RCO-GGUF
+
+**Reasoning-trimmed (`caveling-2-mini`) attention weights surgically grafted into [`ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF`](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF)** — combining:
+
+- **Concise reasoning** from [`caveman-so/caveling-2-mini`](https://huggingface.co/caveman-so/caveling-2-mini) (**19%–33% fewer tokens** on reasoning benchmarks, with **+5.0 pts on GSM8K** and **+8.0 pts on MMLU-Pro** under a 2,048-token budget)
+- **Ultra-low-bit GSQ-RCO MoE compression** from [`ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF`](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF) (**9.28–11.64 GB**, up to **-41% smaller** than `UD-IQ4_XS` at `15.72 GB`)
+- **Lossless-grade `Q8_0` / `BF16` attention** — every single quant in this repo achieves **lower KL divergence vs the unpacked native BF16 reference** than its upstream ISTA-DASLab donor
+- **Full vision (`mmproj`) and DSpark speculative decoding compatibility**, preserving base safety alignment untouched
+
+> Looking for the low-refusal / abliterated sibling built with the exact same surgical graft + `nokeepai/Inkling-2-Mini-Unbound` rank-1 attention abliteration? See **[`jimbothigpen/Inkling-2-Mini-Caveling-Abliterated-GSQ-RCO-GGUF`](https://huggingface.co/jimbothigpen/Inkling-2-Mini-Caveling-Abliterated-GSQ-RCO-GGUF)**.
+
+---
+
+## How It Was Built (Surgical 168-Tensor GGUF Graft)
+
+A cryptographic tensor-by-tensor audit comparing [`caveman-so/caveling-2-mini`](https://huggingface.co/caveman-so/caveling-2-mini) against base [`thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini) confirms:
+
+- **1,076 of 1,298** safetensors tensors are **byte-for-byte identical** to base Inkling-2-Mini (all NVFP4/MXFP8 MoE experts, routers, embeddings, norms, convolutions, vision encoder, and DSpark head are completely untouched).
+- **Exactly 168 BF16 attention projection tensors** (`attn.{wq_du,wk_dv,wv_dv,wo_ud,gate_attn,wr_du,attn_sink_proj}.weight` across all 24 layers) carry the Caveling reasoning-trimming fine-tune.
+
+Using [`graft_gsq_rco.py`](./graft_gsq_rco.py) (included in this repo), we perform a direct binary GGUF v3 splice into each upstream ISTA-DASLab GSQ-RCO donor:
+
+1. **536 / 704 GGUF tensors** — including all 48 GSQ-RCO-optimized MoE expert tensors, shared layers, embeddings, norms, and all 65 GGUF KV metadata entries (patching only `general.name`) — are copied **verbatim byte-for-byte** from the donor GGUF.
+2. **120 main attention projections** (`attn_q`, `attn_k`, `attn_v`, `attn_output`, `attn_gate` × 24 layers) are quantized from Caveling's BF16 weights to **`Q8_0`**.
+3. **48 relative/sink attention tensors** (`attn_rel`, `attn_sink_proj` × 24 layers) are preserved in native **`BF16`**.
+
+Because all 48 MoE expert tensors remain bit-identical to ISTA-DASLab's Gumbel-Softmax + Riemannian Constrained Optimization (GSQ-RCO) weights while attention is upgraded from mixed `Q4_K`/`Q5_K`/`Q6_K` to uniform `Q8_0`/`BF16`, **every grafted quant beats its upstream donor on KL divergence** for only `+0.21–0.30 GB` of size overhead.
+
+---
+
+## Available Files
+
+| File | Quant | Size (GB / GiB) | Delta vs `UD-IQ4_XS` (`15.72 GB`) | Delta vs ISTA Donor | Recommended Use |
+|---|---|---:|---:|---:|---|
+| **`Inkling-2-Mini-Caveling-GSQ-RCO-IQ3_S-attnQ8_0.gguf`** | `IQ3_S` + `attnQ8_0` | **11.64 GB** (`10.83 GiB`) | **-4.08 GB (`-26.0%`)** | `+0.21 GB` | **Recommended default** — best quality/size sweet spot (`KLD 0.0416`) |
+| `Inkling-2-Mini-Caveling-GSQ-RCO-IQ3_XXS-attnQ8_0.gguf` | `IQ3_XXS` + `attnQ8_0` | 10.87 GB (`10.11 GiB`) | -4.85 GB (`-30.9%`) | `+0.26 GB` | Tight 12–16 GB VRAM/UMA systems needing extra KV cache headroom |
+| `Inkling-2-Mini-Caveling-GSQ-RCO-Q2_K_XL-attnQ8_0.gguf` | `Q2_K_XL` + `attnQ8_0` | 10.07 GB (`9.37 GiB`) | -5.65 GB (`-35.9%`) | `+0.28 GB` | Sub-10 GiB footprint with strong perplexity (`PPL 7.81`) |
+| `Inkling-2-Mini-Caveling-GSQ-RCO-IQ2_S-attnQ8_0.gguf` | `IQ2_S` + `attnQ8_0` | 9.28 GB (`8.63 GiB`) | -6.44 GB (`-41.0%`) | `+0.30 GB` | Maximum compression (~8.6 GiB weights) |
+| `mmproj-Inkling-2-Mini-Q8_0.gguf` | `Q8_0` | 0.33 GB (`330 MB`) | — | — | Optional vision multimodal projector (from `ggml-org/Inkling-2-Mini-GGUF`) |
+| `dspark-Inkling-2-Mini-Q8_0.gguf` | `Q8_0` | 0.48 GB (`481 MB`) | — | — | Optional DSpark speculative draft head (`--draft`, from `ggml-org/Inkling-2-Mini-GGUF`) |
+| `graft_gsq_rco.py` | Python | — | — | — | Standalone reproducible graft script (works with any attention-only fine-tune) |
+| `SHA256SUMS.txt` | Text | — | — | — | Full SHA-256 verification checksums for all GGUFs |
+
+---
+
+## Quality Benchmarks
+
+### 1. WikiText-2 Perplexity & Exact KL Divergence (All 4 Quants)
+
+Measured with `llama-perplexity` over **24 chunks (`12,288` tokens, `n_ctx=512`, Vulkan FP16 flash-attention)**. KL divergence is measured directly against the **unpacked native `NVFP4/MXFP8 → BF16` `caveling-2-mini` reference** (`48.63 GiB`, `PPL = 7.3610 ± 0.2384`):
+
+| Model | Size (GiB) | WikiText-2 PPL (↓) | Mean KLD vs Native BF16 Ref (↓) | RMS Δp (↓) | Same Top-1 Token (↑) |
+|---|---:|---:|---:|---:|---:|
+| *Caveling-2-Mini Native Ref (unpacked BF16)* | *48.63* | *7.3610 ± 0.2384* | *0.000000* | *0.00%* | *100.00%* |
+| *Base `UD-IQ4_XS` (reference)* | *14.64* | *7.3739 ± 0.2391* | *0.005291 ± 0.000186* | *1.89%* | *96.67%* |
+| Base GSQ-RCO `IQ3_S` *(upstream donor)* | 10.63 | 7.5490 ± 0.2427 | 0.042648 ± 0.001296 | 5.85% | 90.88% |
+| **Caveling GSQ-RCO `IQ3_S-attnQ8_0`** | **10.83** | **7.5612 ± 0.2432** | **0.041627 ± 0.001395** | **5.69%** | **91.08%** |
+| Base GSQ-RCO `IQ3_XXS` *(upstream donor)* | 9.87 | 7.6170 ± 0.2431 | 0.058402 ± 0.001637 | 7.03% | 90.23% |
+| **Caveling GSQ-RCO `IQ3_XXS-attnQ8_0`** | **10.11** | **7.6221 ± 0.2434** | **0.056581 ± 0.001558** | **6.90%** | **90.11%** |
+| Base GSQ-RCO `Q2_K_XL` *(upstream donor)* | 9.11 | 7.7843 ± 0.2476 | 0.088466 ± 0.002533 | 8.81% | 87.14% |
+| **Caveling GSQ-RCO `Q2_K_XL-attnQ8_0`** | **9.37** | **7.8074 ± 0.2489** | **0.087093 ± 0.002551** | **8.79%** | **87.37%** |
+| Base GSQ-RCO `IQ2_S` *(upstream donor)* | 8.35 | 8.1432 ± 0.2609 | 0.130814 ± 0.003519 | 11.02% | 85.05% |
+| **Caveling GSQ-RCO `IQ2_S-attnQ8_0`** | **8.63** | **8.1561 ± 0.2617** | **0.129480 ± 0.003476** | **11.01%** | **85.13%** |
+
+> **Takeaway:** Upgrading the 168 grafted attention tensors to `Q8_0`/`BF16` **reduces KLD on all four quant tiers** relative to the upstream ISTA-DASLab donors.
+
+---
+
+### 2. Standardized Reasoning & Token-Efficiency Benchmarks (`IQ3_S`)
+
+Evaluated head-to-head on `llama-server` (`--jinja`, default `reasoning_effort=0.9 (high)`, `temp=0.6`, `top_p=1.0`, `top_k=0`, `min_p=0.0`, `seed=42`):
+
+| Benchmark | Split / `n` | Budget | Base GSQ-RCO `IQ3_S` | **Caveling Clean `IQ3_S-attnQ8_0`** | Delta (Clean vs Base) |
+|---|---|---:|---:|---:|---:|
+| **`openai/gsm8k`** *(↑ acc)* | test (`n=100`, seed 42) | `2048` tok | `88.0%` (`8` trunc) · `585.8` tok (`1,789` `<think>` chars) | **`93.0%`** (`2` trunc) · **`392.2` tok** (`1,123` `<think>` chars) | **`+5.0 pts` · `-33.1%` tokens (`-37.2%` `<think>`)** |
+| **`TIGER-Lab/MMLU-Pro`** *(↑ acc)* | stratified 14 cats (`n=100`) | `2048` tok | `57.0%` (`38` trunc) · `1,169.3` tok (`4,122` `<think>` chars) | **`65.0%`** (`27` trunc) · **`948.7` tok** (`3,274` `<think>` chars) | **`+8.0 pts` · `-18.9%` tokens (`-20.6%` `<think>`)** |
+
+*Note on GSM8K & MMLU-Pro:* Under a fixed `2,048`-token ceiling at default `high` effort, the base model exhausts its token budget inside `<think>` before emitting a final answer on `38/100` MMLU-Pro and `8/100` GSM8K items. Caveling's tighter reasoning reduces truncations (`27/100` and `2/100`) and cuts mean `<think>` length by **20.6%–37.2%**, directly improving fixed-budget accuracy and wall-clock latency. Safety alignment remains unchanged relative to the base model.
+
+---
+
+## Performance Benchmarks (`llama-bench` & DSpark `n=2`)
+
+### AMD Strix Halo Radeon 890M (`96 GiB` UMA, Vulkan, `-ngl 99 -fa 1`)
+
+| Model | Size (GiB) | `pp512` (t/s) | `tg128` (t/s) | `No-DS` Decode (t/s) | `DSpark n=2` Decode (t/s) | DSpark Accept % (Mean Len) |
+|---|---:|---:|---:|---:|---:|---:|
+| *Caveling Native Ref (BF16)* | *48.63* | *131.29* | *5.16* | — | — | — |
+| *Base `UD-IQ4_XS`* | *14.64* | *214.83* | *14.29* | *13.74* | *13.04* | *58.67% (2.17)* |
+| Base GSQ-RCO `IQ3_S` | 10.63 | 215.48 | 17.44 | 16.58 | 16.15 | 60.68% (2.21) |
+| **Caveling `IQ3_S-attnQ8_0`** | **10.83** | **218.20** | **16.31** | **15.59** | **15.01** | **55.52% (2.11)** |
+| **Caveling `IQ3_XXS-attnQ8_0`** | **10.11** | **217.31** | **16.59** | **15.82** | **15.01** | **53.59% (2.07)** |
+| **Caveling `Q2_K_XL-attnQ8_0`** | **9.37** | **216.27** | **16.83** | **16.03** | **15.85** | **57.23% (2.14)** |
+| **Caveling `IQ2_S-attnQ8_0`** | **8.63** | **220.78** | **17.31** | **16.47** | **16.14** | **55.23% (2.10)** |
+
+### AMD Radeon 780M (`16 GiB` VRAM + GTT, Vulkan, `-ngl 99 -fa 1`)
+
+| Model | Size (GiB) | `pp512` (t/s) | `tg128` (t/s) | Speedup vs `UD-IQ4_XS` |
+|---|---:|---:|---:|---:|
+| Base `UD-IQ4_XS` | 14.64 | 183.78 | 13.41 | 1.00× |
+| Base GSQ-RCO `IQ3_S` | 10.63 | 169.31 | 16.81 | 1.25× |
+| **Caveling `IQ3_S-attnQ8_0`** | **10.83** | **178.53** | **15.45** | **1.15×** *(raw; ~1.6–1.8× faster end-to-end with shorter `<think>`)* |
+
+> **Honest note on `attnQ8_0` & DSpark `n=2`:** Because Inkling-2-Mini loops layers `6..17` **3× per generated token**, keeping attention in `Q8_0` trades ~`1.1–2.4 t/s` of raw decode throughput relative to lower-bit `Q4_K`/`Q5_K` attention for lower KLD. On memory-bandwidth-bound APUs, DSpark `n=2` is roughly break-even on general prose (`55–58%` acceptance) and yields positive net speedups mainly on high-acceptance structured outputs (code/JSON, `68–73%` acceptance) or compute-rich discrete GPUs.
+
+---
+
+## Usage (`llama.cpp`)
+
+Requires a `llama.cpp` build with **`Inkling2Loop`** and **`GGML_TYPE_Q2_0`** support (for `Q2_K_XL` / GSQ-RCO tensors).
+
+### Recommended Sampling Parameters
+- `--jinja` **(required for Inkling-2-Mini's chat template)**
+- `--temp 0.6 --top-p 1.0 --top-k 0 --min-p 0.0 --repeat-penalty 1.0` *(for coding/agentic/structured tasks; use `--temp 1.0` for creative/general chat)*
+- **Avoid `--temp 0` (greedy decoding):** Inkling-2-Mini can enter reasoning repetition loops under strict greedy sampling.
+
+### Reasoning Effort Levels (`chat_template.jinja`)
+Clients can pass `reasoning_effort` (or `chat_template_kwargs: {"reasoning_effort": "..."}`):
+
+| Effort Level | Internal Value | Notes |
+|---|---:|---|
+| `none` | `0.0` | Disables `<think>` |
+| `minimal` | `0.1` | Ultra-short reasoning |
+| `low` | `0.2` | Fast reasoning |
+| `medium` | `0.7` | Balanced reasoning |
+| `high` *(default)* | `0.9` | Full reasoning |
+| `xhigh` / `max` | `0.99` | Maximum reasoning depth |
+
+### `llama-server` Example (with Vision + DSpark)
+
+```bash
+llama-server \
+  -m Inkling-2-Mini-Caveling-GSQ-RCO-IQ3_S-attnQ8_0.gguf \
+  --mmproj mmproj-Inkling-2-Mini-Q8_0.gguf \
+  --spec-draft-model dspark-Inkling-2-Mini-Q8_0.gguf \
+  --spec-type draft-dspark --spec-draft-n-max 2 \
+  -ngl 99 -fa on -ctk q8_0 -ctv q8_0 \
+  -c 131072 --jinja \
+  --temp 0.6 --top-p 1.0 --top-k 0 --min-p 0.0 --repeat-penalty 1.0 \
+  --host 0.0.0.0 --port 8080
+```
+
+*(Omit `--mmproj` for text-only deployments, and omit the `--spec-*` flags if running on a bandwidth-bound APU where non-speculative decode is faster for prose.)*
+
+---
+
+## Fine-Tuning & Re-Grafting Your Own GSQ-RCO GGUF
+
+Because `caveman-so/caveling-2-mini` only modifies the **168 BF16 attention projection tensors**, you can fine-tune Inkling-2-Mini / Caveling-2-Mini on your own domain **without touching the quantized NVFP4/MXFP8 MoE experts**, and re-graft your merged BF16 attention weights straight back into any ISTA-DASLab GSQ-RCO GGUF in ~30 seconds!
+
+### Step 1 — Attention-Only BF16 LoRA Fine-Tune
+Train a LoRA (e.g., via Unsloth / PEFT / TRL) on `caveman-so/caveling-2-mini` targeting **strictly** the 7 BF16 attention projections per layer (`24 × 7 = 168` tensors):
+
+```python
+TARGET_MODULES = [
+    "wq_du",
+    "wk_dv",
+    "wv_dv",
+    "wo_ud",
+    "gate_attn",
+    "wr_du",
+    "attn_sink_proj",
+]
+```
+
+> **Important:** Do **not** target MoE expert linears (`w1`/`w2`/`w3`), routers, embeddings, norms, or `lm_head`. Only the 168 BF16 attention projections are spliced by `graft_gsq_rco.py`; any edits outside those 168 tensors will not be carried into the GSQ-RCO GGUF.
+
+### Step 2 — Merge LoRA into BF16 Safetensors (CPU-Safe)
+Merge your trained LoRA adapters into the BF16 attention weights (preserving the exact HuggingFace tensor names `model.llm.layers.{0..23}.attn.{wq_du,wk_dv,wv_dv,wo_ud,gate_attn,wr_du,attn_sink_proj}.weight` in `BF16` dtype) and save to either a single `.safetensors` file or a standard sharded HF checkpoint directory.
+
+### Step 3 — Graft into Any ISTA-DASLab GSQ-RCO Donor GGUF
+Run `graft_gsq_rco.py` (works on both single-file and sharded safetensors directories, and optionally lets you apply `nokeep` abliteration in the same pass):
+
+```bash
+# Clean fine-tune graft:
+python3 graft_gsq_rco.py \
+  --donor-gguf Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf \
+  --safetensors ./my-merged-caveling-finetune/ \
+  --out-gguf Inkling-2-Mini-Caveling-Custom-GSQ-RCO-IQ3_S-attnQ8_0.gguf \
+  --general-name "Inkling-2-Mini-Caveling-Custom-GSQ-RCO-IQ3_S-attnQ8_0"
+
+# Optional: add reversible attention-only abliteration in the same pass:
+python3 graft_gsq_rco.py \
+  --donor-gguf Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf \
+  --safetensors ./my-merged-caveling-finetune/ \
+  --abliterate-mode nokeep \
+  --edit-pt ./abliteration/edit.pt \
+  --out-gguf Inkling-2-Mini-Caveling-Custom-Abliterated-GSQ-RCO-IQ3_S-attnQ8_0.gguf \
+  --general-name "Inkling-2-Mini-Caveling-Custom-Abliterated-GSQ-RCO-IQ3_S-attnQ8_0"
+```
+
+If your system `gguf` wheel predates `GGML_TYPE_Q2_0`, pass `--gguf-py-dir /path/to/llama.cpp/gguf-py` (or set `GGUF_PY_DIR`).
+
+---
+
+## Verification & Reproducibility
+
+Verify downloaded files against [`SHA256SUMS.txt`](./SHA256SUMS.txt):
+
+```bash
+sha256sum -c SHA256SUMS.txt
+```
+
+To reproduce any GGUF in this repository from scratch:
+1. Download [`caveman-so/caveling-2-mini`](https://huggingface.co/caveman-so/caveling-2-mini) (`model.safetensors`).
+2. Download the desired donor quant from [`ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF`](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF).
+3. Run `graft_gsq_rco.py --donor-gguf <donor> --safetensors <caveling>/model.safetensors --out-gguf <out> --general-name <name>`.
+
+---
+
+## Attribution & License
+
+Released under the **Apache License 2.0** ([`LICENSE`](./LICENSE)), matching all upstream components:
+
+- **Base model:** [`thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (Apache-2.0)
+- **Reasoning-trimmed weights:** [`caveman-so/caveling-2-mini`](https://huggingface.co/caveman-so/caveling-2-mini) (Apache-2.0)
+- **GSQ-RCO donor GGUFs:** [`ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF`](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF) (Apache-2.0)
+- **Vision `mmproj` & `dspark` draft head:** [`ggml-org/Inkling-2-Mini-GGUF`](https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF) (Apache-2.0)
+- **Methods:** Gumbel-Softmax Quantization ([GSQ, arXiv:2604.18556](https://arxiv.org/abs/2604.18556)) & Riemannian Constrained Optimization ([RCO, arXiv:2605.00649](https://arxiv.org/abs/2605.00649))

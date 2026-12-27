@@ -1,0 +1,131 @@
+---
+license: apache-2.0
+base_model: mr-andrey-isachenko/Tenet-26B-A3B-Inkling2-Unslop-v3
+base_model_revision: 77dc992c00854ba38df28ab0e7d823bbda68b277
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+library_name: basalt
+tags:
+  - basalt
+  - community-build
+  - native-inference
+  - inkling2
+  - tenet
+  - nvfp4
+  - mxfp8
+---
+
+# Tenet Inkling 2 Mini Unslop v3 (Basalt)
+
+Community-built native **Basalt v2** package of [mr-andrey-isachenko/Tenet-26B-A3B-Inkling2-Unslop-v3](https://huggingface.co/mr-andrey-isachenko/Tenet-26B-A3B-Inkling2-Unslop-v3).
+
+This is not a new model or fine-tune. It is a direct repackaging of the original checkpoint into `.basalt` v2 format — converted straight from the released safetensors, with no intermediate GGUF step and no requantization of the experts — so it runs natively on [Basalt](https://github.com/jesdga95/basalt) with Blackwell microscaling and speculative decoding intact.
+
+## Credits & License
+
+- **Original model:** [mr-andrey-isachenko/Tenet-26B-A3B-Inkling2-Unslop-v3](https://huggingface.co/mr-andrey-isachenko/Tenet-26B-A3B-Inkling2-Unslop-v3) by Andrey Isachenko (`mr-andrey-isachenko`)
+- **Basalt community package:** `Mattres` (published with the original author's permission; not an official release)
+- **License:** Apache-2.0 (see [`LICENSE`](LICENSE))
+
+## What's Inside
+
+- **File:** [`Tenet-Inkling2-Unslop-v3.basalt`](Tenet-Inkling2-Unslop-v3.basalt) — 19,606,374,333 bytes (18.26 GiB)
+- **SHA-256:** `e95e049dd39ba81d182e0e04be2e91b3576cdc4afa45cb62a902ee62bbf251d8` (also in [`SHA256SUMS.txt`](SHA256SUMS.txt))
+- **Format:** Native Basalt v2, converted directly from the original checkpoint without requantizing experts
+- **Preserved subsystems:**
+  - Native NVFP4 / MXFP8 MoE experts (128 experts per layer, 8 active)
+  - Tenet's DSpark MTP speculative drafter (3 layers, markov rank 256)
+  - Vision tower (dynamic resolution, projector `inkling2v`)
+
+Full tensor counts, the per-layer quantization map and the build command are in [`BUILD_INFO.md`](BUILD_INFO.md).
+
+## Source Revision
+
+The package was converted from revision `77dc992c00854ba38df28ab0e7d823bbda68b277` of the upstream repository.
+
+> That is not the repository's current head — the upstream repo was updated after this build. Weights and the tokenizer in this package are the ones from `77dc992c`; the upstream `config.json` at that revision has SHA-256 `a7a349601f0984c4abf999c480ef775d8567d21f5f84b4e8a3e035b44f288dc2`, which is what the package records as its build input.
+
+## Tested Configuration
+
+This is the single setup verified so far (not official minimum requirements):
+
+| Component | Tested hardware / software |
+| :---- | :---- |
+| Runtime | Basalt 0.6.0 (commit `111b050d`) |
+| GPU | NVIDIA GeForce RTX 5060 Ti 16 GB (driver 616.92) |
+| CPU | AMD Ryzen 5 9600X |
+| RAM | 32 GB DDR5-6000 |
+| Storage | Kingston KC3000 1 TB NVMe SSD |
+| OS | Windows 11 Home (build 26200) |
+
+## Quick Start
+
+1. Install Basalt (`0.6.0` or compatible) and build or download `basalt`.
+2. Download `Tenet-Inkling2-Unslop-v3.basalt` and optionally verify it against [`SHA256SUMS.txt`](SHA256SUMS.txt).
+3. Start the server:
+
+**Recommended daily profile (16 GB VRAM / 32 GB RAM):**
+
+```bash
+basalt.exe serve \
+  --model "PATH_TO_MODEL/Tenet-Inkling2-Unslop-v3.basalt" \
+  --port 18080 --host 127.0.0.1 \
+  --max-context 131072 --kv fp8 --vision dynamic --spec 16
+```
+
+If you have less than 32 GB of system RAM, lower `--max-context` to `65536` or `8192`.
+
+**Flags used:**
+
+- `--max-context 131072` — 128k window, leaves about 8.5 GB free on a 32 GB machine.
+- `--kv fp8` — FP8 KV cache: faster and lighter than FP16 on 16 GB cards.
+- `--vision dynamic` — enables native image input.
+- `--spec 16` — DSpark MTP speculative decoding.
+
+*Note: `--kv-resident` is not supported on this model in Basalt 0.6.0.*
+
+## Performance Summary (RTX 5060 Ti 16 GB / 32 GB RAM)
+
+Measured on Basalt 0.6.0 (`--kv fp8 --spec 16`):
+
+| Scenario | Prefill | Decode | Free RAM |
+| :---- | :---- | :---- | :---- |
+| Short prompt (~2k tokens), 32k–128k window | 3,160–3,440 tok/s | **102.6–103.9 tok/s** | 8.6–10.3 GB |
+| 30k-token prompt (128k window) | 4,271 tok/s (6.9 s) | **93.3 tok/s** | 8.5 GB |
+| 130k filled context (needle test) | 2,667 tok/s | **94.8 tok/s** | — |
+| 262k filled context (needle test) | 1,960 tok/s | **52.5 tok/s** | — |
+| 330k filled context (max loadable: 336k) | 1,748 tok/s | **41.3 tok/s** | ~7 GB |
+
+- **DSpark / MTP acceptance:** 64–76% across short and 30k prompts (~72.3% average across repeat runs at 32k).
+- **VRAM usage:** flat at ~14.0 GiB (14,378–14,380 MiB) across the whole 8k–256k *window* series; FP16 KV adds about 82 MiB, and the 330k run needed 15,016 MiB. Basalt shifts 6.7–11.9 GiB of routed experts into pinned system RAM as the window grows, which is what keeps the card at its planned budget.
+
+Full numbers, the FP8-vs-FP16 comparison and the methodology: [`benchmarks/performance.md`](benchmarks/performance.md) and [`benchmarks/performance_results.csv`](benchmarks/performance_results.csv).
+
+## Verified & Known Limitations
+
+- **Verified:** clean load in Basalt 0.6.0, text generation, vision input, DSpark MTP speculative decoding, file integrity (SHA-256).
+- **Limitations:**
+  - Tested on one Windows 11 machine (RTX 5060 Ti 16 GB + 32 GB DDR5-6000). Results depend heavily on RAM and CPU speed, because part of the experts stream from pinned system RAM.
+  - The hard context ceiling on 16 GB VRAM / 32 GB RAM is 336k tokens (`344064`); 500k and 1M do not fit on 16 GB cards.
+  - FP8 versus FP16 output quality was not compared side by side.
+  - Other runtimes (llama.cpp, LM Studio, vLLM) are not supported by this package — `.basalt` is read by Basalt only.
+
+## Files
+
+| File | What it is |
+| :---- | :---- |
+| [`Tenet-Inkling2-Unslop-v3.basalt`](Tenet-Inkling2-Unslop-v3.basalt) | The model package |
+| [`BUILD_INFO.md`](BUILD_INFO.md) | Source revision, tensor counts, quantization map, conversion command |
+| [`SHA256SUMS.txt`](SHA256SUMS.txt) | Checksums |
+| [`LICENSE`](LICENSE) | Apache License 2.0 |
+| [`benchmarks/performance.md`](benchmarks/performance.md) | Full performance report |
+| [`benchmarks/performance_results.csv`](benchmarks/performance_results.csv) | Every measured configuration |
+
+*Community build. Not affiliated with Thinking Machines Lab,
+the Basalt maintainers, or the original model author.
+
+The upstream model and fine-tune are unchanged. This package
+adapts the checkpoint for Basalt v2. Native expert formats
+are preserved, while selected non-expert tensors are stored
+in Basalt-compatible representations, as documented in
+BUILD_INFO.md.

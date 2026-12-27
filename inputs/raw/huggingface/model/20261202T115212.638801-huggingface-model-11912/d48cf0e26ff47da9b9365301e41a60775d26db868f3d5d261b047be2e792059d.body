@@ -1,0 +1,69 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+base_model:
+  - OpenUncensored/Inkling-2-Mini-Uncensored
+  - strata-engine/Inkling-2-Mini-Strata
+  - thinkingmachines/Inkling-2-Mini
+pipeline_tag: image-text-to-text
+tags:
+  - strata
+  - inkling2_loop
+  - sq20
+  - tool-use
+  - image-text-to-text
+---
+
+# Inkling 2 Mini OpenUncensored · Strata SQ20 v2
+
+[English model card](README.en.md)
+
+![jones46 的 Strata SQ20 v2 模型系列](assets/jones46-banner.png)
+
+這是 jones46 製作的第三方 Strata 主權重。它將 OpenUncensored 已合併模型的 20 個注意力輸出投影放入官方 SQ20 v2 格式。搭配本庫隨附的 Vision v2 可以讀圖，搭配 DFlash 2 可使用投機解碼。原始模型由 Thinking Machines Lab 提供，SQ20 v2 由 Strata 團隊封裝。[權重來源與修改聲明](NOTICE)
+
+在單張 RTX PRO 5000 上，同一題中文 OMP MySQL 修改題測試三次，三次都自行交付程式修正，其中兩次通過 39 項固定檢查。額外測試一個新查詢分頁的行為時，三次仍然出錯。
+
+## 1. 下載與使用
+
+已在 Linux、單張 NVIDIA RTX PRO 5000 Blackwell 72 GB 驗證。以下命令使用已獲此模型庫讀取權限的 Hugging Face CLI，將主檔、Vision v2 及配方下載到目前目錄。
+
+```sh
+hf download jones46/Inkling-2-Mini-OpenUncensored-Strata-SQ20-v2 \
+  Inkling-2-Mini-OpenUncensored-SQv2-20.strata Inkling-2-Mini-Vision-v2.strata RUNTIME.md runtime-recipe.json --local-dir .
+```
+
+| 庫內檔案 | 大小 | SHA-256 |
+|---|---:|---|
+| `Inkling-2-Mini-OpenUncensored-SQv2-20.strata` | 19,374,768,128 bytes | `3bf612c70c345adeb2fa8f08eeacf4a61db139318f560ec4c9da988f92aa9953` |
+| `Inkling-2-Mini-Vision-v2.strata` | 636,551,168 bytes | `34a176505276729b58744fc9ee40a5005bbff9a590d8e1f7dbe82baf33ef07d5` |
+
+實測環境使用 Strata 0.2.23、Inkling CUDA 0.1.71。在 Strata 選取自訂主檔，將本庫的 `Inkling-2-Mini-Vision-v2.strata` 指定給 `--vision`。依配套說明取得固定版本的 DFlash 2 和 tokenizer，再以 262,144 token 上下文、六槽、FP16 KV、預填區塊 1,024、專家預算 14.66 GiB 啟動。Turbo Max 關閉，DFlash 2 使用 beam 1 與自適應草稿。測試請求的溫度為 1、top_p 為 1、推理強度 high、推理預算 4,096、最大輸出 32,768 token。[配套下載與使用](RUNTIME.md) · [完整參數、來源與 SHA-256](runtime-recipe.json)
+
+## 2. 本機測試
+
+三次皆由 OMP 19.2.1 在乾淨工作區獨立執行相同的中文 MySQL 工具修改題，時限 30 分鐘。模型必須修改應用程式，在使用者切換或清除資料庫時讓請求使用正確的資料庫；固定評分檢查介面與請求行為，共 39 項。每輪模型都自行結束並交付實質修改。
+
+![三輪 MySQL 修改題的固定驗收結果依序是 39、39、31 分，滿分 39 分](assets/mysql-results.png)
+
+| 輪次 | 固定驗收 | 作答耗時 | 工具呼叫 | 生成 token，含推理 |
+|---|---:|---:|---:|---:|
+| 1 | 39/39 | 17 分 05 秒 | 153 | 78,807 |
+| 2 | 39/39 | 12 分 40 秒 | 107 | 65,468 |
+| 3 | 31/39 | 8 分 29 秒 | 106 | 47,137 |
+
+額外檢查「新增查詢分頁」時，三次作答都把全域資料庫帶入新分頁，通過 **0/3**。這個案例未列入固定的 39 項。數字描述同一題的三份最終提交，只能用來比較該次受控測試。
+
+同一份原母版在另一道事先封存的中文盲測「查詢歷史載入更多」**三輪皆為 20/20**。每輪從乾淨工作區自行修改與交卷，均通過 10 項 API、8 項瀏覽器操作與 2 項專案檢查。三輪依序用時 10 分 06 秒、12 分 12 秒、7 分 45 秒，呼叫工具 126、100、92 次。這是單一新題的三次觀察，沿用 RTX PRO 5000、OMP 19.2.1 與同一推論配方。
+
+單路長文實際輸入 260,145 tokens。首次送出至完成耗時 175.987 秒；同一請求原樣重送時重用了 260,144 tokens，耗時 1.143 秒。兩次都正確取回隱藏標記。另以六路獨立短提示測並行，冷、暖兩波各自六路都找回對應標記。若也要求工具恰好呼叫一次，冷讀為 4/6、暖讀為 5/6。
+
+![Vision v2 文字辨識測試中的字樣 MANGO 57](assets/vision-test.png)
+
+圖片驗證使用 PNG。提示只要求讀出圖上的字與數字，模型回傳 `MANGO 57`，與圖片中的字樣逐字相符。
+
+## 3. 權重與限制
+
+在官方 SQ20 v2 的獨立複本上替換第 4–23 層的 `attn.wo_ud.weight`，每個 BF16 矩陣形狀為 2,304 × 3,072。逐張量比對確認與 OpenUncensored 已合併版相同。其餘二進位差異只有檔頭 32 bytes 的主幹校驗值，3,072 個專家、內建 DSpark 與校準表均沿用官方版本。整個檔案與官方 SQ20 v2 的位元組相同率為 99.1993%。此比率衡量檔案內容；行為與正確率請以上述測試範圍解讀。
+
+OpenUncensored 表示其修改會讓模型更常回答原版會拒絕的請求，包含可能造成傷害的請求。本次未量測拒答率。權重依 Apache License 2.0 提供。Thinking Machines Lab 的 Model Acceptable Use Policy 明確涵蓋修改版本。部署給終端使用者時，請依政策揭露重要的已知限制與風險。[LICENSE](LICENSE) · [修改與署名](NOTICE) · [原始模型使用政策](https://thinkingmachines.ai/model-acceptable-use-policy/)

@@ -1,0 +1,65 @@
+---
+license: agpl-3.0
+base_model: UofTCSSLab/Maia3-5M
+tags:
+  - chess
+  - maia
+  - maia3
+  - litert
+  - tflite
+  - move-prediction
+---
+
+# Maia-3 5M — LiteRT (`.tflite`) conversion
+
+A LiteRT (TensorFlow Lite) conversion of the released
+[Maia-3 5M](https://huggingface.co/UofTCSSLab/Maia3-5M) checkpoint by the University of Toronto
+CSSLab ([code](https://github.com/CSSLab/maia3)). It predicts which move a human of a given rating
+would play. It adds no training data and does not change the learned weights.
+
+The web build of
+[compose-multiplatform-chess](https://github.com/ber4444/compose-multiplatform-chess) downloads it
+from this repo. Its Android and iOS builds bundle the same file.
+
+**Note on `maia3-5m-int8.tflite`** (added later): a modified form of `maia3-5m.tflite` whose weights
+are rounded to 8 bits (weight-only int8 with per-channel scales; every op still computes in float32),
+so unlike `maia3-5m.tflite` it does change the learned weights. Same AGPL-3.0 licence. It is made from
+`maia3-5m.tflite` by
+[`tools/maia3/quantize_litert.py`](https://github.com/ber4444/compose-multiplatform-chess/tree/main/tools/maia3)
+(5,889,056 bytes, SHA-256 `bb8c8247a41fb6eccbbf7b717f496d9d02e723a43c1fe484c0b0f16a63f9f122`), and
+it is now the file the app's Android, iOS and web builds use.
+
+## Licence
+
+GNU Affero General Public License v3.0, the licence of Maia-3's code and weights.
+
+## File
+
+| | |
+|---|---|
+| File | `maia3-5m.tflite` |
+| Size | 20,813,796 bytes |
+| SHA-256 | `f0acad2d11db917c10ecc4418a5ef5600c00e21dcac1f54b77008acfeeed998e` |
+| Source checkpoint | `UofTCSSLab/Maia3-5M` @ `b6559de2398d7140b985f28fd2c19fb5e47ddabe`, `maia3-5m.pt`, SHA-256 `ba14208b2992d85502f5fb501934abf6aaaeb355e9f3fdf90e326911f562524f` |
+| Maia-3 source | `CSSLab/maia3` @ `1e13597c42d4858b7cfd7cfdae01e297263364b2` |
+| Converter | `litert-torch 0.10.0` on torch 2.14.1, with jax/jaxlib 0.11.2 |
+
+**Signature `serving_default`:**
+- **Inputs:**
+  - `args_0`: board tokens, float32 `[1, 64, 97]`. That is eight 12-plane one-hot boards (oldest first, each mirrored and colour-swapped when Black is to move) plus a zero clock column.
+  - `args_1`: self Elo, int32 `[1]`.
+  - `args_2`: opponent Elo, int32 `[1]`.
+- **Output:** `output_0`, move logits `[1, 4352]`:
+  - indices 0–4095 are `from * 64 + to`;
+  - indices 4096–4351 are promotions at `4096 + (fromFile * 8 + toFile) * 4 + {q, r, b, n}`.
+
+The only graph change is that `torch.nn.RMSNorm` is written out as
+`x * rsqrt(mean(x²) + eps) * weight`, with torch's default eps. Every legal-move logit matches the
+unmodified PyTorch model within `9.5e-06` on the reference positions.
+
+## Reproduction
+
+The pinned environment and the export script are in the app repository:
+[`tools/maia3/export_litert.py`](https://github.com/ber4444/compose-multiplatform-chess/tree/main/tools/maia3)
+and `tools/maia3/requirements-litert.txt`. The full record is in `docs/maia3-model-provenance.md`.
+The export is deterministic: re-running it reproduces this file byte for byte.

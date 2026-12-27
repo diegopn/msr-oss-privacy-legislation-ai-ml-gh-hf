@@ -1,0 +1,51 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+library_name: mtplx
+pipeline_tag: image-text-to-text
+base_model: caveman-so/caveling-2-mini
+base_model_relation: quantized
+tags: [mtplx, mlx, apple-silicon, macos, caveling-2-mini, inkling-2-mini, vision, coding, speculative-decoding, unofficial]
+---
+# Caveling 2 Mini Optimized Speed
+
+An unofficial MTPLX pack of [caveman-so/caveling-2-mini](https://huggingface.co/caveman-so/caveling-2-mini) at revision `682ec7d2bd688d0e0195ef1f851f141940588a37`, for local use on
+Apple silicon. It was not made, checked or endorsed by caveman-so, Thinking Machines Lab or the MTPLX project.
+
+Caveling 2 Mini is caveman-so's fine-tune of [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) by Thinking
+Machines Lab. Its model card says only the attention layers were fine-tuned and every other tensor (experts,
+router, loop gates, vision encoder, drafter) is byte-identical to Inkling 2 Mini. The original card is
+UPSTREAM.md in this pack.
+
+## How it was built
+
+MTPLX 2.13.3's Inkling forge (`build_pack`, the code behind `mtplx forge inkling`) with recipe
+`speed`, the recipe of the Inkling 2 Mini Optimized Speed pack, run by a conversion script in the
+Brogrammer project (not public). That script points the forge's source pins at
+caveman-so/caveling-2-mini (revision, and SHA-256 `f4514b9cf240035db5039b8874090fa893fa399df7598e980998ea2ce3a32d07` for `model-00001-of-00001.safetensors` and `7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2` for
+`mtp.safetensors`) and keeps every other check the forge makes.
+
+The attention projections of all 24 layers and the output vocabulary use 8-bit weights in groups of 64, which cuts the weights read for each token from about 5.5 GB to about 3.7 GB. The first 20 expert layers keep their published NVFP4 weights and the last four are re-coded from MXFP8 to NVFP4, the format of the first 20. The routing, loop-control, normalization and convolution weights keep their published values. Caveling's card says it fine-tuned 168 BF16 attention tensors. This recipe stores 144
+of them, the six attention projections in each of the 24 layers, at 8 bits in groups of 64. The other 24, the
+attention-sink projection (`attn_sink_proj`) of each layer, stay BF16. Every other tensor of the checkpoint is
+copied as caveman-so published it, except the output vocabulary and the four MXFP8 expert layers noted above.
+(145 matrices at 8 bits in all.) The vision tower and the DSpark drafter keep their published values: the build compares all
+422 vision tensors byte for byte and the drafter's SHA-256 with the source and refuses the pack otherwise
+(vision-audit.json). Model weights: 17.21 GB.
+
+The verify stamp's single-run speed rows in mtplx_runtime.json are a load check on one Mac, not a benchmark;
+drafter acceptance and agreement with the unquantized Caveling weights are not measured. Figures published for
+Inkling 2 Mini packs do not carry over.
+
+## Run locally
+
+```sh
+mtplx serve --model /path/to/Caveling-2-Mini-MTPLX-Optimized-Speed
+```
+
+The sampler is the model's own: temperature 1.0, top-p 1.0, no top-k.
+
+## License
+
+Apache License 2.0 (LICENSE, copied from caveman-so/caveling-2-mini). Base model thinkingmachines/Inkling-2-Mini is also Apache-2.0, with Thinking
+Machines Lab's [acceptable use policy](https://thinkingmachines.ai/model-acceptable-use-policy/).

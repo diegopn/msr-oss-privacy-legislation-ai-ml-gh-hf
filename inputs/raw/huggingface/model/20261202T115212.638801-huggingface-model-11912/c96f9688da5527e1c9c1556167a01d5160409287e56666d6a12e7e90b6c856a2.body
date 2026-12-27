@@ -1,0 +1,94 @@
+---
+license: apache-2.0
+language:
+- en
+- zh
+pipeline_tag: video-text-to-text
+base_model: tencent/WeMM-Video-2B
+base_model_relation: quantized
+tags:
+- wemm
+- multimodal
+- video
+- audio
+- quantized
+- gguf
+---
+
+# WeMM-Video-2B · GGUF Q4_K_M
+
+[![Model Collection](https://img.shields.io/badge/🤗-Hugging%20Face-yellow)](https://huggingface.co/collections/tencent/wemm-video) [![Technical Report](https://img.shields.io/badge/📄-Technical%20Report-red)](https://arxiv.org/abs/2611.26409) [![GitHub](https://img.shields.io/badge/GitHub-WeMM--Video-black?logo=github)](https://github.com/Tencent/WeMM-Video) [![ModelScope](https://img.shields.io/badge/ModelScope-Model%20Collection-624aff?logo=modelscope&logoColor=white)](https://modelscope.cn/collections/WeChat-Vision/WeMM-Video) [![Hugging Face Paper](https://img.shields.io/badge/📚-Hugging%20Face%20Paper-blue)](https://huggingface.co/papers/2611.26409)
+
+## Overview
+
+This repository contains the **GGUF Q4_K_M** bundle of [WeMM-Video-2B](https://huggingface.co/tencent/WeMM-Video-2B) for the WeMM native runtime. WeMM-Video is a Chinese–English bilingual family for joint audio-visual understanding and reasoning. It accepts text, images, audio, and video and generates text responses.
+
+## Files and Quantization
+
+| File | Role | Size |
+| --- | --- | ---: |
+| `language.gguf` | Language model, tokenizer, and chat template | 2.34 GiB |
+| `mmproj.gguf` | Vision encoder and projector | 0.62 GiB |
+| `audio.gguf` | Audio encoder and projector | 1.99 GiB |
+
+The Q4_K_M recipe protects selected attention and input/output tensors in BF16. See the [precision scope](scope.json) and [bundle manifest](manifest.json). Keep all three GGUF files at the same Hub revision.
+
+## Quick Start
+
+Build the [WeMM native runtime](https://github.com/Tencent/WeMM-Video/blob/main/native/README.md) and install `huggingface_hub`. Run the examples from the WeMM-Video repository root to use the bundled media. The launcher fetches the three matching components from the Hub. A prompt by itself sends a text-only request. Use `--video` for frames alone and `--video-audio` for frames and the original soundtrack.
+
+```bash
+export PATH="$PWD/native/install-cpu/bin:$PATH"
+MODEL=tencent/WeMM-Video-2B-GGUF
+MEDIA=examples/media
+
+python native/run_hf.py --repo-id "$MODEL" \
+  --prompt "A 20-minute meeting starts at 09:45. When does it end?" --output text-result.json
+python native/run_hf.py --repo-id "$MODEL" --image "$MEDIA/apollo-11-earth.jpg" \
+  --prompt "Describe the planet in this image." --output image-result.json
+python native/run_hf.py --repo-id "$MODEL" --audio "$MEDIA/apollo-11-small-step.wav" \
+  --prompt "Transcribe the English speech in this recording." --output audio-result.json
+python native/run_hf.py --repo-id "$MODEL" --video "$MEDIA/apollo-11-first-steps.mp4" \
+  --max-frames 16 --prompt "Describe what happens on screen." --output video-result.json
+python native/run_hf.py --repo-id "$MODEL" --video-audio "$MEDIA/apollo-11-first-steps.mp4" \
+  --max-frames 16 --prompt "Describe the scene and summarize the speech." --output video-audio-result.json
+```
+
+Choose new `--output` filenames when rerunning the examples. Use `--revision` to pin the bundle. See the [native guide](https://github.com/Tencent/WeMM-Video/blob/main/native/README.md#run-from-the-hub) for CUDA offload.
+
+## Recommended Sampling Parameters
+
+| Mode | Task | `temperature` | `top_p` | `top_k` | `presence_penalty` | `repetition_penalty` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Thinking | Silent video and audio-visual video | 0.6 | 0.95 | 20 | 1.5 | 1.0 |
+| Thinking | Image and text | 1.0 | 0.95 | 20 | 1.5 | 1.0 |
+| Thinking | Audio only | 0.9 | 0.95 | 20 | 1.5 | 1.0 |
+| Instruct | General tasks | 1.0 | 0.95 | 20 | 1.5 | 1.0 |
+
+These settings require a runtime that exposes sampling controls. The `native/run_hf.py` quick start uses the native runner's built-in decoding.
+
+## Validation
+
+The WeMM native CPU runtime loaded the bundle and completed generation checks for text, image, audio, and video with a soundtrack.
+
+## Evaluation
+
+See the [WeMM-Video-35B-A3B evaluation results](https://huggingface.co/tencent/WeMM-Video-35BA3B#evaluation) for the benchmark comparison in the technical report.
+
+## License
+
+Apache License 2.0. See the [included license](LICENSE) and the [collection license and third-party attribution](https://github.com/Tencent/WeMM-Video/blob/main/LICENSE). Third-party components remain subject to their original terms.
+
+## Citation
+
+```bibtex
+@misc{WeMM-Video,
+      title={WeMM-Video: Pushing the Frontiers of Open-Source Omni-Modal Video Understanding}, 
+      author={Changli Tang and Jie Yang and Tianyi Wang and Lei Li and Daoze Zhang and Zijie Xin and Zhan Liu and Li Li and Jinchang Xu and Fengyun Rao and Chao Zhang and Jing Lyu},
+      year={2026},
+      eprint={2611.26409},
+      archivePrefix={arXiv},
+      primaryClass={cs.CV},
+      url={https://arxiv.org/abs/2611.26409}, 
+}
+```

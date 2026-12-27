@@ -1,0 +1,151 @@
+---
+license: apache-2.0
+license_link: https://ai.google.dev/gemma/docs/gemma_4_license
+base_model:
+  - google/gemma-4-12B-it
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+library_name: openvino
+tags:
+  - gemma4
+  - gemma4_unified
+  - conversational
+---
+
+# gemma-4-12B-it-int4-ov
+
+* Model creator: [Google](https://huggingface.co/google)
+* Original model: [google/gemma-4-12B-it](https://huggingface.co/google/gemma-4-12B-it)
+
+## Description
+
+This is the [gemma-4-12B-it](https://huggingface.co/google/gemma-4-12B-it) model converted to the [OpenVINO IR](https://docs.openvino.ai/2026/documentation/openvino-ir-format.html) (Intermediate Representation) format with weights compressed to INT4 by [NNCF](https://github.com/openvinotoolkit/nncf).
+
+This checkpoint uses the **Gemma 4 Unified** architecture (`gemma4_unified`), with an encoder-free vision embedder. Unlike the classic Gemma 4 checkpoints, it requires Transformers 5.10 or later.
+
+## Quantization Parameters
+
+Weight compression was performed using `nncf.compress_weights` with the following parameters, recorded in the IR metadata:
+
+* mode: **INT4_ASYM**
+* group_size: **64**
+* ratio: **1.0**
+* awq: **True**
+* all_layers: **False**
+* backup_mode: **INT8_ASYM**
+
+GPTQ, scale estimation, and LoRA correction were disabled. `ratio=1.0` applies to eligible layers; `all_layers=False` means that not every layer is forced into INT4. This is weight compression, not full INT4 activation quantization.
+
+For more information on quantization, check the [OpenVINO model optimization guide](https://docs.openvino.ai/2026/openvino-workflow/model-optimization-guide/weight-compression.html).
+
+## Compatibility
+
+The examples below target:
+
+* OpenVINO **2026.4.1**, the runtime version recorded during conversion.
+* Optimum Intel from the pinned GitHub revision below, which supports the Unified architecture and declares compatible Transformers dependencies.
+* Transformers **5.10.2**.
+
+The PyPI release of Optimum Intel **2.2.0** declares `transformers<5.6`; use the GitHub installation below rather than combining that release with Transformers 5.10.
+
+## Running Model Inference with [Optimum Intel](https://huggingface.co/docs/optimum/intel/index)
+
+1. Install the required packages in a clean Python 3.11 environment:
+
+```bash
+python -m pip install "optimum-intel[openvino] @ git+https://github.com/huggingface/optimum-intel.git@402227e5f666699a102a92e92d45ff06dc29b734" "transformers==5.10.2" "openvino==2026.4.1" "openvino-tokenizers==2026.4.1.0" Pillow requests --extra-index-url https://download.pytorch.org/whl/cpu
+```
+
+In Jupyter, use `%pip install` in place of `python -m pip install`, then restart the kernel.
+
+2. Run image-understanding inference:
+
+```python
+from io import BytesIO
+
+import requests
+from optimum.intel.openvino import OVModelForVisualCausalLM
+from PIL import Image
+from transformers import AutoProcessor
+
+model_id = "OpenVINO/gemma-4-12B-it-int4-ov"
+processor = AutoProcessor.from_pretrained(model_id)
+model = OVModelForVisualCausalLM.from_pretrained(model_id, device="CPU")
+
+url = "https://github.com/openvinotoolkit/openvino_notebooks/assets/29454499/d5fbbd1a-d484-415c-88cb-9986625b7b11"
+response = requests.get(url, timeout=30)
+response.raise_for_status()
+with Image.open(BytesIO(response.content)) as source:
+    image = source.convert("RGB")
+
+messages = [
+    {
+        "role": "user",
+        "content": [
+            {"type": "image", "image": image},
+            {"type": "text", "text": "What is unusual in this picture?"},
+        ],
+    }
+]
+
+text = processor.apply_chat_template(
+    messages, tokenize=False, add_generation_prompt=True
+)
+inputs = processor(
+    text=text, images=[image], add_special_tokens=False, return_tensors="pt"
+)
+input_len = inputs["input_ids"].shape[-1]
+
+output = model.generate(**inputs, do_sample=False, max_new_tokens=256)
+response = processor.decode(output[0][input_len:], skip_special_tokens=True)
+print(response)
+```
+
+`add_special_tokens=False` avoids adding a second BOS token to the prompt already formatted by the chat template.
+
+You can find more detailed usage examples in OpenVINO Notebooks:
+
+* [Gemma 4](https://openvinotoolkit.github.io/openvino_notebooks/?search=Gemma+4)
+
+## Running Model Inference with OpenVINO GenAI
+
+For text generation without PyTorch or Transformers, install the runtime dependencies:
+
+```bash
+python -m pip install "openvino==2026.4.1" "openvino-genai==2026.4.1.0" huggingface_hub
+```
+
+```python
+import openvino_genai as genai
+from huggingface_hub import snapshot_download
+
+model_dir = snapshot_download("OpenVINO/gemma-4-12B-it-int4-ov")
+pipe = genai.VLMPipeline(model_dir, "CPU")
+result = pipe.generate(
+    "What is 2 + 2? Give a short answer.",
+    max_new_tokens=256,
+    do_sample=False,
+)
+print(result)
+```
+
+The pipeline handles tokenization and chat-template application.
+
+## Limitations
+
+Check the original [model card](https://huggingface.co/google/gemma-4-12B-it) for limitations.
+
+Validation of this export is limited to three short text prompts using GenAI `VLMPipeline` on CPU, which produced correct and coherent answers. The exact GenAI package version used for that test was not recorded. The Optimum Intel image example above has not been run against this artifact. Image input, GPU/NPU, audio/video, long-context operation, and quantitative accuracy relative to the original model remain unvalidated.
+
+## Legal information
+
+The original model is distributed under [Apache License 2.0](https://ai.google.dev/gemma/docs/gemma_4_license), as declared in its [model card](https://huggingface.co/google/gemma-4-12B-it). This converted model retains the source model's license. Preserve the applicable license and notices when redistributing the model.
+
+## Disclaimer
+
+Intel is committed to respecting human rights and avoiding causing or
+contributing to adverse impacts on human rights. See
+[Intel's Global Human Rights Principles](https://www.intel.com/content/dam/www/central-libraries/us/en/documents/policy-human-rights.pdf).
+Intel's products and software are intended only to be used in applications
+that do not cause or contribute to adverse impacts on human rights.
+

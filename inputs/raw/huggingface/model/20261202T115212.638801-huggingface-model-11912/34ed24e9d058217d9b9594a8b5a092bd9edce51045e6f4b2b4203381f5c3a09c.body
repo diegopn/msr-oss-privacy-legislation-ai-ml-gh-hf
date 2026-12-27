@@ -1,0 +1,195 @@
+---
+license: apache-2.0
+license_link: https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/blob/ebb281ec70b05090aa6165b016eac8ec08e71b17/README.md
+base_model: Qwen/Qwen3-VL-4B-Instruct
+base_model_relation: quantized
+library_name: gguf
+pipeline_tag: image-text-to-text
+tags:
+- turintech
+- artemis
+- gguf
+- llama.cpp
+- quantized
+- qwen3-vl
+- vision
+---
+
+<!-- v2-header:start -->
+<div align="center">
+
+<a href="https://www.turintech.ai"><img src="https://huggingface.co/turintech/Qwen3-VL-4B-Instruct-Artemis-GGUF/resolve/main/assets/turintech-logo-v2.png" width="360" alt="TurinTech"></a>
+
+<em>TurinTech models, built with Artemis</em>
+
+<h3 align="center" style="justify-content: center;">Qwen3-VL-4B-Instruct for charts, scene text and documents in llama.cpp, compressed with Artemis</h3>
+
+<div style="display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px;">
+<a href="https://www.turintech.ai"><img src="https://huggingface.co/turintech/Qwen3-VL-4B-Instruct-Artemis-GGUF/resolve/main/assets/buttons/artemis.png" width="84" alt="Artemis"></a>
+<a href="https://huggingface.co/turintech"><img src="https://huggingface.co/turintech/Qwen3-VL-4B-Instruct-Artemis-GGUF/resolve/main/assets/buttons/other-models.png" width="122" alt="Other TurinTech models on Hugging Face"></a>
+<a href="https://discord.gg/5mCDSyU9sT"><img src="https://huggingface.co/turintech/Qwen3-VL-4B-Instruct-Artemis-GGUF/resolve/main/assets/buttons/discord.png" width="83" alt="TurinTech on Discord"></a>
+<a href="https://www.linkedin.com/company/turintechai"><img src="https://huggingface.co/turintech/Qwen3-VL-4B-Instruct-Artemis-GGUF/resolve/main/assets/buttons/turintech.png" width="98" alt="TurinTech on LinkedIn"></a>
+</div>
+
+| Model file | GPU memory with images | TextVQA |
+| :---: | :---: | :---: |
+| **2487.7 MB** | **4.46 GiB** | **79.61** (BF16 original 79.44) |
+
+</div>
+<!-- v2-header:end -->
+
+## Run it
+
+```bash
+hf download turintech/Qwen3-VL-4B-Instruct-Artemis-GGUF Qwen3-VL-4B-Instruct-Artemis-Q4_K_M.gguf mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf --local-dir .
+llama-server -m Qwen3-VL-4B-Instruct-Artemis-Q4_K_M.gguf --mmproj mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf -ngl 99 -c 8192 -np 1 -fa on --no-cache-prompt --image-min-tokens 256 --image-max-tokens 1024 --port 8080
+```
+
+<!-- v2-apps:start -->
+<!-- v2-apps:end -->
+
+Tested with llama.cpp b12110; use that build or newer. A projector is required to read images: the command downloads
+and loads `mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf`, Qwen's own Q8_0 projector and the tested default. Every image result
+was measured at 1,024 image tokens (`--image-max-tokens 1024`); larger images are scaled down to fit. With prompt reuse
+on, the `/v1/chat/completions` answer differed from the `/completion` answer the same prompt had just received on 2 of
+61 items with the Q8_0 projector and 1 of 61 with F16; `--no-cache-prompt` turns that reuse off.
+
+<details>
+<summary>Request example</summary>
+
+```bash
+IMG=$(base64 -w0 page.png)
+printf '{"messages": [{"role": "system", "content": "You are a helpful assistant."}, {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,%s"} }, {"type": "text", "text": "What is the title of this page?\\nAnswer the question using a single word or phrase."}]}], "temperature": 0, "max_tokens": 64}' "$IMG" > request.json
+curl -s http://localhost:8080/v1/chat/completions -H 'Content-Type: application/json' --data-binary @request.json
+```
+
+The answer is in `choices[0].message.content`. The results were measured with this system turn and with the question
+followed by an instruction for a short answer, as above.
+
+</details>
+
+<!-- v2-results:start -->
+## Results
+
+![Qwen3-VL-4B-Instruct: horizontal bars of TextVQA score on 1,506 validation images, higher is better, every file with the F16 projector except our default; sizes are the model files without a projector: TurinTech Q4_K_M + F16 projector (2487.7 MB) 79.69, TurinTech Q4_K_M + Q8_0 projector, default (2487.7 MB) 79.61, BF16 original (8051.3 MB) 79.44, Qwen Q4_K_M (2497.3 MB) 79.44, Unsloth Q4_K_M (2497.3 MB) 78.96, Unsloth UD-Q4_K_XL (2546.3 MB) 78.76.](assets/comparison.png)
+
+| File | Size | ChartQA | TextVQA | DocVQA agreement with BF16 |
+| --- | --- | --- | --- | --- |
+| **TurinTech Q4_K_M + Q8_0 projector (default)** | 2487.7 MB | 83.30 | 79.61 | 98.32 |
+| **TurinTech Q4_K_M + F16 projector** | 2487.7 MB | **83.59** | **79.69** | **98.69** |
+| Unsloth Q4_K_M | 2497.3 MB | 83.21 | 78.96 | 98.49 |
+| Qwen Q4_K_M | 2497.3 MB | 83.11 | 79.44 | 98.51 |
+| Unsloth UD-Q4_K_XL | 2546.3 MB | 83.40 | 78.76 | 98.62 |
+| BF16 original | 8051.3 MB | 83.21 | 79.44 | reference |
+
+ChartQA and TextVQA are scores against their labels; DocVQA is agreement with BF16's answers on 786 test pages, not accuracy, because the test answers are not public. With the F16 projector this file is within 2 points of BF16 on ChartQA validation (+0.38 [−0.57, +1.33]) and within 1 point of BF16 on TextVQA either way (+0.26 [−0.37, +0.90]); with the default Q8_0 projector the same differences are +0.09 [−0.66, +0.95] (ChartQA) and +0.17 [−0.50, +0.85] (TextVQA). kl_vision, lower is closer, was measured with the F16 projector: −0.011687 [−0.016978, −0.007342] against Unsloth's Q4_K_M and −0.013554 [−0.017390, −0.010022] against Qwen's, about 38% and 42% lower, and −0.003838 [−0.006680, −0.000965] against the larger Unsloth UD-Q4_K_XL. Sizes are the model files without a projector. Every file except our default ran with the F16 projector. Bold marks the best displayed value in each column, ties included, not a significance claim. [Full results, memory and method](RESULTS.md).
+<!-- v2-results:end -->
+
+![Qwen3-VL-4B-Instruct: horizontal bars of kl_vision, the mean KL divergence from BF16 on answer tokens, on 3,346 chart, scene-text and document items, every file with the F16 projector (our default Q8_0 projector has no kl_vision), BF16 = 0, lower is closer; sizes are the model files without a projector: TurinTech Q4_K_M (2487.7 MB) 0.018967, Unsloth UD-Q4_K_XL (2546.3 MB) 0.022805, Unsloth Q4_K_M (2497.3 MB) 0.030653, Qwen Q4_K_M (2497.3 MB) 0.032520.](assets/kl-vision.png)
+
+<!-- v2-files:start -->
+## Files
+
+| File | Size | Peak GPU memory | Use it for |
+| --- | --- | --- | --- |
+| [`Qwen3-VL-4B-Instruct-Artemis-Q4_K_M.gguf`](https://huggingface.co/turintech/Qwen3-VL-4B-Instruct-Artemis-GGUF/resolve/main/Qwen3-VL-4B-Instruct-Artemis-Q4_K_M.gguf) | 2.49 GB | 4.46 GiB | Default, and the only model file |
+| [`mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf`](https://huggingface.co/turintech/Qwen3-VL-4B-Instruct-Artemis-GGUF/resolve/main/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf) | 454 MB |  | Required to read images: Qwen's Q8_0 projector, the tested default, with `--mmproj` |
+| [`mmproj-F16.gguf`](https://huggingface.co/turintech/Qwen3-VL-4B-Instruct-Artemis-GGUF/resolve/main/mmproj-F16.gguf) | 836 MB |  | Reads images in place of the Q8_0 projector: full precision, measured in the F16 rows |
+
+A projector is required to read images. `mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf`, Qwen's own Q8_0 projector, is the tested default, and the Run it command downloads it with the model file. `mmproj-F16.gguf` is our full-precision conversion; the kl_vision numbers, the F16 rows, the public files and BF16 were measured with it. Peak GPU memory measured on NVIDIA GeForce RTX 3060 12 GB, llama.cpp cd959bae (b12110), the card's command (-ngl 99 -c 8192 -np 1 -fa on --no-cache-prompt --image-min-tokens 256 --image-max-tokens 1024 with mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf), all layers on the GPU, the llama-server process's own allocation from nvidia-smi every 0.25 s over the whole runtime check: 61 /completion and 122 /v1/chat/completions requests with images, the example request twice, and 20 BFCL and 20 GSM8K requests, 26 November 2026.
+<!-- v2-files:end -->
+
+<!-- v2-pick:start -->
+## Pick this model
+
+- **Good for** Reading charts, scene text and documents in llama.cpp from a 2,487.7 MB model file, smaller than both public Q4_K_M files and closer to BF16 on images: kl_vision 0.018967 against 0.030653 and 0.032520 with the F16 projector, within 2 points of BF16 on ChartQA validation and within 1 point of BF16 on TextVQA.
+- **Pick another file** when tool calls must match the original's as closely as possible: on BFCL this file answered 385 of 400 correctly against 389 for BF16 in an earlier run of the same harness, an interval below zero, so use the original model.
+<!-- v2-pick:end -->
+
+## How it was made
+
+Built with [Artemis](https://www.turintech.ai/product/overview), TurinTech's optimisation platform. The model file is
+a per-tensor mix of standard llama.cpp quant types (Q4_K, Q5_K and Q6_K), built to stay under the size of the public
+Q4_K_M files with an importance matrix; the matrix and the method are not published. Stock llama.cpp runs it.
+`Q4_K_M` is the file's size class, not its main tensor type: the [results page](RESULTS.md#file-name-and-label) gives
+its bits per weight and tensor types. The tensor mix was chosen on development questions from the ChartQA test split
+and the TextVQA and DocVQA validation splits and on two text sets (WikiText-2 raw test and OpenAssistant oasst1
+validation); none of them is among the 3,346 test items. The quantization itself used general text from public training
+splits (WikiText-2 raw train, OpenAssistant oasst1 train and the CPython 3.11 standard library, about 44,000 tokens
+each) and no evaluation data.
+
+`mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf` is Qwen's own Q8_0 projector, unchanged. `mmproj-F16.gguf` is our conversion of
+the original's weights; its 316 tensors equal those of Qwen's F16 projector byte for byte, and 7 metadata keys differ
+([results page](RESULTS.md#projectors)).
+
+## How it was tested
+
+This file was chosen between two 4-bit builds on items we had already used in earlier tests, then confirmed once on
+3,346 items no model had been run on before: 1,054 ChartQA validation charts, 1,506 TextVQA validation images and 786
+DocVQA test pages, one question per image or page. The confirmation was preregistered and ran once. Every score on
+this card comes from that confirmation, except BF16's tool-call and math scores, which come from an earlier run of the
+same harness on the same machine and settings. No BFCL or GSM8K question was used in choosing the file.
+
+Every file ran on one NVIDIA RTX 3060 12 GB with llama.cpp b12110 and greedy decoding; the image tests used 64 new
+tokens and 1,024 image tokens. ChartQA and TextVQA are scored against their labels. DocVQA test answers are not public,
+so the document result is agreement with the original model's answers, not accuracy. kl_vision, how close each file's
+answer-token probabilities are to BF16's, the rows marked F16, the public files and BF16 were measured with the F16
+projector. The Q8_0 projector, the default in the commands, passed the scene-text, document, chart and public-file gates
+with the scores in its own row.
+
+The [results page](RESULTS.md) has the method, the full tables and the paired intervals, the text tasks, speed, memory,
+the files measured and the licences of the test sets.
+
+## Licence and citation
+
+Qwen3-VL-4B-Instruct is by the Qwen team and released under the Apache License 2.0, as
+[its card](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/blob/ebb281ec70b05090aa6165b016eac8ec08e71b17/README.md)
+states; these files keep that licence. Please cite the original:
+
+```bibtex
+@misc{qwen3technicalreport,
+      title={Qwen3 Technical Report},
+      author={Qwen Team},
+      year={2025},
+      eprint={2505.09388},
+      archivePrefix={arXiv},
+      primaryClass={cs.CL},
+      url={https://arxiv.org/abs/2505.09388},
+}
+
+@article{Qwen2.5-VL,
+  title={Qwen2.5-VL Technical Report},
+  author={Bai, Shuai and Chen, Keqin and Liu, Xuejing and Wang, Jialin and Ge, Wenbin and Song, Sibo and Dang, Kai and Wang, Peng and Wang, Shijie and Tang, Jun and Zhong, Humen and Zhu, Yuanzhi and Yang, Mingkun and Li, Zhaohai and Wan, Jianqiang and Wang, Pengfei and Ding, Wei and Fu, Zheren and Xu, Yiheng and Ye, Jiabo and Zhang, Xi and Xie, Tianbao and Cheng, Zesen and Zhang, Hang and Yang, Zhibo and Xu, Haiyang and Lin, Junyang},
+  journal={arXiv preprint arXiv:2502.13923},
+  year={2025}
+}
+```
+
+<!-- v2-checksums:start -->
+<details>
+<summary>File checksums</summary>
+
+| File | Bytes | sha256 |
+| --- | --- | --- |
+| `Qwen3-VL-4B-Instruct-Artemis-Q4_K_M.gguf` | 2,487,730,528 | `fb3d4f590993467165332bbdab03064bbda638bcdcb50bf2e0badba8191ea831` |
+| `mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf` | 453,974,304 | `30ba2c7dd3127a4561b6cba9d13d0f711c91bdb38742e2f56d73c8cb596bd06d` |
+| `mmproj-F16.gguf` | 836,180,320 | `e04515793119a580afba4462c853e275b6efba829e2355e08e08707e6e0c8987` |
+
+</details>
+<!-- v2-checksums:end -->
+
+<!-- v2-footer:start -->
+---
+
+<div align="center">
+
+[Artemis](https://www.turintech.ai/product/overview) is TurinTech's optimisation platform: teams use it to make their own models smaller and faster, or to optimise their code.
+
+[All our models](https://www.turintech.ai/models) · [LinkedIn](https://www.linkedin.com/company/turintechai) · [Questions and requests](https://huggingface.co/spaces/turintech/README/discussions/1)
+
+<sub>Apache-2.0, as released by Qwen ([licence](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/blob/ebb281ec70b05090aa6165b016eac8ec08e71b17/README.md)); see `LICENSE` and `NOTICE`. An independent TurinTech release, not affiliated with or endorsed by Qwen. When serving these files to others, for example through an API, an inference provider or OpenRouter, we'd appreciate a mention of TurinTech (turintech.ai) as the source of the quantization.</sub>
+
+These files keep improving.
+
+</div>
+<!-- v2-footer:end -->

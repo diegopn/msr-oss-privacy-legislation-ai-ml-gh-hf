@@ -1,0 +1,107 @@
+---
+license: apache-2.0
+---
+
+# Q-mini-v1-2m
+
+Q-Mini v1 2M — a small Add/Sub language model with 2-bit quantized weights, built from scratch.
+
+- **Parameters:** 1,887,644 (verified — see `VERIFICATION_ARCHITECTURE.md`)
+- **Architecture:** Add/Sub, 5-symbol weights, 4 layers, 2 experts, no attention
+- **Vocabulary:** 264 (byte-level BPE tokenizer)
+- **License:** Apache License 2.0 — see [LICENSE](LICENSE)
+- **Copyright:** 2026 Bikash Kalita
+
+## Model file
+
+- `qmini_2m_packed.qma` — packed model, 579,346 bytes (SHA-256:
+  `b3fa84516ca12443d31fefba6011d99f1dd0aec3f6b8728235c7c24c6b36dcca`)
+
+## Verified architecture
+
+| Field | Value |
+|---|---|
+| vocab_size | 264 |
+| d_model | 128 |
+| d_hidden | 448 |
+| n_layers | 4 |
+| n_experts | 2 |
+| kernel_size | 7 |
+| max_context | 512 |
+| Parameters | 1,887,644 (123 tensors, float32 master weights) |
+
+The checkpoint config was verified by loading the SFT checkpoint with
+`torch.load(weights_only=True)` and counting the stored tensors
+(`VERIFICATION_ARCHITECTURE.md`). The weight alphabet is five symbols
+`(-1.5, -0.5, 0.0, 0.5, 1.5)` with a per-tensor scale
+(`mean|w| * 1.4`), as defined in `qmini_addsub/quantization.py`.
+
+## ⚠️ Read this before using the `.qma` file
+
+Two facts about `qmini_2m_packed.qma` were verified on 2026-11-28
+(`VERIFICATION_QMA.md`) and must not be missed:
+
+1. **It is not the model that was inference-tested.** Its header says
+   training step **12000**, stage `auto_liquid_c1`. The inference test
+   below was run on the SFT checkpoint (step 2000). Same architecture
+   and config, but different weights from a different run.
+2. **It cannot currently be loaded.** The file uses a custom `QMA5`
+   binary format (magic `QMA5`, JSON header, zlib-compressed payload).
+   No decoder for this format exists in `lion36508/Q-mini-light-0.7M`,
+   and the repo's own `load_addsub_export` expects a different (ZIP)
+   format. There is also no integrity hash stored in the file, so
+   corruption cannot be detected from the file itself.
+
+## How to run inference
+
+Inference was tested with the repo's own generate CLI, on the `.pt`
+SFT checkpoint (not on the `.qma` file). Requirements are in
+`requirements.txt` (CPU-only torch).
+
+```bash
+pip install -r requirements.txt
+git clone https://github.com/lion36508/Q-mini-light-0.7M.git
+cd Q-mini-light-0.7M
+python -m qmini_addsub.generate \
+  --checkpoint sft-checkpoint-step-000002000.pt \
+  --tokenizer tokenizer.json \
+  --device cpu --greedy --temperature 0 \
+  --max-new-tokens 64 --repetition-penalty 1.18 --repetition-window 64 \
+  --prompt "Hi"
+```
+
+(Replace the checkpoint/tokenizer paths with your own copies. The CLI
+verifies the tokenizer file's SHA-256 against the checkpoint; if it
+refuses, load with `tokenizer_path=None` via `load_addsub_model`.)
+
+## Inference test result — honest: 0/15
+
+The 15-question conversation test was run in Google Colab on 2026-11-28
+(CPU, greedy decoding, temperature 0, max 64 tokens, repetition
+penalty 1.18). **Result: 0 out of 15 sensible answers.**
+Full verbatim replies are in `INFERENCE_TESTS.md`. Examples:
+
+- "Hi" → *The company of the subjective of the stream of the state of the*
+- "How are you?" → *The completion of the subs are a good of the state of the compan*
+- "Count from 1 to 10." → *The company of the subside of the stream of the state of the col*
+
+Every reply is the same incoherent word salad, regardless of the
+question. **The model ignores the question and cannot hold a
+conversation.** This reproduces the same 0/15 result from 2026-11-27.
+Training loss fell, but conversation ability did not follow.
+
+## Limitations
+
+- The model cannot answer questions, count, tell jokes or stories, or
+  follow formatting instructions. Do not use it as a chatbot.
+- The `.qma` file in this repo has not been inference-tested and cannot
+  currently be loaded by the published code (see above).
+- No integer-only inference runtime is included; the repo is a PyTorch
+  training/reference model.
+- The 15-question test used the `.pt` SFT checkpoint, not this `.qma` file.
+
+## License
+
+Apache License 2.0 — see [LICENSE](LICENSE).
+
+Copyright 2026 Bikash Kalita

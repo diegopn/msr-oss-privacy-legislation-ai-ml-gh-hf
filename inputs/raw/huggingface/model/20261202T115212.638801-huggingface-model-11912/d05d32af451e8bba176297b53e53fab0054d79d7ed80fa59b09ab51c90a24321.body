@@ -1,0 +1,177 @@
+---
+license: apache-2.0
+base_model: migtissera/Tess-4.5-26B-A3B
+base_model_relation: quantized
+library_name: ninfer
+pipeline_tag: image-text-to-text
+language:
+- en
+tags:
+- ninfer
+- gguf
+- nvfp4
+- tess
+- agentic
+- coding
+- inkling2
+- looped-transformer
+- moe
+- vision
+- tool-calling
+- reasoning
+- speculative-decoding
+---
+
+# Tess-4.5-26B-A3B NVFP4, NInfer v3 artifact
+
+A [NInfer](https://github.com/iamwavecut/ninfer-all) **v3** artifact of Migel Tissera's
+[Tess-4.5-26B-A3B](https://huggingface.co/migtissera/Tess-4.5-26B-A3B), an agentic-coding
+fine-tune of Thinking Machines' [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini)
+(26.4B parameters, 3.4B active per token), built from the author's
+[NVFP4 GGUF](https://huggingface.co/migtissera/Tess-4.5-26B-A3B-GGUF). One file holds the model,
+its vision tower, its DSpark drafter and incoai's DFlash2 drafter.
+
+The model's weights are the GGUF's, byte for byte. The vision tower is Q8_0, as in the Inkling 2
+Mini artifacts: Tess's tower equals the base model's, tensor for tensor. The DSpark drafter, which
+the GGUF repository ships in BF16, is re-quantized here to 4 bits (IQ4_NL).
+
+It runs on **NInfer-all**, the `master` branch of
+[iamwavecut/ninfer-all](https://github.com/iamwavecut/ninfer-all), release
+[`2026-11-27.5`](https://github.com/iamwavecut/ninfer-all/releases/tag/2026-11-27.5) or later.
+Older releases were not tried. Stock NInfer builds refuse the file. The file with a 4-bit vision
+tower, 18,862,191,616 bytes, stays at revision `a804b589`.
+
+## What is inside
+
+| component | representation |
+|---|---|
+| model: 24 stored layers run as 48 visits (the core layers 6-17 three times) | the GGUF's tensors unchanged: NVFP4 routed experts in layers 0-19; Q8_0 attention, head, token table and layers 20-23's experts; FP32 router, convolutions, loop controllers and norms |
+| vision tower (`vision`) | Q8_0 matrices, FP32 vectors, BF16 patch projection, from ggml-org's `mmproj-Inkling-2-Mini-Q8_0.gguf`; 346 MB (BF16 642 MB) |
+| DSpark drafter (`dspark`) | IQ4_NL with input-weighted quantization, BF16 Markov tables; 373 MB (BF16 749 MB) |
+| DFlash2 drafter (`dflash2`) | incoai's [`Inkling-2-Mini-DFlash2`](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2), trained for the base model: Q8_G32 projections, BF16 convolutions and codebooks |
+| tokenizer, chat template, generation config | Tess's files (revision `aa468276`) |
+
+One `.ninfer` file of 18,995,885,056 bytes (17.7 GiB; SHA-256
+`244f32d55a02407dbcf55857e99df8c9383267968ac37d28196b94cdd3214b28`): 1,246 objects, among them 856
+FP32, 246 Q8_0, 48 BF16, 40 NVFP4, 36 Q8_G32 and 15 IQ4_NL.
+
+## Running
+
+NInfer-all runs on Linux and Windows with NVIDIA GPUs.
+
+```bash
+hf download WaveCut/Tess-4.5-26B-A3B-NVFP4-NInfer-v3 Tess-4.5-26B-A3B-NVFP4-ninfer-v3.ninfer \
+  --local-dir models
+
+ninfer-serve models/Tess-4.5-26B-A3B-NVFP4-ninfer-v3.ninfer --model-id tess-4.5-26b-a3b \
+  --vision --max-context 65536
+```
+
+The same with the Docker image (`cuda13.4`, or `cuda12.9` for a Tesla V100):
+
+```bash
+docker run --rm --gpus all -p 8080:8080 --ulimit memlock=-1 -w / \
+  -v "$PWD/models:/models" -v ninfer-cache:/cache ghcr.io/iamwavecut/ninfer-all:cuda13.4 \
+  serve /models/Tess-4.5-26B-A3B-NVFP4-ninfer-v3.ninfer --model-id tess-4.5-26b-a3b \
+  --vision --max-context 65536
+```
+
+The server speaks the OpenAI and Anthropic protocols on port 8080. DSpark drafts while one
+request runs; `--spec dflash2 --draft-min-p 0.5` uses DFlash2 instead and `--spec none` turns
+drafting off. With less GPU memory, `--expert-residency host` keeps the routed experts in 14.7 GiB
+of pinned host memory; this file has been run that way only on a 24 GB card.
+
+Tess's author asks for the working directory in the system prompt and the real tool definitions in
+`tools`, with `reasoning_effort` `xhigh` or `high` (see
+[Tess's card](https://huggingface.co/migtissera/Tess-4.5-26B-A3B)).
+
+**Memory** on an RTX 3090 (24 GB), one sequence:
+
+| Setup | Weights on the GPU | Planned on the GPU |
+|---|---:|---:|
+| `--spec none`, 8,192 tokens | 16.4 GiB | 18.0 GiB |
+| DSpark, 8,192 tokens | 16.8 GiB | 18.4 GiB |
+| DFlash2, 8,192 tokens | 17.0 GiB | 18.7 GiB |
+| `ninfer-serve --vision --max-context 65536` | 17.1 GiB | 2.64 GiB of the card free after startup |
+
+## Checks
+
+No task benchmarks were run on this artifact. The scores on Tess's card were measured by its author
+on other files and say nothing about this one.
+
+**The GGUF against Tess's checkpoint.** Compared on experts 0 and 77 of layers 0 and 20 only:
+layer 0's NVFP4 values equal the checkpoint's bit for bit; layer 20's experts, MXFP8 in the
+checkpoint, are Q8_0 in the author's GGUF and differ by 0.54-0.55% relative RMS.
+
+**Drafter.** Four held-out prompts (agentic with tools, code, prose, Russian), greedy, 7 drafts a
+round. Every variant wrote the text of `--spec none`.
+
+| DSpark weights | File | Accepted / drafted |
+|---|---:|---:|
+| BF16 (the GGUF repository's) | 749 MB | 667 / 3,628 (18.38%) |
+| Q8_0 | 504 MB | 666 / 3,635 (18.32%) |
+| **IQ4_NL (this file)** | 373 MB | 666 / 3,637 (18.31%) |
+| Q4_K | 373 MB | 662 / 3,663 (18.07%) |
+
+**Vision tower.** Tess's BF16 tower equals the base model's in all 422 tensors, and ggml-org's 140
+Q8_0 matrices are byte for byte the Q8_0 form of Tess's. The tower's 422 objects in this file equal
+those of the
+[Inkling 2 Mini UD-IQ4_XS artifact](https://huggingface.co/WaveCut/Inkling-2-Mini-UD-IQ4_XS-NInfer-v3).
+Against the BF16 tower's output rows on nine held-out images (five rendered, four photographs and
+screenshots): mean cosine 0.99965, 1st percentile 0.9970, minimum 0.923, relative RMS 2.3%. On the
+five rendered images (a chart, code, a document, a table, a terminal) the greedy answers state the
+same facts as the BF16 tower's, three of them in other words.
+
+**Tool calls.** Through `ninfer-serve`, a request to read a file returned a `Read` call, the result
+led to a `Bash` call, and the next turn answered from the file's content.
+
+**How the drafter was quantized.** llama.cpp's `ggml_quantize_chunk` (commit `6d8a888`) with each
+matrix's columns weighted by the second moments of its inputs, measured in NInfer on 14 prompts. The
+quantized GGUF and the scripts are not published.
+
+## Speed
+
+`ninfer` on an RTX 3090 (350 W, PCIe 4.0 x16, CUDA 13.4), greedy, up to 384 tokens a request, one
+run each, decode tok/s (DSpark's tokens a round in parentheses; it drafted up to 3 a round). Every
+drafted and host-memory run wrote the text of its `--spec none` twin. These runs used a build of
+commit `1721de51e1` and the file with the 4-bit tower, whose objects outside the tower equal this
+file's byte for byte; on this file, release `2026-11-27.5`'s `--spec none`, DSpark and DFlash2 runs
+on another RTX 3090 wrote the same text.
+
+| Prompt | `--spec none` | DSpark (default) | DFlash2, `--draft-min-p 0.5` | DSpark, experts in host memory |
+|---|---:|---:|---:|---:|
+| agentic task with tools (a tool call, 46 tokens) | 115.4 | 203.2 (3.54) | 190.7 | 191.8 |
+| Python task | 116.1 | 142.8 (2.21) | 137.5 | 135.8 |
+| explanation | 116.4 | 139.8 (2.15) | 135.0 | 132.7 |
+| question in Russian | 116.2 | 113.1 (1.67) | 112.1 | 107.1 |
+
+In Russian neither drafter pays: both decode about 3% slower than `--spec none`. In the host-memory
+runs the card's cache held every expert. `--expert-residency disk` was not run.
+
+## Conversion
+
+```bash
+python3 -m tools.convert --model hf --recipe inkling2_gguf \
+  --source gguf=Tess-4.5-Inkling-2-Mini-NVFP4.gguf \
+  --source vision=mmproj-Inkling-2-Mini-Q8_0.gguf --source dspark=dspark.gguf \
+  --source dflash2=dflash2 \
+  --components text,vision,dspark,dflash2 \
+  --name Tess-4.5-26B-A3B-NVFP4 --out Tess-4.5-26B-A3B-NVFP4-ninfer-v3.ninfer --device cpu
+```
+
+`hf` holds `config.json`, `tokenizer.json`, `tokenizer_config.json`, `chat_template.jinja` and
+`generation_config.json` of `migtissera/Tess-4.5-26B-A3B` at `aa468276`; the GGUF is from
+`migtissera/Tess-4.5-26B-A3B-GGUF` at `1dfcd882` (sha256 `e9c96d69…`); `dflash2` holds
+`config.json` and `model.safetensors` (`217980ab…`) of `incoai/Inkling-2-Mini-DFlash2`.
+`mmproj-Inkling-2-Mini-Q8_0.gguf` is ggml-org's, from `ggml-org/Inkling-2-Mini-GGUF` (sha256
+`23328727…`). `dspark.gguf` is the re-quantized form of the Tess repository's
+`dspark-Tess-4.5-Inkling-2-Mini-BF16.gguf` (`30322917…`); with that BF16 file itself the converter
+builds the same file with a BF16 drafter. The
+[conversion report](Tess-4.5-26B-A3B-NVFP4-ninfer-v3.ninfer.conversion.json) lists every object.
+
+## Credits and license
+
+Tess-4.5-26B-A3B and its GGUFs: Migel Tissera, under the
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). Inkling 2 Mini, its vision tower
+and DSpark drafter: Thinking Machines, Apache License 2.0. The tower's Q8_0 GGUF: ggml-org. DFlash2
+drafter: incoai, Apache License 2.0. Attribution notices are in [`NOTICE`](NOTICE).

@@ -1,0 +1,86 @@
+---
+license: apache-2.0
+library_name: sana
+pipeline_tag: robotics
+tags:
+  - sana
+  - sana-robot
+  - robotics
+  - world-action-model
+---
+
+# SANA-Robot-AR Pretrain
+
+SANA-Robot is an efficient world action model: from the current multi-view observation, the proprioception and a
+language instruction it predicts a chunk of 32 actions together with the future video. SANA-Robot-AR adds a hybrid
+memory over the visual history of the episode. Chunks attend causally to earlier chunks: the softmax attention
+layers read the first frame and a sliding window of recent chunks, and the Gated DeltaNet layers compress every
+past chunk into a state of constant size, so the cost of a request does not grow with the length of the episode.
+
+This repository holds the pretrained SANA-Robot-AR, the starting point for fine-tuning on a new robot or
+benchmark. It is not a policy for a particular robot: fine-tune it on demonstrations of yours first.
+
+[Project page](https://nvlabs.github.io/Sana/Robot/)
+
+## Model details
+
+| Property | Value |
+| --- | --- |
+| Policy | SANA-Robot-AR (`policy_type: ar`), 4.5B parameters |
+| Training | pretrained across robots in the policy mode with the hybrid memory (see the paper for the data) |
+| Action chunk | 32 control steps; the video of a chunk is encoded at a frame stride of 4 |
+| Memory | first frame, a sliding window of 1 chunk, and the Gated DeltaNet state over all past chunks |
+| Text encoder | [Gemma 2 2B](https://huggingface.co/google/gemma-2-2b-it) (not included) |
+| Video VAE | [LTX-2.3 VAE](https://huggingface.co/Efficient-Large-Model/LTX-2.3-Diffusers), diffusers layout (not included) |
+| License | Apache 2.0 |
+
+## Files
+
+| File | Content |
+| --- | --- |
+| `sana_robot_ar_pretrain.pth` | model weights: one state dict under the key `state_dict`; no optimizer or training state |
+| `SHA256SUMS` | checksum of the weights |
+
+## Usage
+
+The fine-tuning recipes of the SANA-Robot code read the weights from
+`checkpoints/sana_robot_ar_pretrain.pth`:
+
+```bash
+hf download Efficient-Large-Model/SANA-Robot-AR-Pretrain sana_robot_ar_pretrain.pth --local-dir checkpoints
+hf download Efficient-Large-Model/LTX-2.3-Diffusers --include "vae/*" --local-dir checkpoints/LTX-2.3-Diffusers
+hf download google/gemma-2-2b-it --local-dir checkpoints/gemma-2-2b-it
+
+# 8 nodes of 8 GPUs (see the README of the code for other sizes)
+torchrun --nnodes 8 --nproc_per_node 8 --rdzv_id 1 --rdzv_backend c10d --rdzv_endpoint <first node>:29500 \
+    -m sana_robot.train.train_ar --config_path configs/robodojo_ar.yaml
+```
+
+Recipes are provided for RoboDojo, RoboTwin 2.0 and LIBERO (`configs/*_ar.yaml`); the README of the code
+describes the dataset format for your own data.
+
+## Related models
+
+SANA-Robot-AR for three simulation benchmarks:
+
+| Model | Benchmark | Result |
+| --- | --- | --- |
+| [SANA-Robot-AR-RoboDojo](https://huggingface.co/Efficient-Large-Model/SANA-Robot-AR-RoboDojo) | RoboDojo | average score 34.31, success rate 27.09 |
+| [SANA-Robot-AR-RoboTwin2.0](https://huggingface.co/Efficient-Large-Model/SANA-Robot-AR-RoboTwin2.0) | RoboTwin 2.0 | 91.84 clean, 73.28 randomized |
+| [SANA-Robot-AR-LIBERO](https://huggingface.co/Efficient-Large-Model/SANA-Robot-AR-LIBERO) | LIBERO-Plus | 93.98 |
+
+## Intended use and limitations
+
+The model is intended for research on robot manipulation policies and as an initialization for fine-tuning. It
+has not been validated for running a robot without fine-tuning. A learned policy can fail without warning: on a
+physical robot, run a fine-tuned model only with workspace limits, speed limits and a person at the stop button.
+
+## Citation
+
+```bibtex
+@article{zhao2026sanarobot,
+  title={SANA-Robot: Efficient World Action Model with Hybrid Memory},
+  author={Zhao, Yuyang and Li, Zekai and Pan, Yicheng and Tang, Jiaming and Zhang, Zhuoyang and Xing, Jiaxu and Reuss, Moritz and Peng, Quanquan and Chen, Junsong and Xie, Enze and Liu, Zhijian and Han, Song},
+  year={2026}
+}
+```

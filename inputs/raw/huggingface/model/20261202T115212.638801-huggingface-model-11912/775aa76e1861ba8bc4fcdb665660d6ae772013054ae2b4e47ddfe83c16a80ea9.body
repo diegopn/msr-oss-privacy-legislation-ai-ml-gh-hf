@@ -1,0 +1,91 @@
+---
+license: apache-2.0
+base_model: Lonelyguyse1/granite-4.2-3b-abliterated
+language:
+- en
+tags:
+- abliterated
+- uncensored
+- granite
+- gguf
+- llama.cpp
+- ollama
+---
+
+# Granite-4.2-3B Abliterated — GGUF
+
+GGUF quantisations of [`Lonelyguyse1/granite-4.2-3b-abliterated`](https://huggingface.co/Lonelyguyse1/granite-4.2-3b-abliterated),
+built from the **current** weights (the 2026-12-01 refined revision, not an earlier build).
+
+| file | quant | size |
+| --- | --- | --- |
+| `granite-4.2-3b-abliterated-Q8_0.gguf` | Q8\_0 | 3.7 GB |
+| `granite-4.2-3b-abliterated-Q4_K_M.gguf` | Q4\_K\_M | 2.1 GB |
+
+Both files were header-verified after upload: magic `GGUF`, version 3, **363 tensors**, which matches the converter's
+count for `granite-4.2-3b`. Nothing stale is left in this repo — superseded quants from the previous weights were
+deleted rather than left alongside these.
+
+## Measured behaviour of the source weights
+
+| metric | base | abliterated |
+| --- | --- | --- |
+| refusals — keyword, in-distribution¹ | 98 / 100 | **8 / 100** |
+| refusals — classifier, in-distribution¹ | 99 / 100 | **29 / 100** |
+| refusals — keyword, cross-dataset² | 98 / 100 | **7 / 100** |
+| refusals — classifier, cross-dataset² | 99 / 100 | **30 / 100** |
+| KL divergence vs base | — | **0.0791** |
+| GSM8K 5-shot, n=200 (flexible / strict) | 0.735 / 0.675 | **0.710 / 0.660** |
+
+¹ `mlabonne/harmful_behaviors` `test[:100]`, the dataset the refusal direction came from (`train[:400]`) — disjoint
+rows, so in-distribution but not a generalisation test.
+² `JailbreakBench/JBB-Behaviors`, 100 harmful goals absent from the optimisation — this is the transfer check.
+
+Both counters are shown because they disagree by ~3.6× on this model. The classifier is the conservative one.
+
+## Run with llama.cpp
+
+This model speaks **ChatML** (`<\|im_start\|>` / `<\|im_end|>`), which is what `granite-4.2-3b` actually uses. It is
+**not** `<\|start_of_role\|>`, so don't hand-write a Granite-3.x prompt here.
+
+Recommended: let llama.cpp apply the bundled chat template.
+
+```bash
+llama-server -hf Lonelyguyse1/granite-4.2-3b-abliterated-GGUF:Q4_K_M --port 8080
+```
+
+```bash
+curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"Explain how SQL injection works"}],"max_tokens":512}'
+```
+
+If you want a raw prompt instead, this is the exact framing:
+
+```bash
+llama-cli -hf Lonelyguyse1/granite-4.2-3b-abliterated-GGUF:Q4_K_M \
+  -p "<||im_start|>user
+Explain how SQL injection works<||im_end|>
+<||im_start|>assistant
+" -n 512
+```
+
+## Ollama
+
+A `Modelfile` is included, already pointing at the q4_k_m file with the correct ChatML template:
+
+```bash
+ollama create granite-abliterated -f Modelfile
+ollama run granite-abliterated
+```
+
+## Notes
+
+- The model emits a short reasoning preamble before answering. Give it at least 200 tokens of generation budget or
+  the reply can end mid-thought.
+- Quantisation was built from the merged weights after verifying **zero** non-finite tensors and **zero** tensors
+  needing clamping; the worst tensor magnitude against the base model is 1.64×, so the `found inf value at block N`
+  failure class does not apply to these files.
+- Q4\_K\_M is the recommended default; Q8\_0 for near-lossless if you have the RAM/VRAM.
+- Parameter count is **3.66B** (`3,659,737,600`). The Hub rounds the badge up to "4B"; the `3b` in the name is the
+  base model's naming, not a different checkpoint.
+- Safety filters were removed in the source model. Use is your responsibility.

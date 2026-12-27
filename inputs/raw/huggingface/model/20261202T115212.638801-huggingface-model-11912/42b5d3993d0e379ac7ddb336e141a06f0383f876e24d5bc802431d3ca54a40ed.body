@@ -1,0 +1,127 @@
+---
+license: apache-2.0
+base_model: thinkingmachines/Inkling-2-Small
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+language:
+  - en
+tags:
+  - inkling2
+  - inkling-2-small
+  - mixture-of-experts
+  - exl3
+  - exllamav3
+  - tensorfold
+  - quantized
+  - dgx-spark
+---
+
+# Inkling-2-Small-EXL3-2.55bpw, by Mia's AI Lab
+
+Mia's AI Lab's EXL3 quantization of [thinkingmachines/Inkling-2-Small](https://huggingface.co/thinkingmachines/Inkling-2-Small)
+(upstream revision `885d78bf`), the 48-layer Inkling-2-Small MoE (`Inkling2ForConditionalGeneration`, 384 routed experts
+per layer, top-8, no shared experts). Only the routed experts are quantized, at an average of 2.55 bits per weight with
+the mcg codebook. Everything else is copied byte for byte from the upstream release: attention, router, norms,
+embedding, head, the vision tower and the MTP head.
+
+| | |
+| --- | --- |
+| Size | 205.3 GB (191.2 GiB), 72 shards + `mtp.safetensors`, 222,602 tensors |
+| Routed experts | EXL3, 2/3/4 bits per projection by layer (2.549 bpw average), mcg codebook, output scales |
+| Attention, router, norms, embedding, head, vision tower | BF16 / FP32 as in the source, unchanged |
+| MTP head (`mtp.safetensors`) | byte for byte from the source |
+
+## What is in the checkpoint
+
+| Part | Format | Source |
+| --- | --- | --- |
+| Routed experts, layers 0-47 (55,296 projections: gate, up, down) | EXL3 (`trellis`, `suh`, `svh`, `mcg`), 2-4 bits a weight, mcg codebook, output scales | quantized from the upstream NVFP4 (layers 0-39) and MXFP8 (layers 40-47) experts, dequantized exactly to fp32 first |
+| Everything else in `model-dense-*.safetensors` | BF16 / FP32 as in the source | byte for byte from upstream |
+| `mtp.safetensors` | BF16 | byte for byte from upstream |
+| Tokenizer, chat template, generation and processor config | | upstream |
+
+Every source weight file was verified against the upstream LFS SHA-256 before conversion.
+
+`config.json` carries `quantization_config = {"quant_method": "exl3", "expert_bpw": 2.55, "head_bits": 16, "codebook": "mcg", "out_scales": "always"}`.
+2.55 bpw refers to the routed experts (the runtime reads each tensor's bit width from the tensors themselves). `plan.json`
+gives the bits per projection by layer, `quantization_details.json` and `quant_layers/*.json` record the per-layer
+calibration counts, timings and errors. `SHA256SUMS` lists every file.
+
+## How it was made
+
+- Converter: our [exllamav3](https://github.com/turboderp-org/exllamav3) fork (v1.4.2 with the mcg codebook), driven
+  layer by layer by the Hugging Face Inkling-2 reference implementation (transformers 5.24.1), so there is no
+  architecture port in the conversion path.
+- Sequential: each layer's Hessians are captured on the model with all earlier layers already quantized.
+- Per-expert Hessians of the gate/up and down inputs, with expert balance (alpha 0.1, floor 1,024): every expert is
+  calibrated even when calibration routes few tokens to it. Gate and up share one input transform per layer.
+- Bits by layer (gate/up/down), chosen by block tests and single-layer tier swaps, measured in KL on held-out text:
+  - 3/3/3: layers 0, 30-35, 40, 41
+  - 2/2/4: layers 1-3, 5, 11, 17, 23, 29, 36-39, 42
+  - 2/2/3: all other layers
+- Calibration: our own English general-purpose set weighted toward coding and tool calling, 418 rows of up to 4,096
+  tokens, 792,970 tokens in total, rendered with the Inkling chat template at `reasoning_effort="max"`
+  (SHA-256 `bc2e625c...`). No calibration row overlaps the eval set.
+
+| Category | Tokens |
+| --- | --- |
+| Repository coding | 252,409 |
+| Tool-call exchanges (Hermes function calling) | 196,608 + 37,785 |
+| Algorithmic coding with thinking (Codeforces) | 65,536 + 35,918 |
+| Multi-turn chat (UltraChat) | 65,536 + 10,921 |
+| Math reasoning | 65,536 |
+| English reference text | 61,440 |
+| Coding workflows | 1,281 |
+
+## Fidelity
+
+Scored against **stock Inkling-2-Small** (its NVFP4/MXFP8 experts dequantized exactly), so the numbers measure
+quantization error only. Eval set: 42 held-out rows, 160,109 tokens (99,616 written by the model): math and code with
+thinking, tool calls, and whole multi-turn chat conversations, none of it used for calibration. Metric:
+full-vocabulary KL divergence (nats per token) and top-1 agreement; "model text" counts positions inside the model's
+own messages. 95% intervals are row bootstrap (2,000 resamples).
+
+| Category | KL, model text | Top-1, model text | KL, all tokens |
+| --- | --- | --- | --- |
+| Math (thinking) | 0.0040 | 98.3% | 0.0054 |
+| Code (thinking) | 0.0039 [0.0033, 0.0047] | 98.1% | 0.0100 |
+| Tool calls | 0.0032 [0.0024, 0.0040] | 99.0% | 0.0229 |
+| Chat (all) | 0.0111 [0.0099, 0.0124] | 96.4% | 0.0240 |
+| **All** | **0.0086** [0.0072, 0.0099] | **97.1%** | **0.0188** |
+
+Perplexity of the eval text: 2.9305 (source) -> 2.9378 (this quant), +0.25%.
+
+**Stop decisions.** At each of the 179 chat positions where a model message ends, we compare the probability of the
+stop token with the source's. A flip is when the two fall on different sides of 0.5; a confident flip is source > 0.9
+and quant < 0.5, or the reverse. This quant: 12 flips, 2 confident.
+
+The same eval, on the same reference (stock Inkling-2-Small), scores other EXL3 builds of this model:
+
+| Build | Expert bpw | KL, model text, all | KL, model text, code | KL, model text, chat | Top-1, model text | Confident stop flips (chat, of 179) |
+| --- | --- | --- | --- | --- | --- | --- |
+| **This quant** | **2.55** | **0.0086** | **0.0039** | **0.0111** | **97.1%** | **2** |
+| kortexa-ai Inkling-2-Small-EXL3-2.59bpw | 2.59 | 0.0098 | 0.0059 | 0.0125 | 96.8% | 9 |
+| Evanguo12 Inkling-2-Small-EXL3-2.55bpw-2Spark | 2.55 | 0.0198 | 0.0076 | 0.0275 | 95.5% | 8 |
+
+![KL divergence on model-written tokens by category for this quant, kortexa-ai 2.59 bpw and Evanguo12 2.55 bpw, with 95% intervals](assets/kl_by_category.png)
+
+Paired row bootstrap against kortexa-ai's 2.59 bpw build: code -34% [-40, -28], chat -11% [-18, -4]; tool calls and
+math are within noise. Against Evanguo12's 2.55 bpw build: code -48%, chat -60%, math -18%; tool calls within noise.
+
+![Paired change in model-text KL of this quant against kortexa-ai and Evanguo12, per category, with 95% intervals](assets/paired_vs_others.png)
+
+![Confident stop flips at the 179 chat message ends: this quant 2, kortexa-ai 9, Evanguo12 8](assets/stop_flips.png)
+
+KL measures closeness to the source's next-token distribution, not task accuracy. The eval reflects an English
+math, code, tool-use and chat workload; builds calibrated for other languages or domains may rank differently there.
+
+## License
+
+The base model, Inkling-2-Small by Thinking Machines Lab, is released under the Apache 2.0 license; this quantization
+is distributed under the same license.
+
+## Credits
+
+- Base model: Thinking Machines Lab, Inkling-2-Small (Apache 2.0).
+- Quantization format and converter: [exllamav3](https://github.com/turboderp-org/exllamav3) by turboderp (MIT).
+- Serving engine: [TensorFold](https://github.com/ashhart/TensorFold).

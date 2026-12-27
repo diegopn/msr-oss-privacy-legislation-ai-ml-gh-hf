@@ -1,0 +1,119 @@
+---
+license: apache-2.0
+base_model:
+- Qwen/Qwen3.8-27B
+- autotrust/AutoTrust-Decider-Pro-27B
+tags:
+- lora
+- gguf
+- llama.cpp
+- qwen3_5
+- decision-model
+- jev
+- typed-decisions
+---
+
+# AutoTrust-Decider-Pro-27B decision LoRA: GGUF for llama.cpp (head order fixed)
+
+A llama.cpp GGUF LoRA of the System 1 decision adapter from
+[autotrust/AutoTrust-Decider-Pro-27B](https://huggingface.co/autotrust/AutoTrust-Decider-Pro-27B) (formerly JEV-27B), pinned
+revision `14b425269ed24452e0a5ad5a8f3e51d139647a88`, file `adapter_vllm/adapter_model.safetensors`
+(sha256 `79f691c1…1682`). Load it per request on top of any llama.cpp Qwen3.8-27B GGUF. One llama-server then gives you
+the normal chat model **and** calibrated typed decisions (yes/no, multiple choice, 0–5 score) from the same VRAM.
+
+**Why this file exists:** the GGUF in
+[hotdogs/jev_qwen3.8-27B_svd_lora](https://huggingface.co/hotdogs/jev_qwen3.8-27B_svd_lora) puts the
+linear-attention LoRA deltas on the wrong heads. Its PEFT safetensors are bit-identical to the original adapter, but the
+GGUF conversion skips a permutation that llama.cpp applies to the base model. Details and measurements below.
+
+## Files
+
+| file | what |
+|---|---|
+| `decider-pro-27b-14b4252-lora-f16.gguf` | the LoRA (r32, alpha 64, 802 tensors, F16, includes `output` = lm_head) |
+| `decision_head.json` | per-slot logit bias + verbalizer token ids, unchanged from the source repo |
+| `calibration.json` | per-kind temperatures, unchanged from the source repo |
+| `convert_jev_lora.py` | the converter used (needs a llama.cpp checkout) |
+| `systemone_shim.py` | TypeSafe System One API on top of llama-server or vLLM; every other path is relayed to the backend |
+| `SHA256SUMS` | checksums of everything above |
+
+## The V-head ordering problem
+
+Qwen3.8 mixes GatedDeltaNet (linear attention, 48 layers, 48 V heads / 16 K heads) with full attention.
+`convert_hf_to_gguf.py` reorders the V heads of the **base** weights from grouped-by-K to tiled order
+(`_LinearAttentionVReorderBase`, llama.cpp PR #19468). `convert_lora_to_gguf.py` can't apply that reshape to LoRA
+factors: it raises `NotImplementedError`. An adapter converted without it adds its `in_proj_qkv` (V rows), `in_proj_z`
+and `out_proj` deltas to the wrong heads.
+
+The permutation acts on one side of each matrix, so it moves cleanly into the factors: rows of `lora_B` for
+`attn_qkv` (V part) and `attn_gate`, columns of `lora_A` for `ssm_out`. `convert_jev_lora.py` does exactly that. This
+file differs from the hotdogs GGUF in those 144 tensors (3 × 48 layers) and is bit-identical in the other 658.
+
+## Verification
+
+Measured on llama.cpp (Aug 2026 build) with `Qwen3.8-27B-UD-Q6_K_XL.gguf`, through a TypeSafe System One adapter
+(bare-v1 template, option-token readout + `decision_head.json` bias + `calibration.json` temperature), harness at
+the revisions Winnow-12B's report pins. Typed-decisions is the first 300 cases (1,500 questions).
+
+| | JevBench public (231), family-macro | JevBench acc | Kev transfer-v9 (1,046) | typed (1,500) |
+|---|---|---|---|---|
+| source card, BF16 | 88.70 | | 83.75 (their harness) | |
+| **this GGUF, Q6_K_XL** | **88.76** | 87.45 | **81.17** | 71.27 |
+| hotdogs GGUF, Q6_K_XL | 87.98 | 87.01 | 79.06 | 72.27 |
+
+The hotdogs GGUF picks the same answer as this one on 96.1 % / 93.6 % / 94.2 % of decisions (JevBench / Kev / typed).
+That is about as far as a 4-bit AWQ base moves the answers.
+
+## Usage (llama.cpp)
+
+```bash
+llama-server -m Qwen3.8-27B-UD-Q6_K_XL.gguf -ngl 999 -np 4 -fa on \
+  --lora decider-pro-27b-14b4252-lora-f16.gguf --lora-init-without-apply
+```
+
+Two gotchas we hit:
+
+1. **Always send a `lora` field.** A `/completion` request without one applies every loaded adapter at its global
+   scale, even with `--lora-init-without-apply`. Chat requests: `"lora": []`. Decisions: `"lora": [{"id": 0, "scale": 1}]`.
+2. **Don't read the options from raw top-n probabilities.** The adapter flattens the full-vocab distribution, so option
+   tokens can fall outside the top-n. Give every option token the same large `logit_bias` and read the post-sampling
+   probabilities with only the temperature sampler. Relative logits stay the same and the normaliser cancels.
+
+```python
+import json, math, requests
+dh, T = json.load(open("decision_head.json")), json.load(open("calibration.json"))["per_kind"]
+
+def decide(kind, state, question, options=None, url="http://127.0.0.1:8080"):
+    options = {"noul": ["false", "true"], "score": [str(i) for i in range(6)]}.get(kind, options)
+    lines = options if kind != "choice" else [f"{'ABCDEFGHIJKLMNOP'[i]}) {o}" for i, o in enumerate(options)]
+    prompt = f"[kind] {kind}\n[state] {state}\n[question] {question}\n[options]\n" + "\n".join(lines) + "\n[decision]:"
+    s = dh["slots"]["ranges"][kind][0]
+    ids = dh["verbalizer_ids"][s:s + len(options)]
+    r = requests.post(f"{url}/completion", json={
+        "prompt": prompt, "n_predict": 1, "n_probs": len(ids), "post_sampling_probs": True,
+        "samplers": ["temperature"], "temperature": 1.0, "logit_bias": [[i, 100.0] for i in ids],
+        "lora": [{"id": 0, "scale": 1.0}]}).json()
+    lp = {t["id"]: math.log(t["prob"]) for t in r["completion_probabilities"][0]["top_probs"] if t["prob"] > 0}
+    z = [(lp.get(t, -1e4) + dh["bias"][s + i]) / T[kind] for i, t in enumerate(ids)]
+    e = [math.exp(x - max(z)) for x in z]
+    return {o: x / sum(e) for o, x in zip(options, e)}
+```
+
+A full System One (`POST /v1/systemone`) server for llama.cpp or vLLM, standard library only, is included as
+`systemone_shim.py` (`--engine llamacpp --lora-id 0` or `--engine vllm`). On vLLM use the source repo's `adapter_vllm/` directly: vLLM loads PEFT
+adapters without any reordering.
+
+## Licence and credit
+
+Apache-2.0, as the source adapter. Adapter, decision head and calibration: autotrust. Base model: Qwen.
+This repo only converts the adapter and documents it.
+
+## SHA256SUMS
+
+```
+16735dc0ea25d68355e1a03b94d55b922d9110d6a000b6325458fd0dcc19785e  decider-pro-27b-14b4252-lora-f16.gguf
+79fc56c3a030204a2410e6347272fb27facfe299f2f8c0a714e78fc6f8062776  decision_head.json
+902f4f26fdf1b92224c32b706ee6cea381f6465621c82975bf7e0023c02d9dd2  calibration.json
+b2e4e015b48db193cb77119bba836f03fcbc598ee4dbdd23c8a9926ff7e8f67b  convert_jev_lora.py
+c61ba66006869584a5f7192568249398894de381582768a9a147169b2c9dbd4a  systemone_shim.py
+```

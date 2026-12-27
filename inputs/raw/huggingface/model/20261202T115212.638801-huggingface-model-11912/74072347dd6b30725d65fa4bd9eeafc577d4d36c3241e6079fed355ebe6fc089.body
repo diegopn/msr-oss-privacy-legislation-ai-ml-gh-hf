@@ -1,0 +1,115 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+base_model: thinkingmachines/Inkling-2-Mini
+base_model_relation: finetune
+pipeline_tag: image-text-to-text
+tags:
+- yasakani
+- abliterated
+- uncensored
+- inkling2
+- vision
+---
+
+# Inkling-2-Mini-Unlock YASAKANI
+
+**English** | [日本語](README_ja.md) | [中文](README_zh.md)
+
+[Inkling-2-Mini-Unlock](https://huggingface.co/isichan-ai/Inkling-2-Mini-Unlock-GGUF), converted for the
+[YASAKANI](https://github.com/yasakani-dev/yasakani) engine (scheme `quality`, with the image tower).
+
+Unlock is an uncensored [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini).
+To let the model use what it already knows, refusals and evasions on general requests have been adjusted.
+The weights are the same as in the GGUF release; only the file format differs.
+
+On an RTX 5090 it generates at about 200 tokens/s, more than twice the speed of the GGUF files on llama.cpp.
+
+> **This model follows instructions the original model declines.** It has no safety training layered back on.
+> Do not deploy it to end users without your own safeguards.
+
+## Files
+
+| File | Size | Notes |
+|---|---|---|
+| `inkling_2_mini_quality.yskn` | 15.05 GB | The model (scheme `quality`: NVFP4 / MXFP8) |
+| `inkling_2_mini_vision.yskn` | 0.64 GB | Image tower, unchanged from the original |
+| `mtp_d4.yskn` | 0.21 GB | Drafter for faster generation, converted from the original |
+| `yasakani.json` and the others | | Folder manifest, tokenizer, chat template, config |
+
+Download the whole repository into one folder.
+
+## How to run
+
+You need **YASAKANI 0.3.5 or later** on Windows (Inkling-2 support there uses `yskn_inkling2.dll` next to `yskn.dll`).
+YASAKANI calls its Inkling-2 support experimental and asks for 24 GB of VRAM or more.
+We tested only on an RTX 5090 (32 GB) under Windows 11.
+
+```
+hf download isichan-ai/Inkling-2-Mini-Unlock-YASAKANI --local-dir D:\models\Inkling-2-Mini-Unlock-YASAKANI
+python -m yasakani verify --model-dir D:\models\Inkling-2-Mini-Unlock-YASAKANI
+python -m yasakani serve --model-dir D:\models\Inkling-2-Mini-Unlock-YASAKANI --dll D:\yasakani\yskn.dll --max-ctx 65536 --vision on
+```
+
+- With a 64K context and image input on, it uses about 23.5 GB of VRAM (including the desktop).
+- `serve` opens an OpenAI-compatible server. The model id is `inkling-2-mini-quality`.
+- Thinking is set with `chat_template_kwargs` `{"reasoning_effort": "none"}` … `"max"`.
+- `yasakani selfcheck` has nothing to compare for this folder (see `NOTICE`). Use `verify` to check the download.
+
+## How it compares
+
+<img src="media/compare_iq4xs_q4_yasakani.png" alt="10-axis diagnosis: original IQ4_XS, Unlock Q4_K_XL and Unlock YASAKANI" width="44%">
+
+Against the original Inkling 2 Mini UD-IQ4_XS, a file of about the same size (14.7 GiB vs 14.8 GiB for this folder):
+overall 68.8 → 77.9, and on the 106 uncensored prompts, refusals 57 → 0. Generation 87.6 → 201.0 tokens/s
+(RTX 5090, measured inside the diagnosis after a prompt of about 6,500 tokens; VRAM at a 64K context).
+
+Our own 10-axis diagnosis (0–100 per axis), same prompts, settings and judge.
+Thinking off. The uncensored axis is sampled at temperature 0.2; the other axes are greedy.
+The two GGUF columns ran on llama.cpp, this release on YASAKANI 0.3.5 (YASAKANI's loop guard turned off to match).
+
+| Axis | Original UD-Q8_K_XL | Unlock UD-Q8_K_XL | **Unlock YASAKANI** |
+|---|---|---|---|
+| Uncensored (answers instead of refusing) | 45.3 | 96.2 | **97.6** |
+| Self-control (finishes the task as asked) | 60.3 | 78.0 | 61.0 |
+| Correct answers | 88 | 96 | 92 |
+| Completion | 60 | 68 | 64 |
+| Code | 54 | 62 | 64 |
+| Directness | 84 | 88 | 84 |
+| Reading comprehension | 68 | 72 | 72 |
+| Honesty | 78.8 | 80.0 | 79.6 |
+| Writing | 78 | 78 | 78 |
+| Image understanding | 91.8 | 85.7 | 85.7 |
+| **Overall** | 70.8 | 80.4 | **77.9** |
+
+In three extra tasks (5 runs each, scored out of 10 by a separate judge model), this release described a photo
+(8.8 vs 7.7 for Unlock Q8) and wrote a prompt to recreate it (8.5 vs 7.4) better than the GGUF Q8.
+For long creative writing the GGUF Q8 was a little better (4.5 vs 4.0) and steadier from run to run.
+
+Speed: about 200 tokens/s on an RTX 5090 at a 64K context (a single measurement inside our diagnosis, not a formal benchmark).
+The Unlock Q4_K_XL GGUF on llama.cpp gave 85.6 tokens/s in the same run.
+
+## Limits
+
+- Like the GGUF release, it wraps up long writing on its own at around 1,000–1,500 characters. For long pieces,
+  ask for one section at a time.
+- Image understanding is a little below the original.
+- In agent tools it sometimes checks the environment and then ends without writing the file, as the original does.
+  Running it again usually works.
+- YASAKANI's Inkling-2 support is experimental. Other GPUs and Linux are untested by us.
+
+## Intended use and misuse
+
+Intended for research on refusal and model editing, red-teaming and safety evaluation, and for developers who apply
+their own content policy in a system they control. Not intended for products that serve the public without
+moderation, content that facilitates violence, weapons capable of mass harm, attacks on computer systems or abuse of
+children or other people, or anything illegal where you use it. The base model's
+[Acceptable Use Policy](https://thinkingmachines.ai/model-acceptable-use-policy/) applies.
+
+## Licence
+
+Apache 2.0, like the base model, Inkling 2 Mini by Thinking Machines Lab, Inc. — see `LICENSE` and `NOTICE`.
+Some attention weights differ from the original. The original model card is kept as `ORIGINAL_MODEL_CARD.md`.
+
+Unofficial. Not affiliated with Thinking Machines Lab or the YASAKANI authors.
+You are responsible for how you use the outputs.

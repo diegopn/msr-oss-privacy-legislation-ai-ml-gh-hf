@@ -1,0 +1,134 @@
+---
+license: apache-2.0
+tags:
+- color
+- color-palette
+- generative-design
+- local-inference
+- oklab
+- palette-generation
+- palette-editing
+- rgb-lighting
+- set-transformer
+---
+
+# Luma-T
+
+Change one colour in a gradient and the whole palette can read differently. Luma-T suggests how the other stops could follow, offers another colour for the stop you’re working on, and helps fill gaps or repair a palette.
+
+I built Luma-T for [Neuron](https://github.com/worflor/neuron), a desktop device and RGB lighting controller. The palette core and taste head have about **663,000 parameters** between them and run locally on CPU.
+
+[Try Luma-T in your browser](https://huggingface.co/spaces/woflo/Luma-T)
+
+## Palette examples
+
+These examples show Luma-T's recommendations on hand-built palettes. Squares mark pinned stops, diamonds mark your edits, and gold rings mark stops the model would move.
+
+![Follow in three stages. The centre of a blue-to-peach gradient changes from purple to blue. Luma-T holds that edit and the pinned ends and suggests cooler colours for the two neighbouring stops.](images/follow.png)
+
+![Repair on a teal-to-gold gradient. Luma-T softens a stray purple stop and turns the olive stop next to it warmer.](images/repair.png)
+
+![Keep on a teal-to-gold gradient. After a red accent is added, Luma-T recommends leaving the whole edited palette as it is.](images/keep.png)
+
+![A rendered five-zone keyboard. Luma-T repairs a stray coral zone and adjusts the other two middle zones while keeping the two ends pinned.](images/keyboard.png)
+
+You choose which stops Luma-T can change and how far they can move. Pinned and zero-weight stops stay as they are. Luma-T offers a few edits, and you choose whether to apply one. The Python runtime supports gradients, keyboards and room layouts. Most of the evaluation is on gradients.
+
+## Architecture
+
+The **v4.6 palette core** is a four-block set transformer with **592,220 parameters**. It uses the stops, their positions and the edit history to predict seven mixture components per stop in OKLab. The mixture lets a cooler blue and a warmer violet both stay plausible for the same stop. When a stop has a colour, one component is centred on that colour.
+
+The **v7 taste head** is a **70,415-parameter ensemble**. It ranks the edits the core proposes and decides which are worth showing. It can also recommend keeping the current palette. Its manifest checks the core's weight digest.
+
+The optional **personal layer** uses eight features to adjust those scores from edits the owner takes or dismisses. That fit uses a local journal.
+
+**Python runtime revision 6** reuses identical candidate inputs and batches the dense projections. Each palette keeps its own attention context.
+
+## Load a local bundle
+
+Download the bundle with the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli) and install it with Python 3.11 or later.
+
+```sh
+hf download woflo/Luma-T --local-dir Luma-T
+cd Luma-T
+python -m pip install .
+```
+
+Luma-T reads `luma-t.json` and checks the weights when it loads.
+
+```python
+from luma_t import LumaT
+
+model = LumaT()
+request = {
+    "task": "compose",
+    "context": {
+        "edited_rgb": [
+            [0.10, 0.12, 0.30],
+            [0.26, 0.23, 0.48],
+            [0.20, 0.64, 0.22],
+            [0.71, 0.39, 0.52],
+            [0.98, 0.76, 0.48],
+        ],
+        "positions": [-1.0, -0.5, 0.0, 0.5, 1.0],
+        "scope": [False, True, True, True, False],
+        "pins": {"0": [0.10, 0.12, 0.30], "4": [0.98, 0.76, 0.48]},
+        "maximum_free_Oklab_displacement": 0.18,
+    },
+}
+
+slate = model.propose(request)
+print(slate["recommendation"])
+for option in slate["alternatives"]:
+    print(option["id"], option["label"])
+
+# After the caller selects an option:
+# updated = model.apply(request, slate, selected_option_id)
+```
+
+### Ask for an edit
+
+| What you want | Python call |
+| --- | --- |
+| Fill a stop | Put `[0, 0, 0]` in `edited_rgb` as a placeholder for the blank stop, leave it editable, then call `model.suggest(request, active=2, task="masked")`. |
+| Try another colour at the selected stop | `model.suggest(request, active=2, task="refine")` |
+| Follow the last committed edit | Set `request["task"]` to `"follow"` and put the previous palette in `request["context"]["before_rgb"]`. Call `model.propose(request)`. |
+| Repair the palette | Set `request["task"]` to `"compose"`, `"explore"`, or `"edit"`, then call `model.propose(request)`. |
+
+Use `maximum_free_Oklab_displacement` to set the edit budget in OKLab units.
+
+## Training
+
+The core learned from gradients derived from CC0 museum artwork and from authored ramps and palettes with recorded source terms. Splits kept each creator or collection together. For v4.6, I continued training v4.1 with 6,685 sources and a pool of 640,000 generated gradient and layout examples. The core practised filling missing colours and repairing altered stops before I tuned it with preference judgements.
+
+### Why model judges?
+
+I compared about 100 pairs of edits by hand. As the sessions wore on, I noticed how often I reached for familiar colours and patterns, and how hard it was to give the last comparisons the same attention as the first.
+
+I wanted Luma-T to bring a colour perspective of its own to the edit. The judge packets pair rendered gradient strips with the editing brief and the current palette's RGB values. Single-stop comparisons also give the candidate colour as RGB. Keeping the current colours is always a choice. Using model judges let me compare edits in bulk and design prompts for particular tasks and calibration cases.
+
+I chose Claude models for their colour judgement. Claude Fable supplied most of the judgements used in preference tuning and taste-head training, with contributions from Claude Opus and Sonnet. The judges reviewed the same edits separately, in opposite orders. They weren’t told which model or method produced each edit.
+
+Those judgements give Luma-T a starting point. An owner's own preferences come in through the personal layer, based on the edits they take or dismiss over time.
+
+## Evaluation
+
+| Evaluation | Result | Meaning |
+| --- | --- | --- |
+| Judge agreement | 0.756 for v7 on v4.6 features, compared with 0.742 for v6 on v4.4 features | Cross-validation against the judge ballots on 1,800 requests with matching folds. |
+| Collaboration gym | 0.70 drags saved on fix episodes and 1.53 on recolour episodes | Editing effort in episodes with simulated goals and acceptance. |
+| Revision 6 execution replay | All 192 confirmation slates preserved colours, option order and keep decisions | A paired comparison with revision 5 on seeded synthetic requests. It tests execution parity. |
+
+A fresh blind comparison of the v4.6 + v7 stack against the previous bundle is pending.
+
+## Limitations
+
+Follow can spread a colour you meant to keep as an isolated accent. In this example, Luma-T carries a cyan edit into nearby stops while holding the edited stop and pinned ends in place. This was a weaker case in held-out testing.
+
+![The input has a bright cyan accent at one stop. Luma-T's suggestion carries it into three other stops and holds the edited stop and both ends.](images/accent-spread.png)
+
+The previews show sRGB colours. How those colours look on LEDs depends on the device and the room.
+
+## Release contents
+
+The bundle includes the Python inference code, the v4.6 and v7 weights, their manifests and SHA-256 checksums. The runtime and weights are available under [Apache 2.0](LICENSE). Training credits are in [SOURCES.md](SOURCES.md). Journals and fitted preferences stay on the owner's machine.

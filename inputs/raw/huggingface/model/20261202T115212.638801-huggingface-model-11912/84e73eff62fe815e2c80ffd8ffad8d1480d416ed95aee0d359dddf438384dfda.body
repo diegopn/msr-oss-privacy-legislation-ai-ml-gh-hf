@@ -1,0 +1,83 @@
+---
+license: apache-2.0
+base_model: RadixArk/DaisyRose-27B
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+library_name: gguf
+tags:
+  - gguf
+  - llama.cpp
+  - ollama
+---
+
+# DaisyRose-27B-GGUF
+
+<img src="assets/daisyrose_logo.webp" alt="DaisyRose-27B" style="display: block;margin-left: auto;margin-right: auto;width: 60%;">
+
+<p align="center">
+  <a href="https://huggingface.co/RadixArk/DaisyRose-27B">BF16</a> |
+  <a href="https://huggingface.co/RadixArk/DaisyRose-27B-FP8">FP8</a> |
+  <a href="https://huggingface.co/RadixArk/DaisyRose-27B-NVFP4">NVFP4</a> |
+  <a href="https://huggingface.co/RadixArk/DaisyRose-27B-GGUF">GGUF</a> |
+  <a href="https://www.radixark.com/blog/daisyrose-27b">Blog</a>
+</p>
+
+This repository holds **GGUF** quantizations of [DaisyRose-27B](https://huggingface.co/RadixArk/DaisyRose-27B) for local inference with llama.cpp, Ollama and LM Studio.
+
+For server deployment, use the BF16, FP8 or NVFP4 weights with [SGLang](https://docs.sglang.io/cookbook/autoregressive/RadixArk/DaisyRose-27B). The files here are for laptops, workstations and single consumer GPUs.
+
+## Files
+
+| File | Size | Notes |
+|-|-|-|
+| `DaisyRose-27B-Q4_K_XL.gguf` | 17.7 GB | **Recommended.** |
+| `DaisyRose-27B-Q4_K_M.gguf` | 16.6 GB | Slightly smaller 4-bit mix. |
+| `DaisyRose-27B-Q3_K_XL.gguf` | 13.2 GB | Recommended for 16 GB GPUs. |
+| `DaisyRose-27B-Q2_K_XL.gguf` | 10.0 GB | Smallest. Reasons longer and hits context limits more often; use a lower reasoning effort. |
+| `DaisyRose-27B-Q5_K_M.gguf` | 19.9 GB | |
+| `DaisyRose-27B-Q6_K.gguf` | 22.1 GB | |
+| `DaisyRose-27B-Q8_0.gguf` | 29.0 GB | |
+| `mmproj-DaisyRose-27B-BF16.gguf` | 0.9 GB | Vision projector, needed for image input. |
+
+## Quick start
+
+Ollama:
+
+```bash
+ollama run hf.co/RadixArk/DaisyRose-27B-GGUF:Q4_K_XL
+```
+
+llama.cpp server (OpenAI-compatible API on port 8080, text and images):
+
+```bash
+llama-server -hf RadixArk/DaisyRose-27B-GGUF:Q4_K_XL --jinja -ngl 999 -c 65536
+```
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8080/v1", api_key="none")
+resp = client.chat.completions.create(
+    model="DaisyRose-27B",
+    messages=[{"role": "user", "content": "Write a binary search in Rust."}],
+    temperature=1.0, top_p=0.95,
+    extra_body={"top_k": 20, "min_p": 0.0},
+)
+print(resp.choices[0].message.content)
+```
+
+### Settings
+
+- Sampling: `temperature=1.0`, `top_p=0.95`, `top_k=20`, `min_p=0.0`.
+- Reasoning effort defaults to `xhigh`, which can produce tens of thousands of thinking tokens on hard problems. Give each request at least 64k of context (`-c 65536` per slot), or lower the effort with `--chat-template-kwargs '{"reasoning_effort":"medium"}'`. Disable thinking with `{"enable_thinking": false}`.
+- Tool calling works through the chat template embedded in the files (`--jinja`).
+
+## Quantization
+
+- Converted from the BF16 weights with llama.cpp (`convert_hf_to_gguf.py`), commit `4d91760`.
+- Importance matrix computed on DaisyRose-27B itself, over 512 x 2,048-token samples (general web text plus tool-calling transcripts).
+- Per-tensor precision follows the layer layouts of [Unsloth Dynamic GGUFs](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) for Qwen3.8-27B, applied with `llama-quantize --tensor-type-file`. Thanks to the Unsloth team for publishing them.
+
+## License and attribution
+
+Apache-2.0. DaisyRose-27B is post-trained by RadixArk from [Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B).

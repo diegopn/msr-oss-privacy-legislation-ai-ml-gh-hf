@@ -1,0 +1,210 @@
+---
+base_model: speakleash/Bielik-11B-v3.1-Instruct
+base_model_relation: adapter
+library_name: vllm
+tags:
+- decision-model
+- lora
+- structured-decisions
+- classification
+- custom-vllm-plugin
+language:
+- multilingual
+- pl
+- en
+- sq
+- bs
+- bg
+- hr
+- cs
+- da
+- et
+- fi
+- fr
+- el
+- es
+- is
+- lt
+- nl
+- de
+- 'no'
+- pt
+- ru
+- ro
+- sr
+- hbs
+- sv
+- sk
+- sl
+- tr
+- uk
+- hu
+- it
+- lv
+- ar
+- hy
+- az
+- be
+- ca
+- cnr
+- zh
+- cy
+- eu
+- fo
+- gd
+- gl
+- he
+- hi
+- id
+- ga
+- ja
+- ka
+- ko
+- kk
+- la
+- lb
+- mk
+- mt
+- fa
+- vi
+license: apache-2.0
+---
+# Bielik-One-11B-v3.1-r1-Adapter
+
+vLLM package of the Bielik 3.1 11B decision model: **LoRA adapter + separate decision heads**, loaded by the heads plugin on the **unchanged** base [speakleash/Bielik-11B-v3.1-Instruct](https://huggingface.co/speakleash/Bielik-11B-v3.1-Instruct). The same model as a single merged checkpoint: [Bielik-One-11B-v3.1-r1](https://huggingface.co/speakleash/Bielik-One-11B-v3.1-r1).
+
+**Small add-on to an existing deployment.** If you already serve [speakleash/Bielik-11B-v3.1-Instruct](https://huggingface.co/speakleash/Bielik-11B-v3.1-Instruct) with vLLM, this package adds only about 1.0 GB of GPU memory: the LoRA adapter and the decision heads. The base weights are shared, so one engine keeps answering ordinary chat with the unchanged base model and serves typed decisions next to it. (A merged 11B model would need its own full copy of about 21 GB.)
+
+## Base model access
+
+This package runs on the base model [speakleash/Bielik-11B-v3.1-Instruct](https://huggingface.co/speakleash/Bielik-11B-v3.1-Instruct), which is gated on Hugging Face: open the base model page, accept the conditions (access is granted automatically), then log in with `hf auth login` (or set `HF_TOKEN`) before downloading or starting the model.
+
+## Start
+
+```bash
+pip install "bielik-one[vllm] @ git+https://github.com/speakleash/bielik-one"
+pip install --no-deps "systemone-vllm-heads @ git+https://github.com/speakleash/bielik-one#subdirectory=vllm-heads-plugin"
+hf download SPKL-Internal/Bielik-One-11B-v3.1-r1-Adapter --local-dir model
+bielik-one backend model    # first terminal; downloads the pinned base if needed
+bielik-one frontend model   # second terminal
+```
+
+Typed decisions: `http://127.0.0.1:8026/v1/systemone`, model `decision`. Original base chat: `http://127.0.0.1:8026/v1/chat/completions`, model `bielik-base`; the base weights stay unchanged and are shared with the adapter on one GPU. Do not use `decision` for free-text generation. Default profile: vLLM 0.32.0, one fixed adapter, bfloat16 base weights (the precision of the reported results and of the calibration), FP32 readouts, prefix caching, eager mode, context 32768, 8 sequences, 2048 batched tokens; `--fp8` loads FP8 base weights to save GPU memory, changes some decisions near the decision boundary and is not calibrated. GPU memory in bfloat16: about 30 GB for this 11B model (weights plus the configured KV cache); `--fp8` roughly halves the weight memory.
+
+### Request example
+
+One state, all four question types:
+
+```bash
+curl -s localhost:8026/v1/systemone -H 'Content-Type: application/json' -d '{
+  "model": "decision",
+  "state": "Invoice 12/2026 for EUR 4,300 has not been paid. The payment deadline passed yesterday. The customer has paid late twice this year.",
+  "questions": {
+    "status": {
+      "type": "choice",
+      "instructions": "What is the status of the invoice?",
+      "criteria": {
+        "paid": "Paid",
+        "overdue": "Unpaid and past the deadline",
+        "not_due": "Unpaid, deadline not reached"
+      }
+    },
+    "late": {
+      "type": "noul",
+      "instructions": "Has the payment deadline passed?",
+      "criteria": {
+        "true": "Yes",
+        "false": "No"
+      }
+    },
+    "urgency": {
+      "type": "score",
+      "instructions": "How urgent is collection?",
+      "criteria": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ]
+    },
+    "actions": {
+      "type": "labels",
+      "instructions": "Which actions are appropriate now?",
+      "criteria": {
+        "reminder": "Send a payment reminder",
+        "interest": "Charge late-payment interest",
+        "cancel": "Cancel the invoice"
+      }
+    }
+  }
+}'
+```
+
+Answers, keyed by question name: `choice` gives the chosen key, `probabilities` per option and `confidence`; `noul` gives the probability of yes; `score` gives the expected level (`score`, 0-based over the listed levels), `probabilities` per level, the `legend` and `confidence`; `labels` gives an independent probability per option and the `selected` keys (probability >= 0.5). Interactive schema: `/docs`.
+
+
+## Calibration
+
+`calibration.json` holds one temperature per question type, fitted on the validation split only: choice T=2.107, binary T=1.899, score T=2.732, labels T=1.000. Categorical: `p = softmax(log p_raw / T)`; labels: `p = sigmoid(logit(p_raw) / T)` per option. Calibration does not change argmax or 0.5-threshold decisions. bielik-one applies it by default for the standard request (one option order); `--no-calibration` or `"temperature": 1` returns raw probabilities. It was fitted on bfloat16 outputs and is not fitted for `--fp8` serving.
+
+
+## Data Protection and Copyright Requests
+
+For requests concerning personal data or copyrighted content, contact [biuro@speakleash.org.pl](mailto:biuro@speakleash.org.pl). Please include the model name and details needed to identify the material concerned.
+
+## Citation
+
+If you use this model, please cite this model card and acknowledge the underlying base model:
+
+```bibtex
+@misc{wrobel2026BielikOne11Bv31r1Adapter,
+  author  = {Wróbel, Krzysztof and Ociepa, Krzysztof and Flis, Łukasz and Gwoździej, Adrian and Jezierski, Karol and Ciuciura, Igor and {SpeakLeash Team} and {Cyfronet Team}},
+  title   = {Bielik-One-11B-v3.1-r1-Adapter},
+  year    = {2026},
+  version = {r1},
+  url     = {https://huggingface.co/SPKL-Internal/Bielik-One-11B-v3.1-r1-Adapter},
+  note    = {Bielik-One decision model: model card and weights}
+}
+```
+
+### Credits
+
+* [Krzysztof Wróbel](https://www.linkedin.com/in/wrobelkrzysztof/)<sup>SpeakLeash</sup> - decision-model design, training, evaluation and inference implementation
+* [Krzysztof Ociepa](https://www.linkedin.com/in/krzysztof-ociepa-44886550/)<sup>SpeakLeash</sup> - consultations
+* Bielik-11B-v3.1-Instruct development team:
+  * [Krzysztof Ociepa](https://www.linkedin.com/in/krzysztof-ociepa-44886550/)<sup>SpeakLeash</sup> - team leadership, conceptualizing, data preparation, process optimization and oversight of training
+  * [Łukasz Flis](https://www.linkedin.com/in/lukasz-flis-0a39631/)<sup>Cyfronet AGH</sup> - coordinating and supervising the training
+  * [Adrian Gwoździej](https://www.linkedin.com/in/adrgwo/)<sup>SpeakLeash</sup> - data preparation and quality assurance
+  * [Krzysztof Wróbel](https://www.linkedin.com/in/wrobelkrzysztof/)<sup>SpeakLeash</sup> - benchmarks
+  * [Karol Jezierski](https://www.linkedin.com/in/karol-jezierski/)<sup>SpeakLeash</sup> - data deduplication and RL environment setup
+  * [Igor Ciuciura](https://www.linkedin.com/in/igor-ciuciura-1763b52a6/)<sup>SpeakLeash</sup> - data preparation
+
+We thank the entire SpeakLeash team for their commitment to the Bielik project and the collaboration between the open-science SpeakLeash project and the HPC center ACK Cyfronet AGH. We gratefully acknowledge the contributions of:
+[Sebastian Kondracki](https://www.linkedin.com/in/sebastian-kondracki/),
+[Marek Magryś](https://www.linkedin.com/in/magrys/),
+[Sonia Staniek](https://www.linkedin.com/in/sonia-staniek/),
+[Waldemar Boszko](https://www.linkedin.com/in/waldemarboszko),
+[Maria Czarkowska](https://www.linkedin.com/in/mariaczarkowska/),
+[Jacek Chwiła](https://www.linkedin.com/in/jacek-chwila/),
+[Kuba Sołtys](https://www.linkedin.com/in/qooba/),
+[Dominika Basaj](https://www.linkedin.com/in/dominika-basaj/),
+[Remigiusz Kinas](https://www.linkedin.com/in/remigiusz-kinas/),
+[Marcin Dąbrowski](https://www.linkedin.com/in/mdabrowski-ai/),
+[Anna Przybył](https://www.linkedin.com/in/annaprzybyl/),
+[Agnieszka Ratajska](https://www.linkedin.com/in/agnieszka-ratajska/),
+[Daria Bartkowiak](https://www.linkedin.com/in/daria-bartkowiak-16742b391/),
+[Witold Wydmański](https://www.linkedin.com/in/witold-wydmanski/),
+[Jan Sowa](https://www.linkedin.com/in/janpiotrsowa/),
+[Grzegorz Anioł](https://www.linkedin.com/in/grzegorz-aniol/),
+[Bartosz Bartnicki](https://www.linkedin.com/in/bartosz-bartnicki-2480151a5/), and many other wonderful researchers and enthusiasts of the AI world.
+
+## Contact Us
+
+If you have any questions or suggestions, please use the discussion tab. If you want to contact us directly, join our [Discord SpeakLeash](https://discord.gg/pv4brQMDTy).
+
+## Acknowledgements
+
+We gratefully acknowledge Polish high-performance computing infrastructure [PLGrid](https://plgrid.pl/) (HPC Center: [ACC Cyfronet AGH](https://www.cyfronet.pl/en)) for providing computer facilities and support within computational grant no. [PLG/2026/019559].
+
+This work was supported by the [Gaia AI Factory](https://gaia.plgrid.pl/) project, funded by the European Union under Grant Agreement No. 101314359 through the [EuroHPC Joint Undertaking](https://www.eurohpc-ju.europa.eu/index_en) (EuroHPC JU).

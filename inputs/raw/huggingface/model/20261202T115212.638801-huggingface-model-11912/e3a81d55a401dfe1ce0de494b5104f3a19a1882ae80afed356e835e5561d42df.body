@@ -1,0 +1,75 @@
+---
+pipeline_tag: image-text-to-text
+language: bs
+license: apache-2.0
+tags:
+- bosnian
+- image-text-to-text
+- ocr
+- bh-language-ai
+base_model: HuggingFaceTB/SmolVLM2-2.2B-Instruct
+---
+
+<p align="center"><img src="logo.jpg" alt="BH-Vision-1-2B logo" width="140"/></p>
+
+![BH-Vision banner](https://raw.githubusercontent.com/BH-Language-AI/bh-vision/main/assets/banner-bh-vision.png)
+
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
+[![Lang: bs](https://img.shields.io/badge/lang-bs-blue.svg)](https://huggingface.co/models?language=bs)
+[![Status: eksperimentalni adapter](https://img.shields.io/badge/status-eksperimentalni_adapter-yellow.svg)](https://github.com/BH-Language-AI/bh-vision)
+[![val 46.1%](https://img.shields.io/badge/val-46.1%25-blue.svg)](https://github.com/BH-Language-AI/bh-vision/blob/main/docs/TRAINING.md)
+[![held-out 23.3%](https://img.shields.io/badge/held--out-23.3%25-blue.svg)](https://huggingface.co/datasets/BH-Language-AI/bs-vision-ocr-heldout-v01)
+
+# 👁️ BH-Vision-1-2B — lagana klasa (eksperimentalni adapter v3)
+
+BH-Vision-1-2B predstavlja laganu klasu multimodalnih AI modela u okviru BH-Language-AI inicijative, namijenjenu razumijevanju slika i tekstualnog sadržaja na bosanskom jeziku. Njegova planirana primjena obuhvata OCR, čitanje i razumijevanje dokumenata, izdvajanje informacija iz tabela, analizu grafikona i odgovaranje na pitanja o vizuelnom sadržaju. Bazni model je SmolVLM2-2.2B-Instruct kompanije Hugging Face, a prilagođavanje se provodi QLoRA metodom, uz zamrznut vision encoder u prvoj razvojnoj iteraciji. Tokom eksperimentalnog razvoja, verzija v3 ostvarila je 46,1% tačnosti na razvojnom skupu od 217 primjera, u poređenju sa 37,3% kod netreniranog baznog modela. To predstavlja poboljšanje od 8,8 procentnih poena, odnosno približno 23,6% relativnog povećanja tačnosti. Međutim, na nezavisnom skupu od 73 stvarna bosanska dokumenta, model je ostvario 23,3%, naspram 21,9% baznog modela, što pokazuje da se napredak na razvojnom skupu još nije u dovoljnoj mjeri prenio na stvarne dokumente. Tokom razvoja testirano je deset različitih trening-recepata, uključujući različite kombinacije stvarnih i sintetičkih podataka, pri čemu su eksperimenti pokazali koliko je teško postići stabilno razumijevanje grafikona i dokumenata istovremeno. Verzija v3 ostaje najbolji prihvaćeni eksperimentalni rezultat, dok su ostale verzije odbačene zbog slabijih rezultata ili degradacije sposobnosti modela. BH-Vision-1-2B još nije završen niti odobren za produkcijsku upotrebu. Eksperimentalni adapter v3 je javno dostupan na ovoj kartici, ali ne kao finalni produkcijski model — za ozbiljniju upotrebu preporučujemo jače klase serije: [bh-vision-1-4b](https://huggingface.co/BH-Language-AI/bh-vision-1-4b) (90,3%/49,3%) i [bh-vision-1-8b](https://huggingface.co/BH-Language-AI/bh-vision-1-8b) (93,5%/58,6%). Cilj razvoja je dobiti mali multimodalni AI model koji se može lokalno izvršavati i koristiti za čitanje bosanskih dokumenata, obradu poslovne dokumentacije i pretvaranje vizuelnih informacija u strukturirane podatke.
+
+## Grafovi serije (mjereno, ne obećano)
+
+![v03-val](bench-val.png)
+![held-out](bench-heldout.png)
+
+## Korištenje (adapter v3, ckpt-30)
+
+```python
+from transformers import AutoModelForImageTextToText, AutoProcessor
+from peft import PeftModel
+proc = AutoProcessor.from_pretrained("BH-Language-AI/bh-vision-1-2b")
+base = AutoModelForImageTextToText.from_pretrained("HuggingFaceTB/SmolVLM2-2.2B-Instruct")
+model = PeftModel.from_pretrained(base, "BH-Language-AI/bh-vision-1-2b")
+```
+
+Zahtijeva `transformers==5.22.2`, `peft==0.21.2` (novije od 5.22 lome SmolVLM2 merge). Held-out [`bs-vision-ocr-heldout-v01`](https://huggingface.co/datasets/BH-Language-AI/bs-vision-ocr-heldout-v01) NIKAD nije korišten u treningu.
+
+## Licenca i pravila
+- Adapter: Apache-2.0. Kolekcija: [BH-Vision](https://huggingface.co/collections/BH-Language-AI/bh-vision) · shema `bh-vision-{generacija}-{velicina}`
+- Repo projekta: [BH-Language-AI/bh-vision](https://github.com/BH-Language-AI/bh-vision) · evidencija: [`docs/TRAINING.md`](https://github.com/BH-Language-AI/bh-vision/blob/main/docs/TRAINING.md)
+
+## Upotreba / Usage
+
+```python
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+mid = "BH-Language-AI/bh-vision-1-2b"
+tok = AutoTokenizer.from_pretrained(mid)
+model = AutoModelForCausalLM.from_pretrained(mid, device_map="auto", torch_dtype="auto")
+
+msgs = [{"role": "user", "content": "Provjeri zalihu artikla XHD211 i reci cijenu."}]
+prompt = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+out = model.generate(**tok(prompt, return_tensors="pt").to(model.device), max_new_tokens=256)
+print(tok.decode(out[0][len(tok(prompt)['input_ids']):], skip_special_tokens=True))
+```
+
+## Povezani modeli / Related models
+
+## Evaluation and citation
+
+The GUI-grounding benchmark behind our computer-use line is published with per-item predictions and a scorer:
+`cua` — ScreenSpot-Pro **1,355/1,581 = 85.71 %**, DOI [10.5281/zenodo.24732632](https://doi.org/10.5281/zenodo.24732632)
+(repository: https://github.com/gamai-io/cua).
+
+Signed-action evidence for agents: `gama-mandate` 1.0.58, DOI
+[10.5281/zenodo.24732646](https://doi.org/10.5281/zenodo.24732646).
+
+Every benchmark number we publish carries a command, a file or the word *card-reported*; numbers we could not
+reproduce are listed as withdrawn in `cua/CLAIMS.md`.

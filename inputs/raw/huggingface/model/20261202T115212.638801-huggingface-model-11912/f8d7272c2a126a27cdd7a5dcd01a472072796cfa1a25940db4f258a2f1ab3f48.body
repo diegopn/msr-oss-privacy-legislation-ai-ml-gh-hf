@@ -1,0 +1,95 @@
+---
+license: apache-2.0
+base_model: higurashi-ai/Haru-4B
+base_model_relation: quantized
+pipeline_tag: audio-to-audio
+datasets:
+  - shenyunhang/AISHELL-4
+language:
+  - zh
+tags:
+  - full-duplex
+  - speech-to-speech
+  - vllm-omni
+  - gptq
+  - w4a16
+  - compressed-tensors
+---
+
+# Haru-4B MLP GPTQ W4A16 (G32)
+
+**Full-duplex Haru with 3.02 GiB less peak VRAM.** Haru keeps listening while it speaks. We measured the saving against BF16 on one RTX 6000 Ada with a single active vLLM-Omni call. This build is for voice agents and robots that need GPU headroom for other models.
+
+> **7.28 GB** of weights · **7.5 Hz** duplex audio · **GPTQ W4A16** with Marlin in the Ada pilot
+
+Try both sides of the audio stream in your browser. [Haru Live GPTQ on ZeroGPU](https://huggingface.co/spaces/Twu31/haru-gptq-zerogpu-lab)
+
+## Why this build
+
+We quantized the 96 backbone MLP projections with symmetric GPTQ W4A16, group size 32, and exported packed INT4 in `compressed-tensors` format. We verified all 926 other tensors against the BF16 checkpoint byte for byte, including the audio projections, MeanFlow head, VibeVoice codec, attention, Gated DeltaNet and tied text embedding. [Base checkpoint revision](https://huggingface.co/higurashi-ai/Haru-4B/tree/8d6e83bcd3701a76fc27a764965665da1df7da78)
+
+Calibration ran through eight duplex sessions. BF16 Haru heard Mandarin meeting speech and generated its own audio during the replay. We collected **3,474 live MLP input positions** after prompt and voice-reference prefill, covering about 7.1 minutes of input including gaps. GPTQ used 5% damping. [AISHELL-4, CC BY-SA 4.0](https://www.openslr.org/111/)
+
+## Quick start
+
+Use an isolated CUDA environment with `hf` and `git`. The Ada pilot used vLLM 0.33.0 and the native vLLM-Omni integration with the included patch, which sets the vendored codec window kernel to two Triton pipeline stages. [Native Haru integration](https://github.com/vllm-project/vllm-omni/pull/10301) · [Ada patch](haru-ada.patch) · [Haru deployment profile](haru.yaml)
+
+```bash
+hf download Twu31/Haru-4B-MLP-GPTQ-W4A16-G32-Lab --local-dir ./haru-gptq
+git clone https://github.com/vllm-project/vllm-omni.git
+git -C vllm-omni checkout 8f6c00733081d9bbfb50810621de048da3fc540d
+git -C vllm-omni apply "$PWD/haru-gptq/haru-ada.patch"
+VLLM_OMNI_TARGET_DEVICE=cuda python -m pip install "vllm==0.33.0" ./vllm-omni "websockets>=14"
+vllm serve ./haru-gptq --omni --deploy-config ./haru-gptq/haru.yaml
+```
+
+Connect a duplex client to `/v1/realtime?duplex=1`. Configure the session with `session.update`, then send base64-encoded 24 kHz mono PCM float32 LE in 3,200-sample frames with `input_audio_buffer.append`. Send silence as the first frame. The server returns PCM16 audio and transcript deltas. [Haru duplex client protocol](https://github.com/vllm-project/vllm-omni/blob/8f6c00733081d9bbfb50810621de048da3fc540d/recipes/higurashi-ai/Haru-4B-H200.md#supported-model-contract)
+
+## vLLM-Omni 0.34.0 migration
+
+For vLLM 0.34.0, we tested an Omni commit containing the Haru Model Runner V2 duplex fix, which merged after the Omni 0.34.0 release. Start in a fresh Python 3.12 environment with `uv` and the checkpoint downloaded to `./haru-gptq` as above. [Omni 0.34.0 release](https://github.com/vllm-project/vllm-omni/releases/tag/v0.34.0) · [Haru MRv2 fix](https://github.com/vllm-project/vllm-omni/pull/11069)
+
+```bash
+git clone https://github.com/vllm-project/vllm-omni.git vllm-omni-034
+git -C vllm-omni-034 checkout --detach be17481fe141537d30dfe4318e6921a7ff7347f7
+git -C vllm-omni-034 apply "$PWD/haru-gptq/haru-ada.patch"
+SETUPTOOLS_SCM_PRETEND_VERSION=0.34.0 VLLM_OMNI_TARGET_DEVICE=cuda \
+  uv pip install "vllm==0.34.0" ./vllm-omni-034 "websockets>=14" --torch-backend=cu130
+vllm serve ./haru-gptq --omni --deploy-config ./haru-gptq/haru.yaml
+```
+
+The included `haru.yaml` reserves 512 MiB of KV for one session and uses synchronous scheduling. The upstream Haru profile disables token-ID prefix reuse because audio embeddings vary between sessions. Both BF16 and GPTQ passed the eight-frame startup warm-up, returned 1,122 audio frames across six recorded Mandarin calls, and acknowledged all six closes. The GPTQ run used Marlin for the packed linear layers. [Upstream Haru deployment profile](https://github.com/vllm-project/vllm-omni/blob/v0.34.0/vllm_omni/deploy/haru.yaml)
+
+| Metric on RTX 6000 Ada | BF16 | GPTQ |
+| --- | ---: | ---: |
+| Sampled peak device-memory increase | 12,910 MiB | 9,820 MiB |
+| Median first audio frame RTT | 52.89 ms | 50.46 ms |
+| Median per-call p95 frame RTT | 19.83 ms | 16.74 ms |
+| Valid interruption triggers | 2/3 | 2/3 |
+
+These are loopback frame timings. Interruption and turn-taking results remain limited to the two recordings and three seeds.
+
+## Native vLLM-Omni pilot
+
+Both checkpoints ran on one RTX 6000 Ada with a single session and a 512 MiB KV cache. We replayed two recorded Mandarin scenarios in real time with three seeds each.
+
+| Metric | BF16 | GPTQ W4A16 |
+| --- | ---: | ---: |
+| Weight payload | 10.54 GB | 7.28 GB |
+| Sampled peak device-memory increase | 12.57 GiB | 9.56 GiB |
+| Median per-call p95, loopback audio-frame exchange | 20.11 ms | 16.76 ms |
+| Median time from user speech end to model audio | 533 ms | 933 ms |
+| Interruption trials with a valid speaking trigger | 2/3 | 3/3 |
+| Median time to acoustic pause, valid trials | 267 ms | 267 ms |
+
+Device memory was sampled with `nvidia-smi` every 0.4 seconds and reported above the idle baseline. Loopback timing measures a send-to-output exchange, excluding the first frame of each call. GPTQ added 400 ms to the median time from the end of user speech to model audio in this pilot. Acoustic timings use a two-frame energy threshold on a 133 ms grid. A zero can include model audio already playing at the boundary. Physical 12 GB GPU tests and broader Mandarin turn-taking evaluation are pending. An earlier BF16 run on vLLM 0.34 stopped during duplex warm-up before the MRv2 fix described above.
+
+## ZeroGPU demo
+
+The browser demo uses Haru's PyTorch duplex session and a Triton kernel that reads the same packed INT4 projections. A Chromium test with a simulated microphone verified concurrent audio input and output. On the ZeroGPU Blackwell partition, per-call p95 was 73–74 ms for model compute and 400–453 ms for the client audio-frame round trip on our test connection.
+
+On two matched Mandarin interruption tests, the first pause came at **933 and 667 ms** with speech input and **800 and 667 ms** with silence. These tests verified overlapping speech. Faster yielding to interruptions remains unverified.
+
+On 64 live BF16 activation positions from one held-out Mandarin call, the pooled relative L2 error was **5.11%** for GPTQ and **13.99%** for round-to-nearest using the same group size and scales. The audit sampled the middle 128 output channels of each of the 96 MLP projections.
+
+This checkpoint modifies Haru-4B by quantizing its MLP weights and updating its model configuration to describe the packed format. The checkpoint is distributed under Apache 2.0. [Haru-4B by higurashi-ai](https://huggingface.co/higurashi-ai/Haru-4B) · [LICENSE](LICENSE)

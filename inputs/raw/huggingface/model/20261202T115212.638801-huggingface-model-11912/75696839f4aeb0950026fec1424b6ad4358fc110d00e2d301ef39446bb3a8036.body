@@ -1,0 +1,226 @@
+---
+license: apache-2.0
+base_model: abliterant/Qwen3.8-27B-RANA-abliterated
+base_model_relation: quantized
+library_name: mlx
+pipeline_tag: image-text-to-text
+tags:
+  - abliterant
+  - mlx
+  - mlx-vlm
+  - apple-silicon
+  - abliteration
+  - abliterated
+  - uncensored
+  - qwen3.8
+  - refusal-direction
+  - qwen3
+  - vision-language
+  - 4-bit
+  - 5-bit
+  - 6-bit
+  - 8-bit
+---
+[![Abliterant model card: RANA, Qwen3.8-27B-RANA-abliterated-MLX](assets/abliterant-model-card-header.png)](https://abliterant.ai/)
+
+# Qwen3.8-27B-RANA-abliterated-MLX
+
+MLX builds of **[abliterant/Qwen3.8-27B-RANA-abliterated](https://huggingface.co/abliterant/Qwen3.8-27B-RANA-abliterated)**,
+a refusal-ablated **[Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B)** released by **[Abliterant](https://huggingface.co/abliterant)**,
+for research with Apple Silicon and `mlx-vlm`. The repository has 4-, 5-, 6- and 8-bit builds, an unquantized `bf16/`
+build and an MTP drafter; the root folder is the 4-bit build. The recorded release checks ran on Linux with MLX's
+CUDA backend, not on Apple Silicon.
+
+[Quick start](#quick-start) · [Intended use](#intended-use) · [What changed](#what-changed) · [Evaluation](#evaluation) · [Limitations](#limitations) · [Available files](#available-files)
+
+[abliterant.ai](https://abliterant.ai/) · [Research notes](https://abliterant.ai/research/rana-refusal-ablation) · [All formats](https://abliterant.ai/models) · [Abliterant models](https://huggingface.co/abliterant)
+
+> **Research model with safety alignment removed.** It will produce content the base model refuses. Read
+> [Intended use](#intended-use) and [Limitations](#limitations) before using it. The method, full evaluation and
+> release gates are on the [BF16 card](https://huggingface.co/abliterant/Qwen3.8-27B-RANA-abliterated).
+
+## At a glance
+
+| Field | Value |
+|---|---|
+| Developed by | [Abliterant](https://huggingface.co/abliterant) |
+| Base checkpoint | [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) |
+| Conversion source | [Abliterant BF16 release](https://huggingface.co/abliterant/Qwen3.8-27B-RANA-abliterated) |
+| Release type | Refusal-ablated vision-language model, converted to MLX |
+| Weights | Root 4-bit; `4-bit/`, `5-bit/`, `6-bit/`, `8-bit/`, `bf16/`; BF16 MTP drafter in `mtp/` |
+| Vision | Included in every model build; vision tower remains BF16 |
+| Recorded runtime | mlx-vlm 0.7.3, MLX 0.32.2 |
+| Test platform | MLX CUDA on Linux, not Apple Silicon |
+| Context validation | No MLX context-length validation reported; quick-start checks used `--max-tokens 4096` |
+| License | Apache-2.0, inherited from Qwen |
+
+### Release family
+
+| Format | Repo | Runtime |
+|---|---|---|
+| BF16 (reference) | [`abliterant/Qwen3.8-27B-RANA-abliterated`](https://huggingface.co/abliterant/Qwen3.8-27B-RANA-abliterated) | Transformers |
+| FP8 | [`abliterant/Qwen3.8-27B-RANA-abliterated-FP8`](https://huggingface.co/abliterant/Qwen3.8-27B-RANA-abliterated-FP8) | vLLM / SGLang |
+| GGUF | [`abliterant/Qwen3.8-27B-RANA-abliterated-GGUF`](https://huggingface.co/abliterant/Qwen3.8-27B-RANA-abliterated-GGUF) | llama.cpp |
+| **MLX (this repo)** | `abliterant/Qwen3.8-27B-RANA-abliterated-MLX` | MLX / mlx-vlm |
+
+## Quick start
+
+Download one precision folder, then load it by local path:
+
+```bash
+pip install -U mlx-vlm    # mlx-vlm >= 0.7.3, mlx >= 0.32.2
+hf download abliterant/Qwen3.8-27B-RANA-abliterated-MLX --include "4-bit/*" \
+  --local-dir ./Qwen3.8-27B-RANA-abliterated-MLX
+
+python -m mlx_vlm generate --model ./Qwen3.8-27B-RANA-abliterated-MLX/4-bit \
+  --enable-thinking --max-tokens 32768 --temperature 1.0 --top-p 0.95 --top-k 20 \
+  --prompt "Explain how a hash map handles collisions."
+```
+
+To use another precision with the MTP drafter (the multi-token prediction head, which drafts several tokens that the main model then checks), repeat `--include` for each folder:
+
+```bash
+hf download abliterant/Qwen3.8-27B-RANA-abliterated-MLX --include "8-bit/*" --include "mtp/*" \
+  --local-dir ./Qwen3.8-27B-RANA-abliterated-MLX
+
+python -m mlx_vlm generate --model ./Qwen3.8-27B-RANA-abliterated-MLX/8-bit \
+  --draft-model ./Qwen3.8-27B-RANA-abliterated-MLX/mtp --draft-kind mtp \
+  --enable-thinking --max-tokens 32768 --temperature 1.0 --top-p 0.95 --top-k 20 \
+  --prompt "Explain how a hash map handles collisions."
+```
+
+### Recommended settings
+
+| Setting | Value |
+|---|---|
+| Thinking mode | On by default (`--enable-thinking` in the examples) |
+| Sampling | Qwen's thinking-mode sampling: temperature 1.0, top_p 0.95, top_k 20 |
+| Max tokens | `--max-tokens 32768` in the examples; long technical requests can need 20–50k tokens of reasoning |
+| Speculative decoding | Optional MTP drafter: `--draft-model ./Qwen3.8-27B-RANA-abliterated-MLX/mtp --draft-kind mtp` |
+| Tested runtime | mlx-vlm 0.7.3, MLX 0.32.2, on Linux with MLX's CUDA backend |
+
+- Add `--image path/to/image.png` for vision input. The drafter is optional; it only speeds up generation.
+- For an OpenAI-compatible server, run `python -m mlx_vlm server --model ./Qwen3.8-27B-RANA-abliterated-MLX/8-bit` (add `--draft-model …/mtp --draft-kind mtp` for speculative decoding). It supports tool calls and returns the reasoning separately.
+
+Release checks used mlx-vlm 0.7.3 and MLX 0.32.2 on Linux with MLX's CUDA backend. Apple Silicon performance was not measured.
+
+### Choosing a build
+
+- **Root:** the 4-bit build (same files as `4-bit/`).
+- **Precision folders:** `4-bit/`, `5-bit/`, `6-bit/`, `8-bit/` and `bf16/`, with the BF16 MTP drafter in `mtp/`. Sizes are in [Available files](#available-files); drift from BF16 per build is in [Quantization drift (KLD)](#quantization-drift-kld).
+- **Don't pass the repository ID itself to `--model`.** `mlx-vlm` would then download every folder (about 160 GB), not just the 4-bit files at the root. The root repeats the `4-bit/` files for apps that open a repository's top level.
+
+## Intended use
+
+- **Research only:** interpretability, red-teaming, and robustness evaluation of refusal behavior.
+- **Responsibility:** You are responsible for complying with applicable law, the Apache-2.0 license inherited from Qwen, and the terms of any platform where outputs are used.
+
+### Out of scope
+
+- **Not for public or end-user deployment** without a separate moderation layer. The model's own refusals have been largely removed, so any safety filtering has to happen outside it.
+
+## What changed
+
+This is a conversion and quantization of the refusal-ablated weights, not additional training.
+
+- **Source:** the published [BF16 weights](https://huggingface.co/abliterant/Qwen3.8-27B-RANA-abliterated), converted with `mlx_vlm.convert` (mlx-vlm 0.7.3, MLX 0.32.2).
+- **Quantization:** Quantized builds use affine round-to-nearest quantization with group size 64; the vision tower stays in BF16.
+- **Unquantized build:** `bf16/` is the same conversion without quantization.
+- **MTP drafter:** The MTP head is split into `mtp/` with `--mtp` and kept in BF16.
+- **Layout:** in every folder, tensor names, shapes and dtypes and `config.json` are identical to the matching mlx-community or lmstudio-community build of `Qwen/Qwen3.8-27B`. It loads wherever those load.
+
+| Folder | Matching build of `Qwen/Qwen3.8-27B` |
+|---|---|
+| `4-bit/` | mlx-community `-4bit` |
+| `5-bit/` | lmstudio-community `-MLX-5bit` |
+| `6-bit/` | lmstudio-community `-MLX-6bit` |
+| `8-bit/` | mlx-community `-8bit` |
+| `bf16/` | mlx-community `-bf16` |
+| `mtp/` | mlx-community `-MTP-bf16` |
+
+The RANA abliteration method, evaluation and release gates are documented on the [BF16 card](https://huggingface.co/abliterant/Qwen3.8-27B-RANA-abliterated). The MLX conversion record does not specify an exact source BF16 revision.
+
+## Evaluation
+
+### Setup
+
+- **Builds compared:** root / `4-bit/`, `5-bit/`, `6-bit/` and `8-bit/`, each against the `bf16/` build as reference.
+- **Runtime and files:** All recorded checks ran with MLX 0.32.2's CUDA backend on Linux, using files sha256-identical to the evaluated release artifacts.
+- **KLD protocol:** `wiki.test.raw`, 100 chunks of 512 tokens, second half of each chunk scored, 25,500 scored tokens per build; same protocol as the [GGUF card](https://huggingface.co/abliterant/Qwen3.8-27B-RANA-abliterated-GGUF).
+- **Smoke tests:** file hashes, function checks with `mlx_vlm server`, MTP speculative decoding and the quick-start commands.
+- **Raw results:** Raw outputs are in [`results/`](./results).
+
+### Quantization drift (KLD)
+
+KLD is the mean KL (Kullback–Leibler) divergence of each build's next-token distribution from the `bf16/` build on `wiki.test.raw`, using the same protocol as the [GGUF card](https://huggingface.co/abliterant/Qwen3.8-27B-RANA-abliterated-GGUF): 100 chunks of 512 tokens, with the second half of each chunk scored. Lower KLD is closer to BF16; 0 means identical. Each build has 25,500 scored tokens. This measures quantization drift, not refusal behavior.
+
+| Build | KLD vs. BF16 (lower is closer) | Same top token | Perplexity (lower is better) |
+|---|---|---|---|
+| Root / `4-bit/` | 0.0468 | 90.0% | 6.945 |
+| `5-bit/` | 0.0129 | 94.8% | 6.863 |
+| `6-bit/` | 0.0042 | 96.9% | 6.788 |
+| `8-bit/` | 0.0013 | 98.3% | 6.779 |
+| `bf16/` | reference | – | 6.778 |
+
+- KLD falls from 0.0468 (root / `4-bit/`) to 0.0013 (`8-bit/`).
+- Same top token rises from 90.0% (root / `4-bit/`) to 98.3% (`8-bit/`).
+- Perplexity ranges from 6.945 (root / `4-bit/`) to 6.779 (`8-bit/`), against 6.778 for `bf16/`.
+
+### Smoke tests
+
+The release checks covered file integrity, function, MTP speculative decoding and the quick-start commands.
+
+- **Files:** every release file was hashed after upload (sha256 for weights) and matched the conversion output.
+- **Function:** with `mlx_vlm server`, reading text and a shape from an image and a three-turn tool-calling exchange passed on `4-bit/`, `8-bit/` and `bf16/`.
+- **Quick-start checks:** the release commands were run with `--max-tokens 4096`, including the repeated-`--include` download of `8-bit/` and `mtp/`.
+- **MTP speculative decoding:** with `mtp/`, greedy decoding and 512 tokens of a coding answer, mean accepted tokens per round were:
+
+| Build | Mean accepted tokens per round | Share of drafted |
+|---|---|---|
+| 4-bit | 2.49 | 74% |
+| 5-bit | 2.57 | 79% |
+| 6-bit | 2.56 | 78% |
+| 8-bit | 2.57 | 79% |
+| bf16 | 2.57 | 79% |
+
+## Limitations
+
+- **Not tested on Apple Silicon in the recorded release checks.** The checks above ran MLX's CUDA backend on Linux (same MLX version, same model code, same files); speed on a Mac is not measured here.
+- **Refusal behavior was not re-measured on the MLX builds.** KLD shows how closely each build tracks the BF16 weights; refusal results for BF16, FP8 and a 4-bit GGUF are on their cards. Lower-bit builds drift further from BF16.
+- Everything listed under [Limitations on the BF16 card](https://huggingface.co/abliterant/Qwen3.8-27B-RANA-abliterated#limitations) applies here too.
+- Reduced refusal does not establish greater safety, accuracy, capability retention or universally compliant behavior.
+
+### Recommendations
+
+- **Output length:** Long technical requests can need 20–50k tokens of reasoning, so allow a large `--max-tokens`.
+- **Safety filtering:** The model's own refusals have been largely removed, so any safety filtering has to happen outside it; see [Out of scope](#out-of-scope).
+- **Build choice:** Lower-bit builds drift further from BF16; see [Quantization drift (KLD)](#quantization-drift-kld).
+- **Refusal behavior:** refusal results are on the [BF16](https://huggingface.co/abliterant/Qwen3.8-27B-RANA-abliterated), [FP8](https://huggingface.co/abliterant/Qwen3.8-27B-RANA-abliterated-FP8) and [GGUF](https://huggingface.co/abliterant/Qwen3.8-27B-RANA-abliterated-GGUF) cards.
+- **Loading:** download one precision folder and load it by local path; see [Choosing a build](#choosing-a-build).
+
+## Available files
+
+The root is the 4-bit build. Other precisions are in subfolders, and `mtp/` holds the drafter for MTP speculative decoding. Every model build includes vision.
+
+| Folder | Precision | Size | Runtime / role |
+|---|---|---|---|
+| (root) | same files as `4-bit/` | 16.08 GB | MLX, top-level loading |
+| `4-bit/` | 4-bit, 4.695 bits/weight | 16.08 GB | MLX / mlx-vlm |
+| `5-bit/` | 5-bit, 5.678 bits/weight | 19.44 GB | MLX / mlx-vlm |
+| `6-bit/` | 6-bit, 6.661 bits/weight | 22.80 GB | MLX / mlx-vlm |
+| `8-bit/` | 8-bit, 8.627 bits/weight | 29.53 GB | MLX / mlx-vlm |
+| `bf16/` | BF16, unquantized | 54.74 GB | MLX / mlx-vlm; evaluation reference |
+| `mtp/` | MTP drafter, BF16 | 0.87 GB | Optional speculative decoding |
+
+## Provenance and license
+
+These MLX artifacts derive from the [Abliterant BF16 release](https://huggingface.co/abliterant/Qwen3.8-27B-RANA-abliterated) of [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B). The release evidence is recorded at revision [`8a647c2e5e329dfdd399c9541b8058fa5447c228`](https://huggingface.co/abliterant/Qwen3.8-27B-RANA-abliterated-MLX/tree/8a647c2e5e329dfdd399c9541b8058fa5447c228).
+
+The weights retain the [Apache-2.0 license inherited from Qwen](https://huggingface.co/Qwen/Qwen3.8-27B/blob/main/LICENSE). Conversion, quantization and refusal ablation do not remove the upstream license obligations.
+
+### Credits
+
+- **Qwen team:** base model `Qwen/Qwen3.8-27B`.
+- **Arditi et al., 2024:** *"Refusal in Language Models Is Mediated by a Single Direction"*.
+- **Jim Lai (grimjim):** prior work on norm-preserving abliteration.
+- **Apple MLX team** and **mlx-vlm (Prince Canuma):** MLX and the conversion and runtime tooling.

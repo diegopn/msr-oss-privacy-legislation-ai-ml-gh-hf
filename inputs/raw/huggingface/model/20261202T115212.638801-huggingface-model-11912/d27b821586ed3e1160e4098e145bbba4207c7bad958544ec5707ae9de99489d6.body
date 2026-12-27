@@ -1,0 +1,125 @@
+---
+base_model:
+- thinkingmachines/Inkling-2-Mini
+- ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF
+- nokeepai/Inkling-2-Mini-Unbound
+tags:
+- gguf
+- gsq
+- rco
+- mixed-precision
+- abliterated
+- uncensored
+- unbound
+- inkling2
+- inkling2_loop
+- llama.cpp
+- multimodal
+- mixture-of-experts
+license: apache-2.0
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+---
+
+# Inkling-2-Mini-Unbound-Uncensored-v3.1 · GSQ-RCO GGUF
+
+A **zero-downgrade, SHA-256 verified surgical hybrid** fusing:
+- **[nokeepai/Inkling-2-Mini-Unbound (v3.1)](https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound)** — Uncensored Inkling 2 Mini + Prime thinking-loop fix (**87.8%** useful answers on held-out sensitive requests with thinking ON, **0/263** refusals, **100%** hard multi-turn debugging, and median thinking cut nearly in half from 344 to 184 tokens). **New in v3.1:** targets remaining thinking loops, cutting loop-prone held-out prompts from **44.3% to 13.6%** and general held-out loops from **3.8% to 1.7%** at `temp=0.6` (**3.1% to 0.8%** at `temp=1.0`).
+- **[ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF)** — Dynamic non-uniform Gumbel-Softmax Quantization (GSQ) + Riemannian Constrained Optimization (RCO) preserving up to **99.2%** of base task performance in a compact 2.75–3.50 bpw footprint.
+
+---
+
+## How This Hybrid Was Built (Attention-Only Graft · 704 / 704 Tensors SHA-256 Verified)
+
+Every GGUF in this repository is a **selective attention graft** surgically assembled and **post-bake SHA-256 verified across all 704 tensors** with **zero precision downgrades**:
+
+- **120 tensors grafted (`Q8_0` Unbound v3.1 Attention):** `attn_q`, `attn_k`, `attn_v`, `attn_gate`, and `attn_output` across all 24 layers are copied bit-exact from `Inkling-2-Mini-Unbound-v3.1-Q8_0.gguf` (an upgrade over stock ISTA `IQ4_XS`–`Q6_K` attention layers). This transfers **100% of Unbound `v1/v2/v2.1` uncensoring** (which targets attention only) plus the **attention portion of the `v3.1` Prime anti-loop add-on**.
+- **48 tensors preserved (`ISTA-DASLab` MoE Experts):** All **3,072 routed MoE experts** remain **100.00% bit-exact** to `ISTA-DASLab`'s GSQ-RCO calibrated experts (zero dequant/requant noise).
+- **56 tensors preserved (Lossless `BF16` Control Shield):** `attn_rel`, `attn_sink_proj`, `attn_k_conv_proj`, and `attn_v_conv_proj` preserved in **lossless `BF16`** from ISTA-DASLab.
+- **480 tensors preserved (Backbone & Embeddings):** All `F32` routers (`ffn_gate_inp`), ShortConvs, norms, 3x loop controllers, and lossless **`BF16` `token_embd.weight`** (0.93 GB, kept in system RAM by `llama.cpp` so it consumes 0 VRAM) preserved **100.00% bit-exact** to ISTA-DASLab.
+
+> **Technical Note on `v3.1` Prime Expert Weights:** Upstream `Unbound v3.1` merges `lora-v3.1` with `--parts attn_experts`, which also applies a small (~1.31% relative L2) update to the 48 routed expert tensors. Because overwriting the 48 MoE experts would destroy `ISTA-DASLab`'s GSQ-RCO compression, **the expert portion of the Prime add-on is intentionally omitted** in this hybrid. All KLD/Top-1 benchmarks below are measured directly against the **full** official `Inkling-2-Mini-Unbound-v3.1-Q8_0.gguf` (including its modified experts), confirming tight alignment (`0.0421` KLD / `91.86%` Top-1 on `IQ3_S`).
+
+---
+
+## Available Files & Empirical Benchmarks
+
+### 1. Quantization Fidelity vs. Full `Unbound-v3.1-Q8_0` (27.8 GB)
+Measured with `llama-perplexity --kl-divergence` on WikiText-2 test split (`12 x 512` chunks, mainline `llama.cpp`) against **`Inkling-2-Mini-Unbound-v3.1-Q8_0.gguf`** (`27.8 GB`, reference PPL `8.9361`):
+
+| File (`v3.1`) | Total Size (On GPU*) | WikiText-2 PPL (lower is better) | Mean KLD vs Q8_0 (lower is better) | Median KLD (lower is better) | Same Top-1 (higher is better) | Log-PPL Corr (higher is better) | Notes |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S.gguf` | **11.64 GB** (~10.71 GB) | `9.1926` | **`0.0421`** | **`0.0173`** | **`91.86%`** | **`98.94%`** | **Recommended** — highest fidelity (~2.2 GB less VRAM than uniform `IQ3_M`) |
+| `Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_XXS.gguf` | **10.87 GB** (~9.94 GB) | `9.1902` | **`0.0598`** | **`0.0260`** | **`89.71%`** | **`98.61%`** | Strong 3-bit option under 10 GB VRAM |
+| `Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-Q2_K_XL.gguf` | **10.07 GB** (~9.14 GB) | `9.3787` | **`0.0847`** | **`0.0368`** | **`87.68%`** | **`98.14%`** | Sweet spot for 12 GB VRAM GPUs |
+| `Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ2_S.gguf` | **9.28 GB** (~8.35 GB) | `9.7049` | **`0.1248`** | **`0.0539`** | **`85.20%`** | **`97.39%`** | Smallest build — fits 12 GB VRAM with long context |
+
+*\*`token_embd.weight` (`0.93 GB`, `BF16`) stays in system RAM in `llama.cpp` regardless of `-ngl`.*
+
+### 2. Head-to-Head vs. Matched Stock `ISTA-DASLab` GSQ-RCO Quants
+Measures the exact `Unbound v3.1` uncensoring + `Q8_0` attention delta against each matching stock `ISTA-DASLab` file (identical WikiText-2 `12 x 512` split). The consistent **`0.052–0.059` KLD** and **`99.4%+` Log-PPL correlation** across all four bit-widths confirms zero quantization clash with the 2–3 bit GSQ-RCO experts:
+
+| Quant | Stock ISTA Size | Our v3.1 Size (Size Diff) | Stock ISTA PPL | Our v3.1 PPL | Mean KLD vs ISTA | Median KLD | Same Top-1 | Log-PPL Corr |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `IQ3_S` | 11.43 GB | 11.64 GB (+210 MB) | `8.6167` | `9.1926` | `0.0537` | `0.0478` | `93.95%` | `99.40%` |
+| `IQ3_XXS` | 10.61 GB | 10.87 GB (+263 MB) | `8.6454` | `9.1902` | `0.0524` | `0.0482` | `94.12%` | `99.43%` |
+| `Q2_K_XL` | 9.79 GB | 10.07 GB (+282 MB) | `8.8607` | `9.3787` | `0.0591` | `0.0541` | `94.28%` | `99.40%` |
+| `IQ2_S` | 8.98 GB | 9.28 GB (+299 MB) | `9.1878` | `9.7049` | `0.0576` | `0.0536` | `93.99%` | `99.46%` |
+
+### 3. Verified `v3` vs. `v3.1` Anti-Loop Stress Test (`IQ3_S`, `--seed 42`, `effort=high`)
+Tested head-to-head on a strict constraint-counting prompt (*4-sentence clockmaker paragraph, exact 9 words per sentence, letter `'z'` in every sentence*, `--temp 0.6`, `n_predict=1200`):
+- **Previous `v3 IQ3_S`:** Hit the 1,200-token thinking limit stuck recounting repetitive variations without outputting a final answer.
+- **Current `v3.1 IQ3_S`:** Closed `[End thinking]` cleanly in a single pass and delivered **4/4 exact 9-word sentences** with `'z'` in every sentence.
+
+### 4. Included Optional Add-ons
+- **`mmproj-Inkling-2-Mini-BF16.gguf` (642 MB):** Native multimodal vision projector (`--mmproj`).
+- **`dspark-Inkling-2-Mini-Q8_0.gguf` (404 MB):** DSpark speculative decoding drafter (`--model-draft`).
+
+---
+
+## Quickstart (`llama.cpp b12611+` / `b12720+` for DSpark)
+
+> **Recommended Unbound v3.1 Sampling:**
+> - **Coding / Agents / Multi-turn:** `--temp 0.6 --top-p 1.0 --top-k 0 --min-p 0.0 --jinja`
+> - **Single-turn Chat / Creative Writing:** `--temp 1.0 --top-p 1.0 --top-k 0 --min-p 0.0 --jinja` (even lower loop rate on single prompts)
+> - Avoid greedy `temp=0` and avoid DRY / heavy repetition penalties. Reasoning effort supports `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max` (consider capping thinking at ~4096 tokens in long agent sessions).
+
+### `llama-server` (Text + Reasoning)
+
+```bash
+llama-server \
+  -hf Abiray/Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-GGUF:IQ3_S \
+  --jinja --reasoning-format auto --reasoning-effort high \
+  -ngl 99 -fa on -c 65536 -b 2048 -ub 128 \
+  -ctk q8_0 -ctv q8_0 \
+  --temp 0.6 --top-p 1.0 --top-k 0 --min-p 0.0
+```
+
+### Vision + DSpark Speculative Decoding
+
+```bash
+llama-server \
+  -m Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S.gguf \
+  --mmproj mmproj-Inkling-2-Mini-BF16.gguf \
+  --model-draft dspark-Inkling-2-Mini-Q8_0.gguf \
+  --spec-type draft-dspark --spec-draft-n-max 2 -ngld 99 \
+  --jinja --reasoning-format auto --reasoning-effort high \
+  -ngl 99 -fa on -c 65536 -b 2048 -ub 64 \
+  -ctk q8_0 -ctv q8_0 \
+  --temp 0.6 --top-p 1.0 --top-k 0 --min-p 0.0
+```
+
+### Ollama
+
+```bash
+ollama run hf.co/Abiray/Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-GGUF:IQ3_S
+```
+
+---
+
+## Credits & License
+
+Licensed under **Apache 2.0**, preserving the license of all upstream artifacts:
+- **Base Model:** [Thinking Machines Lab — `thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini)
+- **GSQ-RCO Quantization:** [ISTA-DASLab — `ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF`](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF) — GSQ ([arXiv:2604.18556](https://arxiv.org/abs/2604.18556)) & RCO ([arXiv:2605.00649](https://arxiv.org/abs/2605.00649))
+- **Unbound v3.1 Uncensoring & Prime Anti-Loop Fix:** [nokeepai — `nokeepai/Inkling-2-Mini-Unbound`](https://huggingface.co/nokeepai/Inkling-2-Mini-Unbound)

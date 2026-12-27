@@ -1,0 +1,189 @@
+---
+license: apache-2.0
+base_model: HuggingFaceTB/SmolVLM2-2.2B-Instruct
+tags:
+  - litert
+  - litert-lm
+  - litertlm
+  - on-device
+  - edge
+  - vlm
+  - multimodal
+  - smolvlm
+  - image-text-to-text
+pipeline_tag: image-text-to-text
+library_name: litert-lm
+base_model_relation: quantized
+---
+
+# SmolVLM2-2.2B — LiteRT-LM (on-device Vision-Language Model)
+
+This repository is a conversion of [HuggingFaceTB/SmolVLM2-2.2B-Instruct](https://huggingface.co/HuggingFaceTB/SmolVLM2-2.2B-Instruct) (image and text input) to the **LiteRT-LM** (`.litertlm`) format, made with litert-torch for Google's [LiteRT-LM](https://github.com/google-ai-edge/litert-lm) runtime, for **on-device image+text** inference. On 2026-11-15 `SmolVLM2-2.2B.litertlm` was replaced with a file whose prefill/decode graph is rewritten for the GPU, with every weight unchanged. Outside the dated entries under Conversion notes, "this file" means that file and "the previous file" the one it replaced. On a Galaxy S26 GPU this file decodes 36.1 tokens/s and prefills 1,024 tokens at 483 tokens/s (LiteRT-LM v0.19.0).
+
+SmolVLM2-2.2B is the largest / most capable of Hugging Face's SmolVLM2 family: a **SigLIP** vision
+encoder + pixel-shuffle connector feeding a **SmolLM2-1.7B (Llama-architecture)** language decoder.
+Give it an image and a question, get a grounded answer, fully offline.
+
+| | |
+|---|---|
+| **File** | `SmolVLM2-2.2B.litertlm` |
+| **Vision** | SigLIP encoder (384×384, patch 14 → 729 patches, no CLS) + pixel-shuffle ×3 + Linear connector, **int8** → **81 image tokens** |
+| **Decoder** | SmolLM2-1.7B (Llama, 2048-dim, 24 layers), **int4** weights (blockwise-32 + OCTAV); tied embedding INT8 (externalized) |
+| **Compute** | integer |
+| **Context (KV cache)** | 2048 |
+| **Image input** | resized to 384×384 ((x−0.5)/0.5 normalization baked into the vision encoder) |
+| **Base model** | HuggingFaceTB/SmolVLM2-2.2B-Instruct |
+
+## How to use
+
+**1. Install the runtime**
+
+```bash
+pip install litert-lm
+```
+
+**2. Run it in one command** — this downloads the file, encodes your image and answers:
+
+```bash
+litert-lm run --from-huggingface-repo litert-community/SmolVLM2-2.2B SmolVLM2-2.2B.litertlm \
+  --attachment photo.jpg \
+  --prompt "Describe this picture in one sentence." --top-k 1
+```
+
+On the COCO photo [`000000039769.jpg`](http://images.cocodataset.org/val2017/000000039769.jpg) (640 × 480, two tabby cats on a pink blanket), this file answers:
+
+```
+ In the image, there are two cats lying on a pink blanket, with one cat being a tabby and the other being a brown and black striped.
+```
+
+This answer came from litert-lm 0.19.2 on a Mac (2026-11-15), each file given by its path (this file: the copy that was uploaded to this repo, with the same sha256; the previous file: downloaded from this repo): two runs of this file with the flags above and one run of the previous file gave it, byte for byte. With `--backend cpu --vision-backend cpu --cpu-thread-count 1 --cache no --max-num-tokens 2048` added, litert-lm 0.19.0, 0.19.1 and 0.19.2 gave the same answer with both files (2026-11-14). With `--backend gpu` added, this file answers "Two cats are sleeping on a pink blanket with remote controls nearby." on a Mac (litert-lm 0.19.2, 2026-11-15), and so do this file and the previous one with `--backend gpu --vision-backend gpu --cache no --max-num-tokens 2048` added (litert-lm 0.19.0 to 0.19.2, 2026-11-14).
+
+If `run` stops right after the download with no error message from the CLI (a bus error; exit status 138 on a Mac) or with an error log that contains `too large for file size`, the downloaded file may be incomplete. The litert-lm CLI (0.14.0 to 0.19.2, and litert-lm-nightly 0.20.0.dev20261112) can keep an incomplete download in `~/.litert-lm/cache/huggingface/litert-community/SmolVLM2-2.2B/` and uses it again on later runs without checking its size. Delete that file and run the command again.
+
+If you downloaded `SmolVLM2-2.2B.litertlm` with `--from-huggingface-repo` before it was replaced on 2026-11-15 (04:48 UTC), delete `~/.litert-lm/cache/huggingface/litert-community/SmolVLM2-2.2B/SmolVLM2-2.2B.litertlm`, then run the command again. Without deleting it, the litert-lm CLI (0.14.0 to 0.19.2) keeps running the previous file: it uses a file it finds there without checking it against this repo.
+
+Drop `--prompt` for an interactive chat, and pass `--attachment` more than once for several images (but see the one-image note below). `litert-lm serve` exposes this model as a local OpenAI-compatible API. None of these was tried with this file, and on desktop this file was run on macOS only.
+
+## Performance
+
+Measured on an earlier file: `litert-lm benchmark` (litert-lm 0.15.0) on an Apple M4 Max, `-p 256 -d 256 --runs 3` (the tool averages three iterations), max-num-tokens 4096, warm-up run discarded, otherwise idle machine. These figures cover the text path; the vision encoder runs once per image and is not included.
+
+| Device | Backend | Prefill (256) | Decode | TTFT |
+|---|---|---|---|---|
+| Apple M4 Max (macOS) | CPU | 119 tok/s | 33.6 tok/s | 2.34 s |
+| Apple M4 Max (macOS) | GPU (Metal) | 1608 tok/s | 134.7 tok/s | 0.18 s |
+
+Every desktop backend listed above was checked by actually generating a caption on it, not just by reading the benchmark tool's output.
+
+### Accuracy note
+
+Single-image VQA produces coherent, image-grounded answers (the SigLIP vision tower converts
+faithfully to the reference, float CPU output corr ≈ 1.0). This is the largest SmolVLM2, so it is
+notably more capable than [SmolVLM2-500M](https://huggingface.co/litert-community/SmolVLM2-500M).
+
+## Galaxy S26 — GPU and CPU
+
+Each run prefills 1,024 tokens and generates 256 tokens, three times (three iterations): the runtime's benchmark mode puts the prompt file's one sentence ("Explain what on-device AI means in simple terms.") in the chat template as a user message and pads the tokens to 1,024 with token id 0. Iteration 1 is the first pass after the engine starts. The GPU row is the median of iterations 2–3 over three runs, so it leaves iteration 1 out; on the GPU, iteration 1 prefilled faster and decoded more slowly than iterations 2 and 3 (this file's iteration 1: prefill 500–514 tok/s, decode 35.0–35.7 tok/s). On the CPU the median prefill and decode speeds drop after iteration 1, so each iteration has its own row: the median of that iteration over two runs.
+
+| Backend | Prefill, 1,024 tokens | Decode | Time to first token | Peak memory |
+|---|---:|---:|---:|---:|
+| GPU (`LiteRT GPU`, every node of the prefill and decode graphs), iterations 2–3 | 483 tok/s | **36.1 tok/s** | 2.15 s | 0.94 GB + 2.54–2.55 GB GPU driver |
+| CPU (XNNPACK for most nodes), iteration 1 | 177 tok/s | 11.5 tok/s | 5.89 s | 2.41 GB |
+| CPU (XNNPACK for most nodes), iteration 2 | 88.1 tok/s | 10.6 tok/s | 11.72 s | 2.41 GB |
+| CPU (XNNPACK for most nodes), iteration 3 | 88.2 tok/s | 10.9 tok/s | 11.71 s | 2.41 GB |
+
+Samsung Galaxy S26 (SM-S942Q / SM8850, Android 16), `litert_lm_advanced_main` built from the LiteRT-LM v0.19.0 source (commit `771b06e1`; the v0.19.0 tag is on the next commit, which changes only `Package.swift` and `README.md`), `--benchmark` with 1,024 prefill tokens and 256 decode tokens, context 2,048, 2026-11-15. Each run is a new process. The rows cover the text path. The GPU runs started at Android's thermal status 0 (none) and each ended at thermal status 2 (moderate), with the GPU's highest allowed clock two or three steps down. The CPU runs started at thermal status 1 (light) and were at thermal status 2 from 11 s in until they ended.
+
+In each of the four counted CPU runs (two per file, after one warm-up run that is not counted), the phone lowers the clock caps of its two CPU clock domains from 2–5 s in, to 1.56 / 1.50 GHz by 18–23 s in, and again from 93–98 s in, to 1.23 / 1.27 GHz (the runs took 99–103 s). Iteration 1 runs while the caps come down, iterations 2 and 3 at the lowered caps.
+
+Peak memory is per run, so the three CPU rows share one value. It is the process's `VmHWM`: on the CPU 2.41 GB in each of this file's two counted runs and in the warm-up run, and 2.40–2.41 GB in the previous file's two. `VmHWM` does not count memory the GPU driver holds, so the GPU row adds the rise of the phone's GPU allocation counter (`kgsl_page_alloc`) during this file's GPU runs (2.54–2.55 GB; 2.15 GB in each of the previous file's). In the CPU runs that counter rose by less than 1 MB (0.44 MB in one of the five runs, not at all in the other four).
+
+On the GPU this file decodes about 53 % faster than the previous file (36.1 against 23.6 tok/s) and prefills about 6 % faster (483 against 455 tok/s), both files measured in the same two series of runs, one with each file first (the median of iterations 2–3). In the first series, iteration 2 of a run of the previous file took 3.29 s to the first token, against 2.09 and 2.24 s in its other two iterations; leaving out the second iteration of every run instead, this file prefills 0.99–1.05 times as fast as the previous file. On the CPU, this file's medians in iteration 1 were 0.7 % above the previous file's in prefill and 0.3 % below in decode; in iterations 2 and 3 its prefill medians were 0.1 % above and its decode medians 5.6 % and 1.9 % below; two counted runs of the same file differed by up to 3.4 %, and in iteration 2 both runs of this file decoded more slowly than both runs of the previous file (10.44 and 10.80 against 11.09 and 11.40 tok/s). The runs behind each number, and the S26 section this card carried for an earlier file: [MEASUREMENTS.md](MEASUREMENTS.md).
+
+With the photo under How to use and the vision encoder on the GPU (`--vision_backend=gpu`), this phone answered "Describe this picture in one sentence." with "Two cats are sleeping on a pink couch with remote controls nearby." (one run). 8 short questions on this phone's GPU (this file only): 7 of 8; the miss is the rhyme question, which both files also miss on the Mac GPU.
+
+On the Galaxy S26 the GPU decodes 3.1× as fast as the CPU's iteration 1 and 3.3–3.4× as fast as its iterations 2 and 3, and prefills 2.7× and 5.5× as fast, so this repo's `litertlm_manifest.json` recommends `gpu` for flagship-class Android. That recommendation rests on the Galaxy S26 alone.
+
+GPU wiring, including the Gallery import toggle: [GPU guide](https://github.com/john-rocky/hf-to-litertlm/blob/main/docs/android-gpu.md).
+
+## Pixel 11 Pro — GPU
+
+On a Pixel 11 Pro GPU (the same program and workload, 2026-11-15) the previous file prefills faster than this one: this file prefilled 367 and 291 tok/s in two runs and the previous file 420 tok/s in a later run, while this file decoded 16.4 and 12.8 tok/s against 11.5 (each run's mean of iterations 2–3). The Pixel 11 Pro CPU was not measured, so whether the GPU or the CPU is faster on that phone is not known. The runs: [MEASUREMENTS.md](MEASUREMENTS.md).
+
+## ⚠️ Best for single-image VQA — one image per conversation
+
+Ask about **one image per chat** (start a new conversation for a different image).
+
+## Run on Android — Google AI Edge Gallery
+
+> **Update (July 2026):** [Google AI Edge Gallery](https://github.com/google-ai-edge/gallery) **v1.0.16+** can import litert-lm models **directly from Hugging Face** inside the app (tap **+**) — no computer or `adb` needed. The manual steps below are only required on older builds or for sideloading a local file.
+
+Run this model **with image input** in the official
+[Google AI Edge Gallery](https://github.com/google-ai-edge/gallery) app — no custom app needed:
+
+1. Push the file onto the phone (or download it there directly from this repo):
+   `adb push SmolVLM2-2.2B.litertlm /sdcard/Download/`
+2. Open the Gallery app, tap the **+** icon (bottom-right) and pick `SmolVLM2-2.2B.litertlm`.
+3. In the **Import Model** dialog, **check "Support image"** (required for image input), then tap **Import**.
+4. Open the **Ask Image** task, choose the imported model, attach a photo, and ask.
+
+These steps were written for an earlier file and were not repeated with this one, and which backend Gallery gives the vision encoder was not checked. With `litert_lm_advanced_main` (LiteRT-LM v0.19.0) on a Galaxy S26, this file answered the photo question with the vision encoder on the GPU (see the Galaxy S26 section).
+
+## Run on desktop (LiteRT-LM CLI)
+
+The same `.litertlm` file runs with the official
+[LiteRT-LM CLI](https://github.com/google-ai-edge/LiteRT-LM), which is published for macOS, Linux and Windows — including as a
+local **OpenAI-compatible API server** (these commands were written for an earlier file and were not run with this one; on desktop this file was run on macOS only):
+
+```bash
+pip install litert-lm
+litert-lm import --from-huggingface-repo litert-community/SmolVLM2-2.2B SmolVLM2-2.2B.litertlm smolvlm2-2.2b
+litert-lm run smolvlm2-2.2b     # interactive chat in the terminal
+litert-lm serve           # local OpenAI-compatible API server
+```
+
+If the `run` command above stops with no error message from the CLI (a bus error; exit status 138 on a Mac) or with an error log that contains `too large for file size`, the file that `import` downloaded may be incomplete. The litert-lm CLI (0.14.0 to 0.19.2, and litert-lm-nightly 0.20.0.dev20261112) can keep an incomplete download in `~/.litert-lm/cache/huggingface/litert-community/SmolVLM2-2.2B/` and imports it without checking its size. Delete that file and run the `import` command again: it downloads a new copy and replaces the imported one.
+
+If you imported `SmolVLM2-2.2B.litertlm` with `--from-huggingface-repo` and your first download of it (by `run` or by `import`) was before it was replaced on 2026-11-15 (04:48 UTC), the imported copy is the previous file: delete `~/.litert-lm/cache/huggingface/litert-community/SmolVLM2-2.2B/SmolVLM2-2.2B.litertlm` (unless you already deleted it for the `run --from-huggingface-repo` command under How to use), then run the `import` command again. Without deleting it, `import` takes the previous file again: the litert-lm CLI (0.14.0 to 0.19.2) uses a file it finds there without checking it against this repo.
+
+## Run on iPhone / macOS
+
+Use [swift-litert-lm](https://github.com/john-rocky/swift-litert-lm), a community Swift package over the LiteRT-LM runtime,
+and its `LiteRTDemo` sample. Load `SmolVLM2-2.2B.litertlm` with the **vision tower enabled**
+(modalities `Modality.textImage` / `[.vision]`), attach a photo, and ask.
+
+These steps were written for an earlier file and were not run with this one.
+
+## Conversion notes
+
+- LiteRT-LM `fast_vlm` file: VISION_ENCODER (`[1,384,384,3]`→SigLIP) + VISION_ADAPTER (pixel-shuffle
+  ×3 + Linear → `[1,81,2048]`) + single-token EMBEDDER + PREFILL_DECODE.
+- The vision encoder uses the static position-embedding path (the model's dynamic bucketize position
+  logic is bypassed — numerically identical for a full 384×384 frame) and bakes the (x−0.5)/0.5
+  normalization + NCHW transpose into the graph.
+- Single-image, no high-res splitting → a fixed 81 soft tokens; SmolLM2 (Llama) decoder exported with
+  externalized (tied) embedder.
+
+Each dated entry below was written on its date: in it, "this file" is the file published that day, "the previous file" is the one it replaced, and "this card" is the card as it was then.
+
+### 2026-08-28 — start_token fix (weights unchanged)
+
+LiteRT-LM prepends the metadata `start_token` to every prompt, and this model's chat template already renders `<|im_start|>` itself — so the model was reading `<|im_start|><|im_start|>…`, a stream it was never trained on. The start token has been removed.
+
+**Metadata-only change**: every section of the file except the `LlmMetadata` block is byte-identical to the previous file (verified by sha256 per section), so the weights, the graph and the tokenizer are unchanged and the speed and memory numbers on this card still describe exactly this file — only the file's own sha256 differs. What changed is the input: the token stream the model reads for a given conversation can differ from the previous file's, and it now matches this model's own reference chat stream. Greedy decoding can turn on a single token, so an individual answer can differ from the previous file in either direction. Unless a row says otherwise, the accuracy figures on this card were measured on the previous file and have not been re-measured on this one. If you downloaded before 2026-08-28, re-download.
+
+### 2026-08-30 — tokenizer section replaced (weights unchanged)
+
+The tokenizer in `SmolVLM2-2.2B.litertlm` was a SentencePiece conversion of the model's BPE tokenizer, and the conversion lost the byte-level semantics: a standalone accented letter or symbol (`é`, `°`, `·`, …) was encoded to the id of a single-byte token instead of the token the upstream tokenizer uses, and any character without a whole-character vocabulary entry (emoji, most of Latin Extended-A) became the token the conversion had reused as UNK — the end-of-text token for this vocabulary. `SmolVLM2-2.2B.litertlm` now embeds the upstream `tokenizer.json` (the same HF tokenizer path most files in this collection use).
+
+**Tokenizer-only change**: every section of the file except the tokenizer is byte-identical to the previous file (verified by sha256 per section), so the weights, the graph and the chat template are unchanged and the speed and memory numbers on this card still describe this file per token — only the file's own sha256 differs. Verified on the LiteRT-LM runtime: one user message ("What is the capital of France?") as the chat template renders it, 7 test strings, the 223 standalone characters U+00A1–U+017F and every special token now tokenize identically to the upstream tokenizer, and the four ASCII-only test questions gave byte-identical answers to the previous file within the check's limit of 48 output tokens (same ids in, same tokens out). In the checks, text with accented letters, symbols, emoji or non-Latin scripts and a short Python snippet reach the model differently from before (digits and plain English text do not), so individual answers to such prompts can change. Unless a row says otherwise, the accuracy figures on this card were measured on the previous file, and any on-device rows were measured on the previous file too — the on-device check has not been re-run on this one (the runtime's tokenizer code is the same on macOS and on device; the weights and graph are byte-identical). If you downloaded before 2026-08-30, re-download.
+
+### 2026-11-15 — GPU graph (weights unchanged)
+
+The prefill/decode graph now has the form [litert-torch](https://github.com/google-ai-edge/litert-torch) writes with `--apply_gpu_composites`: one `odml.cache_update` per layer writes the KV cache, and `odml.runtime_bmm` runs the attention products. The prefill signatures stay at 128 and 512 tokens: the same rewrite plus a 1,024-token prefill signature (a copy of `prefill_512` at a length of 1,024 tokens) prefilled 1,024 tokens 7–10 % more slowly on a Galaxy S26 GPU, so that variant is not published. On a Galaxy S26 GPU (LiteRT-LM v0.19.0), decode went from 23.6 to 36.1 tokens/s and the 1,024-token prefill from 455 to 483 tokens/s (0.99–1.05 times as fast when iteration 1 is used in place of iteration 2, which was slow in one run of the previous file), with both files measured in two series of runs, one with each file first. Every weight, and every section outside that graph, is byte-identical to the previous file. The whole file went from sha256 `5a64247a…` (1,511,161,856 B) to `192e2aa4…` (1,511,391,232 B). On a Mac, the same replies byte for byte as the previous file: 4 prompts and a picture question on the CPU (litert-lm 0.19.2, 1 thread, greedy decoding with top-k 1), and one text and one picture question on the CPU and on the GPU with litert-lm 0.19.0 to 0.19.2. 8 short questions: 8 of 8 with both files on the Mac CPU; on the GPU 7 of 8 with both files on a Mac and with this file on a Galaxy S26 (the previous file was not asked there); the one miss is the rhyme question. Procedure: [REPRODUCE.md](https://github.com/john-rocky/hf-to-litertlm/blob/main/REPRODUCE.md#2026-11-15--gpu-graph-update-smolvlm2-22b-weights-unchanged). Measured on this file: the last sentence of the paragraph under the title, the example answer under How to use and the paragraph after it, the Galaxy S26 and Pixel 11 Pro sections, the last paragraph of the Gallery section, and this entry. The Known runtime issues below come from earlier runtimes or other files (each says which) and were not re-checked with this file. The rest of this card was written for earlier files; the weights, tokenizer and chat template it describes are the same in this file.
+
+## Known runtime issues
+
+**External weights (since 2026-11-09).** In `SmolVLM2-2.2B.litertlm`, the weights sit in TFLiteWeights sections at the end of the file (LiteRT's external weights) instead of inside the model graph. On a Pixel 8a, the GPU engine of the v0.18.0 and v0.18.1 Android builds crashes (SIGSEGV) on a Qwen3-0.6B file with external weights ([LiteRT-LM#3986](https://github.com/google-ai-edge/LiteRT-LM/issues/3986)). The last file with the weights inside the graph stays at revision [`4c87fe0`](https://huggingface.co/litert-community/SmolVLM2-2.2B/tree/4c87fe052ee63ad2545e5e0283fed5c37edd4a8b).
+
+From the second turn of a conversation on, LiteRT-LM puts the previous answer's stop token into the KV cache with a zero embedding, because this file holds the embedding table in its own section and the decoder takes embeddings, so later answers in a conversation can differ from the answer the model gives to the same messages in one prompt (read in the source of LiteRT-LM 0.16.0 to 0.18.1; measured with 0.18.1 on WeVisOne-VL-2B and Qwen2.5-Coder-1.5B-Instruct, not on this file). One question per conversation avoids it, as does a new conversation that starts with the earlier messages and the new question.

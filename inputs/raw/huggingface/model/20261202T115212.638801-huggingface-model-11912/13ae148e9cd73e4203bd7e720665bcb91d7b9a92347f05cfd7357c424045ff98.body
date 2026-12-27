@@ -1,0 +1,77 @@
+---
+base_model: johnlockejrr/Inkling-2-Mini-Cyber-GGUF
+license: apache-2.0
+tags:
+- loom
+- loom-serve
+- gguf
+- strix-halo
+- speculative-decoding
+- dflash
+- cybersecurity
+---
+
+# Inkling-2-Mini-Cyber (UD-Q4_K_XL) for AMD Loom
+
+Companion Loom card for the cybersecurity Inkling-2-Mini fine-tune ([sergiogmn/Inkling-2-Mini-Cyber-GGUF](https://huggingface.co/sergiogmn/Inkling-2-Mini-Cyber-GGUF)). A [Loom](https://github.com/ROCm/hrx-system) package (`.loom` programs and a `model.json` card) for the unmodified GGUF checkpoint [johnlockejrr/Inkling-2-Mini-Cyber-GGUF](https://huggingface.co/johnlockejrr/Inkling-2-Mini-Cyber-GGUF) (`Inkling-2-Mini-Cyber-UD-Q4_K_XL.gguf`), generated on an AMD Ryzen AI Max+ 395 "Strix Halo" with the [loom-skills](https://github.com/loom-fun/loom-skills) workflow. Learn more on the [Loom ecosystem website](https://loom-fun.github.io/loom-dev/).
+
+## Quick start
+
+```bash
+pipx install "hrx-loom[hf]>=0.3.0"
+loom-fetch huggingface:johnlockejrr/Inkling-2-Mini-Cyber-loom:chat --materialize=copy --output=Inkling-2-Mini-Cyber-loom
+loom-serve --model=Inkling-2-Mini-Cyber-loom '--device=amdgpu://?completion_spin_ns=4294967295' --pool_backing=fixed
+```
+
+- `--materialize=copy` puts copies of the fetched package files in the output directory.
+- `completion_spin_ns=4294967295` enables active waiting for GPU completions (uses CPU while GPU work is in flight); the card's performance measurements use this setting.
+- `--pool_backing=fixed` commits the preset's memory pool up front instead of growing elastic backing.
+- On hrx-loom **0.3.x**, omit `--parameter_mode=preload` (0.2-only).
+
+## Send a request
+
+In another terminal (optional thinking is turned off):
+
+```bash
+curl http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model": "johnlockejrr/Inkling-2-Mini-Cyber-loom", "messages": [{"role": "user", "content": "Hello"}], "chat_template_kwargs": {"enable_thinking": false}}'
+```
+
+## Performance vs llama.cpp
+
+| metric | llama.cpp | Loom | margin vs best llama.cpp | roofline | Loom % of roofline |
+|---|---|---|---|---|---|
+| decode tok/s, short prompt | 22.9 | 48.4 | +111 % | 98.5 | 49 % |
+| decode tok/s, 2k context | — | — | — | 93.8 | — |
+| decode tok/s, 32k context | — | — | — | 78.0 | — |
+| prefill tok/s, 1k document | — | — | — | 9583.4 | — |
+| prefill tok/s, 2k document | — | — | — | 9283.9 | — |
+| prefill tok/s, 8k document | 229.5 | 2205.1 | +861 % | 8991.6 | 25 % |
+| prefill tok/s, 16k document | — | — | — | 8642.8 | — |
+| prefill tok/s, 32k document | — | — | — | 8020.5 | — |
+| 4 streams, aggregate decode tok/s | 48.2 | 101.3 | +110 % | 379.1 | 27 % |
+| speculative decoding, drafted tokens accepted | — | — | — | n/a | n/a |
+
+**Methodology**
+
+- Compared: Loom against llama.cpp ROCm `strix-llama.cpp/b13602 (inkling2_loop; UD-raw GGUF for llama; Loom uses aligned UD)`; the same GGUF family, the same machine and session, the same prompts; Loom served with the active wait. Values are the median of 1 sessions (4 streams: median of 4); Loom is timed by the client, llama.cpp by its server.
+- Out of the box on both engines: Loom serves the preset shipped in this package; llama.cpp runs its build defaults plus only the server arguments listed below (offload, context and slots). No tuning sweep on either engine.
+- Drafting, 1-stream rows (decode, decode_2k, decode_32k, prefill): Loom DFlash depth 3; llama.cpp ROCm no drafting (NOT the same choice on both engines). Each engine is loaded once for all these rows.
+- 4 streams: both engines loaded with drafting off for llama; Loom c4 with thinking off. Loom streams4 from `c4_steady`; llama streams4 = omp parallel median × 4.
+- llama.cpp ROCm server arguments: `-ngl 99 -c 32768 -np 4 --kv-unified (FA disabled on this build for inkling2_loop)`.
+- Measured on AMD RYZEN AI MAX+ 395 w/ Radeon 8060S, AMD Radeon 8060S Graphics, Pop!_OS 24.04; hrx-loom `0.3.0`.
+- Measured 2026-11-28.
+- — not measured; n/a not applicable.
+
+## Features
+
+| feature | status | detail |
+|---|---|---|
+| API | ✅ | OpenAI-style `/v1/chat/completions` |
+| tool calling | ✅ | OpenAI-style `tools` and `tool_calls` |
+| reasoning / thinking | ✅ | on by default; `chat_template_kwargs: {"enable_thinking": false}` turns it off |
+| reasoning effort | ✅ | `reasoning_effort`: none, minimal, low, medium, high, xhigh, max (default high) |
+| speculative decoding | ✅ | DFlash, depth 3, on by default; drafter [unsloth/Inkling-2-Mini-GGUF](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF) |
+| image input | ? | not determined (Cyber `mmproj` not wired) |
+| audio input / output | ? | not determined |

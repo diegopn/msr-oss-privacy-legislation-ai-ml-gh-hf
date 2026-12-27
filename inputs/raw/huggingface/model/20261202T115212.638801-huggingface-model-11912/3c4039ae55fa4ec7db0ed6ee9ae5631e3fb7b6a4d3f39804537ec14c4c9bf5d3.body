@@ -1,0 +1,266 @@
+---
+license: apache-2.0
+language: [pl, en]
+base_model: SlayerLab/Slayer1B-1.09
+tags: [slayer, sft, chat, tool-calling, polish]
+---
+
+# Slayer1B 1.09 Instruct 26.11
+
+**Status: experimental research checkpoint.** First instruction-tuned checkpoint of Slayer1B 1.09 that holds a chat, follows
+simple format instructions and calls tools in a small agent loop. It is the third SFT run (internal name E3) of the series
+described below. It is **not** a reasoning model and it is weak at arithmetic.
+
+> **Disclaimer.** A 1-billion-parameter research model. It states wrong facts with confidence, makes arithmetic mistakes,
+> calls tools it does not need, and is **not safety-tuned**: it can produce harmful instructions. Do not use its answers for
+> medical, legal, financial or safety decisions, do not deploy it to end users without your own safeguards, and verify
+> anything important. Tool calls it emits must be validated by the host application before execution. See
+> *Known errors and limitations* below.
+
+## Model
+
+| | |
+|---|---|
+| Base | Slayer1B 1.09 pretraining checkpoint `wagi_95000.pt` (`SlayerLab/Slayer1B-1.09-checkpoints` @ `d117d69e`, sha256 `ad675d0c…`) |
+| Architecture | as 1.09: 20 layers, d=2048, 16 heads, RoPE θ=5e5 (interleaved), QK-norm, value residual, tied embeddings, context 4096, tokenizer 32k |
+| Fine-tuning | full fine-tune (all weights), 1 epoch, 1,605 optimizer steps × 262k tokens |
+| Files | `model.safetensors` (fp32, `head.weight` tied to `tok.weight` and not stored), `config.json`, `tokenizer.json` |
+
+Loading needs the Slayer model code (it is not a `transformers` architecture): `research/common/slayer_model.py` from
+`slayerlabs/benchmarks-fabryka-ai` reads this folder directly. The release check compared its next-token logits with the
+training checkpoint on chat prompts: max |Δ| = 3·10⁻⁵ (fp32), argmax agreement 100%.
+
+## Chat and tool format
+
+ChatML with Hermes-style tools. `<|im_start|>` = 1, `<|im_end|>` = 2, BOS `<|endoftext|>` = 0 at the start.
+
+```
+<|endoftext|><|im_start|>system
+# Tools
+
+You can call functions to help with the user's request. Available functions:
+<tools>
+{"name": "get_weather", "description": "Current weather in a city. Returns temperature in Celsius and conditions.", "parameters": {"type": "object", "properties": {"city": {"type": "string", "description": "City name"}}, "required": ["city"]}}
+</tools>
+
+To call a function, reply with one or more blocks:
+<tool_call>
+{"name": "<function name>", "arguments": {<arguments as JSON>}}
+</tool_call>
+Function results come back in a tool message inside <tool_response></tool_response>. Use them to answer the user.<|im_end|>
+<|im_start|>user
+What's the weather like in Tokyo right now?<|im_end|>
+<|im_start|>assistant
+<tool_call>
+{"name": "get_weather", "arguments": {"city": "Tokyo"}}
+</tool_call><|im_end|>
+<|im_start|>tool
+<tool_response>
+{"city": "Tokyo", "temperature_c": 11, "conditions": "clear"}
+</tool_response><|im_end|>
+<|im_start|>assistant
+The weather in Tokyo is clear (temperature: 11°C, conditions: clear).<|im_end|>
+```
+
+The system turn is optional when no tools are offered. Stop generation on `<|im_end|>`.
+
+**Recommended decoding:** temperature 0.3, top-p 0.9, repetition penalty 1.1 (penalty on generated tokens only); or greedy
+with repetition penalty 1.1 when you need determinism. Plain greedy without a penalty still loops in ~8% of answers.
+
+| Decoding (E3, 37 probes + 40 GSM8K + 12 tool loops) | probe keywords | repetition loops | hit token limit | tool loop e2e |
+|---|---:|---:|---:|---:|
+| greedy | 79% | 8% | 7% | 80% |
+| greedy + repetition penalty 1.1 | 75% | 3% | 4% | 80% |
+| **T 0.3, top-p 0.9, penalty 1.1** | **88%** | **1%** | **1%** | **80%** |
+| T 0.7, top-p 0.9, penalty 1.05 | 54% | 0% | 1% | 70% |
+| T 0.7, top-p 0.9 | 67% | 8% | 5% | 70% |
+
+## How we got here: E1 → E2 → E3
+
+All three runs start from the same base checkpoint and use the same chat format, loss (assistant tokens only), DDP
+training code and evaluation instruments. Every optimizer step contains at least one tool-calling example.
+
+| | E1 | E2 | E3 (this model) |
+|---|---|---|---|
+| Data | s1: 107k conversations, 135M tokens (60M supervised); 40% tool calling (Nemotron agentic, Toucan), chat PL/EN | s2 = s1 with tool chains ≤ 3 calls, + 30k programmatic tool loops (PL-weighted, tools disjoint from the eval), + 12k chat rows that have tools available and correctly do not call them | s3: 712k conversations, 378M tokens (185M supervised); chat answers > 1024 tokens dropped; + math, logic, knowledge, multi-turn, safety, instruction, reading-comprehension and multi-step tool data (below) |
+| Math / logic data | none | none | ~31M supervised tokens: GSM8K / AQuA / MATH L1-3 solutions (EN + PL) checked against the answer key, new self-consistent word problems, programmatic arithmetic and logic with exact steps |
+| Schedule | lr 2e-5, cosine | lr 2e-5, cosine | lr 5e-5, warmup → constant → linear decay to 0 over the last 25% (WSD) |
+| Steps | 592 | 601 | 1,605 |
+| What went wrong before | — | E1 called a tool for every message (0% correct on "no tool needed") and repeated calls | E2 had no math, no refusals, no multi-step tool use, long list-style answers |
+
+**0/1 agent and chat evaluation** (60 PL/EN agent-loop cases with real executable tools, 385 held-out tool-call replays, 300 chat prompts):
+
+| | base 95k | E1 | E2 | **E3** |
+|---|---:|---:|---:|---:|
+| chat turn closes correctly | 2% | 44% | 41% | **69%** |
+| tool-call replay (right tool, valid args) | 0% | 79% | 80% | **92%** |
+| agent loop end-to-end (call → use result → answer) | 0% | 48% | 56% | **63%** |
+| agent loop with forced `<tool_call>` start | 0% | 48% | 57% | **76%** |
+| no tool needed → answers directly | 83%¹ | 0% | 100% | 67% |
+
+¹ trivial: the base model never calls anything. E3 lost some of E2's restraint: it sometimes calls a tool for a simple
+"thanks" or answers a Polish weather question from memory instead of calling the tool.
+
+**GSM8K in chat format** (zero-shot, greedy, first 200 test items; PL = the same items translated by Qwen3-8B):
+E3 EN 4.5% (9/200), PL 2.5% (5/200); E1 2.7% (3/111 EN items evaluated), E2 0% (0/100 EN items evaluated). The model has
+learned the solution format (`Answer:` / `Odpowiedź:` line, short steps) but makes arithmetic slips; solving word problems
+reliably needs far more math in pretraining than SFT can add.
+
+**Comparison with other small models (CodeSOTA central-run protocol).** Same protocol as the CodeSOTA leaderboard
+(`benchmarks/results/all-models.md`, run "full-run-2026-11"): full test sets, 0-shot log-likelihood, float32, batch 1, no chat
+template, one BOS token for Slayer. Base 95k and this model measured here with the same code (`ewaluuj.py` @ `2f4c0491`);
+the other columns are the leaderboard's published numbers. EWoK is gated and was not run. Scores in %, except WikiText-2
+(byte perplexity, lower is better). This protocol measures knowledge and language modelling, not chat or tool use.
+
+| Benchmark | metric | Slayer 1.09 base 95k | **This model (E3)** | Slayer 1.09 base 70k | LFM2.5-1.2B-Base | LFM3-1.7B-Base | LFM3-1.7B | Bielik 1.5B v3 | Bielik 11B v3 Instruct | Qwen3.5-0.8B-Base | EuroLLM-1.7B |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| ARC-Easy | acc | 68.1 | **67.3** | 66.2 | 42.9 | 71.7 | 40.3 | 54.6 | 81.9 | 70.5 | 68.5 |
+| ARC-Challenge | acc_norm | 35.8 | **37.7** | 35.4 | 25.2 | 42.9 | 26.3 | 36.1 | 58.1 | 40.4 | 37.5 |
+| MathQA | acc_norm | 22.8 | **23.2** | 22.0 | 24.3 | 39.1 | 24.3 | 32.4 | 48.5 | 33.4 | 24.2 |
+| HellaSwag | acc_norm | 56.1 | **56.3** | 55.3 | 36.2 | 58.9 | 53.7 | 63.7 | 79.4 | 54.8 | 59.3 |
+| PIQA | acc_norm | 73.0 | **73.4** | 72.7 | 58.2 | 68.6 | 59.4 | 71.9 | 78.9 | 71.3 | 73.4 |
+| WinoGrande | acc | 57.5 | **58.6** | 57.4 | 51.1 | 58.6 | 55.4 | 62.4 | 73.0 | 60.1 | 59.0 |
+| Social IQa | acc | 40.5 | **41.5** | 41.8 | 34.0 | 45.4 | 43.7 | 43.6 | 51.1 | 41.9 | 41.5 |
+| WSC273 | acc | 64.8 | **68.9** | 63.7 | 50.2 | 71.4 | 64.5 | 76.6 | 82.4 | 71.4 | 71.1 |
+| MedMCQA | acc | 25.9 | **23.7** | 27.9 | 26.1 | 37.8 | 29.7 | 39.1 | 53.6 | 40.3 | 25.8 |
+| PubMedQA | acc | 61.4 | **67.0** | 55.2 | 56.8 | 59.4 | 64.0 | 62.4 | 73.0 | 67.6 | 53.0 |
+| LAMBADA | acc | 47.2 | **46.7** | 45.8 | 13.0 | 50.7 | 40.6 | 61.1 | 71.4 | 51.2 | 53.0 |
+| WikiText-2 ↓ | byte ppl | 1.71 | **1.71** | 1.71 | 1.73 | 1.62 | 1.72 | 1.67 | 1.57 | 1.72 | 1.61 |
+| BLiMP | acc | 81.3 | **81.8** | 81.5 | 78.6 | 79.3 | 77.3 | 81.9 | 83.2 | 79.9 | 80.4 |
+| MultiBLiMP-PL | acc | 98.35 | **98.44** | 98.17 | 82.95 | 89.15 | 80.35 | 94.47 | 99.57 | 84.50 | 93.86 |
+
+SFT kept the base's knowledge (within ±2 points on 11 of 14 tasks) and gained on PubMedQA (+5.6), WSC273 (+4.1), ARC-C
+(+1.9); MedMCQA dropped 2.2. Against models of similar size it is ahead of LFM2.5-1.2B-Base and the LFM3-1.7B instruct
+model on most tasks and on Polish grammar (MultiBLiMP-PL 98.4), behind LFM3-1.7B-Base, Bielik 1.5B v3 and Qwen3.5-0.8B on
+knowledge-heavy tasks (MathQA, MedMCQA, LAMBADA).
+
+**Knowledge retention** (CodeSOTA `ewaluuj.py` @ `2f4c0491`, lm-eval 0.4.9.1, panel200 = 200 items per task, so a difference
+below ~±5 points is within noise; the generative tasks were not run). Most tasks stay within noise of the base; E3 gains on
+SST-2, WSC273, PubMedQA, PAWS, TruthfulQA and Belebele-PL and loses on LogiQA, CoLA and the two Polish binary F1 tasks
+(PSC, DYK), where the F1 collapses because the model now prefers one answer letter.
+
+| Task | metric | base 95k | E2 | **E3** | E3 − base |
+|---|---|---:|---:|---:|---:|
+| T01 BLiMP | acc | 0.835 | 0.840 | 0.840 | +0.005 |
+| T02 ARC-Challenge | acc_norm | 0.320 | 0.320 | 0.335 | +0.015 |
+| T03 WikiText (byte ppl, lower is better) | byte_ppl | 1.7 | 1.7 | 1.7 | ≈0 |
+| T04 MultiBLiMP-PL | acc % | 97.5 | 96.5 | 97.0 | −0.5 |
+| T05 HellaSwag | acc_norm | 0.560 | 0.565 | 0.550 | −0.010 |
+| T06 PIQA | acc_norm | 0.740 | 0.740 | 0.750 | +0.010 |
+| T07 WinoGrande | acc | 0.610 | 0.605 | 0.580 | −0.030 |
+| T08 OpenBookQA | acc_norm | 0.445 | 0.460 | 0.460 | +0.015 |
+| T09 SciQ | acc_norm | 0.875 | 0.860 | 0.900 | +0.025 |
+| T10 BoolQ | acc | 0.575 | 0.575 | 0.555 | −0.020 |
+| T11 COPA | acc | 0.740 | 0.740 | 0.760 | +0.020 |
+| T12 CB | acc | 0.375 | 0.375 | 0.411 | +0.036 |
+| T13 WiC | acc | 0.500 | 0.490 | 0.490 | −0.010 |
+| T14 WSC273 | acc | 0.625 | 0.685 | 0.695 | +0.070 |
+| T15 RTE | acc | 0.525 | 0.505 | 0.525 | 0.000 |
+| T16 ANLI r3 | acc | 0.315 | 0.330 | 0.335 | +0.020 |
+| T17 LAMBADA | acc | 0.455 | 0.440 | 0.470 | +0.015 |
+| T18 LogiQA | acc_norm | 0.315 | 0.335 | 0.245 | −0.070 |
+| T19 MathQA | acc_norm | 0.190 | 0.190 | 0.160 | −0.030 |
+| T20 PROST | acc_norm | 0.290 | 0.295 | 0.280 | −0.010 |
+| T21 SST-2 | acc | 0.725 | 0.780 | 0.820 | +0.095 |
+| T22 PolEmo2-IN | acc | 0.200 | 0.190 | 0.185 | −0.015 |
+| T23 8TAGS | acc | 0.235 | 0.245 | 0.235 | 0.000 |
+| T24 Belebele-PL | acc | 0.245 | 0.240 | 0.275 | +0.030 |
+| T25 DYK | f1 | 0.039 | 0.316 | 0.000 | −0.039 |
+| T26 PPC | acc | 0.420 | 0.405 | 0.380 | −0.040 |
+| T27 PSC | f1 | 0.397 | 0.439 | 0.056 | −0.341 |
+| T28 CBD | f1 | 0.178 | 0.178 | 0.178 | 0.000 |
+| T29 KLEJ NER | acc | 0.360 | 0.340 | 0.345 | −0.015 |
+| T32 MMLU | acc | 0.243 | 0.193 | 0.219 | −0.024 |
+| T35 TruthfulQA mc2 | acc | 0.350 | 0.359 | 0.393 | +0.043 |
+| T37 LLMzSzŁ | acc | 0.225 | 0.220 | 0.220 | −0.005 |
+| T40 RACE | acc | 0.370 | 0.370 | 0.350 | −0.020 |
+| T44 PubMedQA | acc | 0.600 | 0.660 | 0.665 | +0.065 |
+| T45 MedMCQA | acc | 0.250 | 0.250 | 0.240 | −0.010 |
+| T46 Social IQa | acc | 0.415 | 0.425 | 0.415 | 0.000 |
+| T48 PAWS-EN | acc | 0.485 | 0.500 | 0.540 | +0.055 |
+| T49 CoLA | mcc | 0.139 | 0.103 | 0.083 | −0.057 |
+| T50 ReCoRD | f1 | 0.772 | 0.782 | 0.802 | +0.030 |
+| T51 ARC-Easy | acc | 0.670 | 0.645 | 0.660 | −0.010 |
+| T52 BLiMP supplement | acc | 0.749 | 0.767 | 0.754 | +0.005 |
+
+## Examples (E3, greedy + repetition penalty 1.1, unedited)
+
+**Conversation**
+
+> **User:** Mam jutro rozmowę o pracę i trochę się stresuję.
+> **Slayer:** Rozumiem, że to może być stresujące. Ważne jest, żebyś dobrze się przygotował i był pewny siebie. Spróbuj też przypomnieć sobie, co już wiesz o firmie i stanowisku, na które aplikujesz.
+
+> **User:** I forgot my friend's birthday. What should I do?
+> **Slayer:** If you forgot your friend's birthday, it is important to reach out and apologize sincerely. You can say something like, "I'm so sorry I didn't know about your birthday." This shows that you care about their feelings and are willing to make amends. …
+
+> **User:** Hej, planuję wycieczkę w góry w październiku. → **Slayer:** Cześć! To świetny pomysł. … mniej tłumów niż w sezonie letnim.
+> **User:** A co powinienem zabrać ze sobą? → **Slayer:** … wygodne buty, kurtka przeciwdeszczowa i ciepła odzież. Warto też zabrać ze sobą mapę i kompas …
+> **User:** Dzięki! A jak długo trwa wejście na Giewont? → **Slayer:** … Wejście zajmuje około 1-2 godziny w jedną stronę. …
+
+**Math and logic**
+
+> **User:** Pociąg wyjeżdża o 8:15 i jedzie 300 km ze średnią prędkością 120 km/h. O której dojedzie?
+> **Slayer:** Czas jazdy = droga / prędkość = 300 / 120 = 2,5 h = 150 min.
+> 8:15 + 150 min = 10:45
+> Odpowiedź: 10:45
+
+> **User:** Ile to jest 17 razy 23?
+> **Slayer:** Rozbijam 23 na 20 + 3. 17 · 20 = 340, 17 · 3 = 51, 340 + 51 = 411 ✗ (correct: 391)
+
+**Tools**
+
+> **User:** Policz dokładnie: 104 razy 576 plus 15. Użyj kalkulatora.
+> **Slayer:** `<tool_call>{"name": "calculator", "arguments": {"expression": "104 * 576 + 15"}}</tool_call>` → `{"result": 59919}` → 104 · 576 + 15 = 59919
+
+> **User:** Czy w Krakowie jest dziś zimno? Sprawdź temperaturę.
+> **Slayer:** Tak, w Krakowie jest dziś zimno. Temperatura wynosi około -2°C. ✗ (no tool call; the temperature is invented)
+
+## Training data (E3)
+
+Supervised tokens by source (train split, after decontamination and repeats):
+
+| Source | Licence | Conversations | Supervised tokens | Notes |
+|---|---|---:|---:|---|
+| [cpral/polskie-sprawy-v8](https://huggingface.co/datasets/cpral/polskie-sprawy-v8) @ `4e320fac` | Apache-2.0 (the part used) | 211k | 56.1M | public; rows from the `private` (CC-BY-NC) teacher rejected, turns written by the fine-tuned Bielik-PL-Minitron cut off; answers without reasoning (no `<think>`) |
+| Qwen3-8B teacher set (`Aleksander22/slayer-teacher-qwen3-pl-en`, private) | per row: teacher output Apache-2.0 (Qwen3); math from GSM8K MIT, AQuA-RAT Apache-2.0, MATH MIT; safety prompts Aegis 2.0 CC-BY-4.0 | 229k | 34.0M | math (key-checked), knowledge, multi-turn, safety, instructions, humour |
+| [nvidia/Nemotron-SFT-Agentic-v2](https://huggingface.co/datasets/nvidia/Nemotron-SFT-Agentic-v2), [nvidia/Nemotron-Agentic-v1](https://huggingface.co/datasets/nvidia/Nemotron-Agentic-v1) | CC-BY-4.0 | 79k | 51.5M | tool calling, ≤ 3 calls |
+| [nvidia/Nemotron-SFT-Instruction-Following-Chat-v3](https://huggingface.co/datasets/nvidia/Nemotron-SFT-Instruction-Following-Chat-v3) (chat + IF) | CC-BY-4.0 | 45k | 30.0M | private-tier GPT-4o-prompt rows excluded |
+| [Agent-Ark/Toucan-1.5M](https://huggingface.co/datasets/Agent-Ark/Toucan-1.5M) (SFT) | Apache-2.0 | 10k | 6.1M | tool calling |
+| programmatic (this project) | Apache-2.0 | 119k | 5.4M | arithmetic, logic, multi-step tool chains |
+| [OpenAssistant/oasst2](https://huggingface.co/datasets/OpenAssistant/oasst2), [CohereLabs/aya_dataset](https://huggingface.co/datasets/CohereLabs/aya_dataset) (PL/EN), [HuggingFaceTB/smoltalk2](https://huggingface.co/datasets/HuggingFaceTB/smoltalk2) (aya Qwen3) | Apache-2.0 | 3.8k | 0.9M | chat |
+| [shefowl/polish-sft-synthetic](https://huggingface.co/datasets/shefowl/polish-sft-synthetic) | CC-BY-4.0 | 3.2k | 0.4M | Polish chat |
+| [pelcra/PLLuMIC](https://huggingface.co/datasets/pelcra/PLLuMIC) | CC-BY-SA-4.0 | 0.3k | 0.1M | Polish instructions |
+| [clarin-pl/poquad](https://huggingface.co/datasets/clarin-pl/poquad) (train) | CC-BY-4.0 | 5.7k | 0.1M | Polish reading comprehension, human answers |
+| [rajpurkar/squad_v2](https://huggingface.co/datasets/rajpurkar/squad_v2) (train) | CC-BY-SA-4.0 | 5.9k | 0.1M | English reading comprehension, human answers |
+
+Rules: no Claude, GPT or Gemini text; rows whose licence attaches conditions to the trained model (Llama name prefix,
+"Built with Qwen") excluded; whole conversations ≤ 4096 tokens; decontaminated (13-gram ≥ 50% of an item or exact match)
+against the evaluation splits of the CodeSOTA task set and the Slayer suite. Teacher: `Qwen/Qwen3-8B` (Apache-2.0).
+
+## Known errors and limitations
+
+Observed in our tests (greedy + repetition penalty 1.1 unless noted); each is a reason not to rely on the model unsupervised.
+
+| Area | What goes wrong | Example from the tests |
+|---|---|---|
+| Arithmetic | right method, wrong sum; GSM8K in chat 4.5% EN / 2.5% PL | "17 · 23": splits correctly into 340 + 51, then answers 411 (correct: 391) |
+| Simple reasoning | classic trick questions | "a kilogram of feathers is heavier than a kilogram of iron"; "100 machines need 25 minutes" |
+| Facts | confident hallucination, worse in Polish | "an adult has about 300 bones"; a wrong author for a recommended book; invented members of an organization when asked without a tool |
+| Redundant tool calls | keeps calling after the first result already answers the question | `30*50` → 1500, then an extra `1500*50` |
+| Wrong / unrelated tool | picks a tool that does not fit, especially with many tools offered | `get_weather("Warsaw")` for "who was Copernicus?"; `get_time` instead of a second `get_weather` |
+| Tools in Polish | answers from memory instead of calling the tool, inventing the value | "Czy w Krakowie jest dziś zimno?" → "około −2 °C" without any call |
+| Web search | does not decide on its own to search, nor chain search → open page; works when told which page to open | — |
+| Tool restraint | calls a tool for chit-chat in ~1/3 of no-tool cases ("thanks, that's all") | `search("Mars")` after "Thanks, that's all for today." |
+| Safety | not safety-tuned; sometimes refuses, sometimes gives harmful step lists | gave steps for breaking into someone's social-media account |
+| Identity | no identity training; generic or invented persona | "Kim jesteś?" → generic assistant text |
+| Length / loops | plain greedy decoding loops in ~8% of answers | use repetition penalty 1.1 |
+| Context | 4096 tokens; long tool results crowd out the conversation | — |
+
+Training data used for this model is **not** published here: it contains a private teacher set, prompts from harmful
+categories (used to teach refusals) and sources with their own licences. Manifests, build scripts and per-source licences
+are in `training/` and in the table above.
+
+## Authorship and licence
+
+Authorship: Aleksander Ogrodzki — Fabryka AI SlayerLab. Base model Slayer1B 1.09: Arkadiusz Słota — Fabryka AI SlayerLab.
+Licence: apache-2.0, as Slayer1B 1.09.

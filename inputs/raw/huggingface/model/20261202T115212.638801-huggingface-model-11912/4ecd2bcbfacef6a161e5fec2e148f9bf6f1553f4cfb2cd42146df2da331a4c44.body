@@ -1,0 +1,94 @@
+---
+license: apache-2.0
+language:
+- en
+base_model: Hcompany/Holo4-35B-A3B
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+library_name: mlx
+tags:
+- multimodal
+- action
+- agent
+- computer use
+- gui agents
+- moe
+- mlx
+---
+
+# mlx-community/Holo4-35B-A3B-8bit
+
+I converted this model to MLX from [`Hcompany/Holo4-35B-A3B`](https://huggingface.co/Hcompany/Holo4-35B-A3B) using mlx-vlm **0.8.0**. Validated by [m4zar](https://huggingface.co/m4zar).
+See the [original model card](https://huggingface.co/Hcompany/Holo4-35B-A3B) for model details. The original model is by [H Company](https://www.hcompany.ai/). The license of the original model (Apache-2.0) is preserved.
+
+Format: 8-bit affine, group size 64 (experts, attention, DeltaNet, shared expert, embeddings and lm_head quantized, and routers at 8-bit). The vision tower is kept in bfloat16. Converted from the official bfloat16 weights.
+
+## Use with MLX
+
+```bash
+pip install -U mlx-vlm
+```
+
+```bash
+python -m mlx_vlm.generate --model mlx-community/Holo4-35B-A3B-8bit --max-tokens 64 --temperature 0.0 --prompt "<prompt from the original model card>" --image <path_to_screenshot>
+```
+
+From Python:
+
+```python
+from mlx_vlm import load, generate
+from mlx_vlm.prompt_utils import apply_chat_template
+
+model, processor = load("mlx-community/Holo4-35B-A3B-8bit")
+prompt = apply_chat_template(processor, model.config, "<prompt from the original model card>", num_images=1, enable_thinking=False)
+out = generate(model, processor, prompt, image=["screenshot.png"], max_tokens=64, temperature=0.0)
+print(out.text)
+```
+
+The localization prompt (coordinates as integers in [0, 1000], thinking off) is in the original model card and in the [H Company documentation](https://hub.hcompany.ai/models-api/element-localization).
+
+## Validation
+
+- Loads and generates with the released mlx-vlm 0.8.0 (PyPI) and mlx 0.32.4. I took the measurements below with the mlx-vlm 0.8.0 `main` branch (commit 36565bc1).
+- Click answers on two synthetic screenshots (target at 500, 200): `{"x":480,"y":192}` (1280x720) and `{"x":480,"y":194}` (1920x1080). These are smoke tests. WebClick accuracy is reported below.
+
+<!-- bench:start -->
+## WebClick (click accuracy)
+
+Benchmark: [Hcompany/WebClick](https://huggingface.co/datasets/Hcompany/WebClick) (Apache-2.0), all 1639 samples. A click counts as a hit when the predicted point falls inside the target box. Protocol: H Company's published localization recipe (official `smart_resize` and prompt, thinking off, greedy, 32 new tokens, coordinates in [0, 1000]), mlx-vlm 0.8.0. Same samples and prompt for every row.
+
+| model | accuracy | 95% CI |
+|---|---|---|
+| MLX 8bit (this model) | **91.0%** | 89.6 to 92.3 |
+| MLX 4bit | 90.6% | 89.1 to 91.9 |
+| llama.cpp Q4_K_M (official GGUF) | 90.8% | 89.4 to 92.2 |
+
+By subset (this model): agentbrowse 94.9% (n=590), calendars 86.7% (n=528), humanbrowse 91.0% (n=521).
+
+On the same samples, 8bit against 4bit: +0.4 points (paired exact test, p = 0.47), and against the official Q4_K_M GGUF on llama.cpp: +0.2 points (paired exact test, p = 0.77). Preprocessing differs between engines, so accuracy differences cannot be attributed to the weights alone.
+
+## Speed (Apple M5 Max, 128 GB, single request, greedy)
+
+| engine | 1280x720: first token / decode | 1920x1080: first token / decode | memory |
+|---|---|---|---|
+| **MLX, this model (8bit)** | **549 ms / 88 tok/s** | **1.01 s / 111 tok/s** | 39.8 GB (peak) |
+| llama.cpp (Metal), Q4_K_M (official GGUF) | 690 ms / 123 tok/s | 3.36 s* / 97 tok/s | 23.0 GB (RSS) |
+
+1080p is 2221 prompt tokens, 720p is 1061. Each answer is about 14 tokens, so first-token time dominates a click. Median of 3 runs. I started each timing only when GPU utilization was under 8%. I repeated cells whose runs differed by more than 10% and report the best attempt. A `*` marks results that still varied by more than 10%, so treat these timings as indicative. Memory is measured differently per engine (MLX peak, llama.cpp resident set).
+
+## Speed with a long multi-image prompt (3 screenshots at 1920x1080, about 12k prompt tokens, 1024 generated tokens)
+
+| engine | time to first token | decode | memory |
+|---|---|---|---|
+| **MLX, this model (8bit)** | **5.5 s** | **91 tok/s** | 40.0 GB (peak) |
+| llama.cpp (Metal), Q4_K_M (official GGUF) | 14.3 s | 72 tok/s | not measured |
+
+Apple M5 Max, 128 GB, greedy, end-of-sequence suppressed to force 1024 tokens, median of 3 runs, mlx-vlm 0.8.0 `main` and mlx 0.32.4 (llama.cpp with `-c 16384`). Same timing rules as above.
+
+<!-- bench:end -->
+
+## Conversion
+
+```bash
+mlx_vlm.convert --hf-path Hcompany/Holo4-35B-A3B --mlx-path Holo4-35B-A3B-8bit --dtype bfloat16 -q --q-bits 8 --q-group-size 64
+```

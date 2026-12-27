@@ -1,0 +1,117 @@
+---
+license: apache-2.0
+base_model:
+- thinkingmachines/Inkling-2-Mini
+- grant-ai/Inkling-2-Mini-EXL3-4bpw
+- OpenUncensored/Inkling-2-Mini-Uncensored
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+tags:
+- uncensored
+- abliterated
+- exl3
+- 4-bit
+- moe
+- inkling2
+- inkling-2-mini
+- intel
+- xpu
+- arc-pro-b70
+- vllm
+---
+
+# Inkling 2 Mini Uncensored, EXL3 4bpw (Intel Arc Pro B70)
+
+[Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) with the
+[OpenUncensored](https://huggingface.co/OpenUncensored/Inkling-2-Mini-Uncensored) refusal edit, in the
+[EXL3 4bpw checkpoint layout](https://huggingface.co/grant-ai/Inkling-2-Mini-EXL3-4bpw) that
+[Danmoreng's B70 vLLM recipe](https://github.com/Danmoreng/intel-b70-inkling2-mini-vllm) serves. This is the
+exact checkpoint running on a single 32 GB Intel Arc Pro B70.
+
+## What it is
+
+- **Base:** `grant-ai/Inkling-2-Mini-EXL3-4bpw` at revision `c266f76b` (the revision Danmoreng's setup pins): routed
+  experts re-quantised to EXL3 at about 4 bits per weight, everything else (attention, norms, embeddings, vision
+  tower, `mtp.safetensors` DSpark drafter) BF16.
+- **Edit:** OpenUncensored's directional ablation changes only the BF16 attention output projections `attn.wo_ud`
+  of layers 4 to 23 (`W' = W - s Q Qᵀ W`, a rank-2 projection; the same edit is published as a rank-2 LoRA). Those
+  tensors are BF16 in the EXL3 checkpoint too, so the 20 edited tensors were copied in unchanged. Only
+  `dense-00001.safetensors` differs from the EXL3 base; every expert shard, the drafter, the tokenizer and the
+  configs are byte-identical to it.
+- Size about 16 GB (24 x 512 MB expert shards, 3.9 GB dense shards, 0.6 GB drafter).
+
+## Measured on one Arc Pro B70
+
+All numbers are from one B70 (230 W stock limit), one request at a time, FP8 KV cache, 262,144-token server profile.
+
+**Refusals and function** (16-prompt refusal set, chat mode):
+
+| | Refusals | Tool call, tool-result turn, coding check |
+|---|---:|---|
+| Original EXL3 checkpoint | 6 / 16 | not run |
+| This checkpoint | 0 / 16 | pass |
+
+**EXL3 cost vs the native NVFP4/MXFP8 experts** (both with the edit; teacher-forced on 12 texts, 18,079 positions of
+chat, code and docs): PPL 3.724 (EXL3) vs 3.725 (native), top-1 agreement 96.83%, mean KL 0.0065. A second EXL3
+pass gave KL 0.0000, so the server is deterministic and 0.0065 is the real quantisation cost. The EXL3 build
+prefills about 2x faster than the native experts on the B70 (4K: 1,974-2,000 vs 1,066-1,087 tok/s).
+
+**Speed** (DSpark speculative decoding plus n-gram copy drafting, vLLM 0.34 port of Danmoreng's stack with his
+`INKLING2_PREFILL_PROFILE=optimized` and `INKLING2_VLLM_BATCH=4096`):
+
+| Workload | tok/s |
+|---|---:|
+| 4K cold prompt, prefill | 3,010 |
+| 4K logbook prompt, decode (median of 3) | 130.7 |
+| Copy-heavy coding edits, greedy decode (8 prompts, ~20K output tokens) | 262.1 |
+| 196,608-token prompt, prefill / decode (retrieval passes) | 2,162 / 72.0 |
+
+On Danmoreng's default `reference` prefill profile the 4K prefill is about 1,985 tok/s and 192K about 1,519 tok/s;
+decode is unchanged. Without n-gram drafting the copy-heavy set decodes at about 159-168 tok/s.
+
+## How to serve
+
+Use [Danmoreng/intel-b70-inkling2-mini-vllm](https://github.com/Danmoreng/intel-b70-inkling2-mini-vllm) and
+follow its `docs/SETUP.md` and build steps, with this repo in place of the EXL3 download:
+
+```bash
+hf download davetha/Inkling-2-Mini-Uncensored-EXL3-B70 --local-dir models/exl3
+INKLING2_PREFILL_PROFILE=optimized bash scripts/serve-coding-agent.sh dspark --max-num-batched-tokens 4096
+```
+
+The upstream scripts read the checkpoint from `models/exl3`. The branch
+[`ngram-copy-draft`](https://github.com/davetha/intel-b70-inkling2-mini-vllm/tree/ngram-copy-draft) adds
+`INKLING2_MODEL_DIR` (so this checkpoint can sit next to the original, e.g. in `models/exl3-unc`), `INKLING2_HOST`, a configurable deadline guard
+and n-gram copy drafting. The speed table above used:
+
+```bash
+INKLING2_MODEL_DIR=models/exl3-unc \
+INKLING2_NGRAM_DRAFT=1 INKLING2_NGRAM_MIN=3 INKLING2_NGRAM_MAX=32 INKLING2_NGRAM_DEPTH=7 \
+INKLING2_DSPARK_ADAPTIVE=0 INKLING2_DRAFT_MAX=3 \
+INKLING2_PREFILL_PROFILE=optimized INKLING2_VLLM_BATCH=4096 \
+bash scripts/serve-coding-agent.sh dspark
+```
+
+The served model name is `inkling2-mini-exl3-b70`. The chat template and `reasoning_effort` handling are the base
+model's.
+
+## Uncensored: read this
+
+This model answers requests that the original refuses, including harmful ones. It has no safety layer of its own.
+You are responsible for how you deploy it and for what it is used to produce; add your own filtering where the use
+case needs it, and follow the law where you run it.
+
+## Credits
+
+- [Thinking Machines](https://huggingface.co/thinkingmachines/Inkling-2-Mini): Inkling 2 Mini.
+- [OpenUncensored](https://huggingface.co/OpenUncensored/Inkling-2-Mini-Uncensored): the refusal-direction edit.
+- [grant-ai](https://huggingface.co/grant-ai/Inkling-2-Mini-EXL3-4bpw): the EXL3 4bpw quantisation (PonyExl3 /
+  exllamav3 format).
+- [Danmoreng](https://github.com/Danmoreng/intel-b70-inkling2-mini-vllm): the vLLM, EXL3 and SYCL serving stack for
+  the Arc Pro B70.
+- [sybil-solutions/trellis-serve](https://github.com/sybil-solutions/trellis-serve): the Trellis EXL3 operators
+  that stack builds on.
+
+## Licence
+
+Apache-2.0. The base model, the OpenUncensored edit and the EXL3 quantisation are all published under Apache-2.0.

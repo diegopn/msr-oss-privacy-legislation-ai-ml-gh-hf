@@ -1,0 +1,93 @@
+---
+license: apache-2.0
+base_model: RadixArk/DaisyRose-27B
+base_model_relation: quantized
+library_name: exllamav3
+pipeline_tag: image-text-to-text
+tags:
+  - exl3
+  - exllamav3
+  - quantized
+  - mtp
+  - daisyrose
+---
+
+# DaisyRose-27B EXL3 4.0 bpw
+
+![DaisyRose-27B EXL3 4.0 bpw](assets/banner.png)
+
+EXL3 quantization of [RadixArk/DaisyRose-27B](https://huggingface.co/RadixArk/DaisyRose-27B) (**27B parameters**) for [ExLlamaV3](https://github.com/turboderp-org/exllamav3) / [TabbyAPI](https://github.com/theroyallab/tabbyAPI). All credit for the model goes to RadixArk.
+
+## vs the official Q4_K_M GGUF: same quality, ~1.25x faster
+
+| | Official [Q4_K_M GGUF](https://huggingface.co/RadixArk/DaisyRose-27B-GGUF) (llama.cpp) | **This EXL3 4.0 bpw (ExLlamaV3)** |
+|---|---|---|
+| **KL divergence vs BF16, mean** | 0.0151 | **0.0147** |
+| KL divergence vs BF16, median | 0.0043 | 0.0043 |
+| KL divergence vs BF16, 99th percentile | **0.144** | 0.155 |
+| Same top token as BF16 | **95.5 %** | 95.3 % |
+| **Decode speed** (same GPUs) | 40.7 tok/s | **50.0 tok/s** (1.23x) |
+| File size | 16.6 GB (no vision) | 16 GB (vision included) |
+
+The two quants are statistically tied on quality: the official Q4_K_M is a very good one. The gain here is decode speed, plus the vision tower in the same files.
+
+### How KL divergence was measured
+
+- Reference: the original BF16 weights, run with ExLlamaV3 (layer streaming).
+- Text: WikiText-2 raw test, 40 rows of 2048 tokens. KLD is scored on the second half of each row (40,920 tokens), the same positions llama.cpp uses.
+- The BF16 log-probabilities were written in llama.cpp's `--kl-divergence-base` format, so both quants are compared against **the exact same reference and the exact same tokens**:
+  - GGUF: `llama-perplexity --kl-divergence-base <bf16 file> --kl-divergence -c 2048`
+  - EXL3: ExLlamaV3 `eval/model_diff.py` (A = EXL3, B = BF16), restricted to the same positions.
+- KLD is KL(BF16 || quant) for both, and "same top token" is computed over the same 40,920 positions for both.
+
+### How speed was measured
+
+RTX 5060 Ti 16 GB + RTX 3070 8 GB, both models split across the two GPUs, MTP speculative decoding with 2 draft tokens for both, temperature 1, reasoning on. Same script for both: 4 prompts (3 coding, 1 explanation), 600 tokens each, run twice, average decode speed after the first token.
+
+| | Runs |
+|---|---|
+| GGUF Q4_K_M | 39.9, 36.7, 42.8, 41.8, 38.5, 42.5, 41.0, 42.4 |
+| EXL3 4.0 bpw | 45.9, 45.9, 48.5, 53.0, 49.2, 46.6, 57.2, 53.4 |
+
+The EXL3 run used TabbyAPI's default tensor-parallel split (`gpu_split_auto`). The GGUF run used `--tensor-split 0.3,0.7`.
+
+## Quantization
+
+| Part | Bits |
+|---|---|
+| Decoder layers | 4.0 bpw |
+| Output head | 5 bpw |
+| Vision tower | 6 bpw |
+| MTP head | 4 bpw |
+| Embeddings | 16 bit |
+
+Settings: `-b 4.0 -hb 5 -vb 6 -mb 4 --out_scales always`, mul1 codebook, default calibration (250 rows x 2048). Size: ~16 GB.
+
+The MTP head and the vision tower are included.
+
+## MTP draft tokens
+
+| Draft tokens | Decode |
+|---|---|
+| 2 | ~50 tok/s |
+| 3 | ~51 tok/s |
+
+2 and 3 draft tokens are within noise of each other on this model.
+
+## TabbyAPI example
+
+```yaml
+model:
+  model_name: DaisyRose-27B-exl3-4.0bpw
+  max_seq_len: 16384
+  cache_mode: "8,8"
+  tensor_parallel: true
+  gpu_split_auto: true
+draft_model:
+  draft_mode: mtp
+  draft_num_tokens: 2
+```
+
+## License
+
+Same as the base model: Apache 2.0.

@@ -1,0 +1,368 @@
+---
+license: apache-2.0
+base_model: Qwen/Qwen3.5-4B
+tags:
+  - block-diffusion
+  - hybrid-diffusion
+  - self-speculative-decoding
+  - agent
+  - tool-calling
+  - typed-decisions
+  - decision
+  - on-device
+  - qwen3.5
+---
+
+# trillionlabs/Zoro-1
+
+<p align="center"><img src="assets/zoro-1.png" alt="Zoro-1" width="280"></p>
+
+[한국어](README.ko.md)
+
+**Zoro-1** is a 4B **self-speculative agent model** that is also a **usable decision model**. One set of weights
+does both jobs:
+
+- **Agentic generation with self-speculative decoding.** The model is a two-stream block-diffusion LM: its diffusion
+  stream drafts blocks of 8 tokens and its own autoregressive (clean) stream verifies them in the same forward pass.
+  No separate draft model is needed, and up to 8 tokens can be committed per forward pass.
+- **Typed decisions** (kev style). Given a state and a typed question (yes/no, pick one, score), a small pointer
+  head over the model's hidden states returns a calibrated probability for every allowed answer. The model never writes
+  text for these, so an answer cannot leave the label set, and a decision costs one prefill, not a generation.
+
+## Why it fits on-device use
+
+On a phone, laptop or single edge GPU an assistant serves one user at a time. At that low concurrency, decoding is
+bound by memory bandwidth: each forward pass reads all the weights to produce a single token, and most of the compute
+sits idle. Self-speculative decoding spends that idle compute on drafting and verifying a whole block, so each weight
+read can commit several tokens, with no second model to store. High-concurrency servers are already compute-bound, so
+the gain there is smaller; the model is designed for the low-concurrency case.
+
+Measured on one H100 per server (vLLM 0.27 with the trida-stack self-spec plugin, block 8), GSM8K test questions with
+thinking on, temperature 1.0 / top-k 50 / top-p 0.95, 8,192-token budget, 200 problems per setting:
+
+| concurrent requests | AR: tok/s per request | **self-spec**: tok/s per request | speedup | median latency, AR → self-spec |
+|---|---|---|---|---|
+| 1 | 211 | **333** | **1.58×** | 1.98 s → **1.21 s** |
+| 4 | 189 | **274** | 1.45× | 2.35 s → 1.32 s |
+| 8 | 168 | **228** | 1.36× | 2.58 s → 1.75 s |
+| 16 | 141 | **166** | 1.18× | 3.56 s → 2.40 s |
+
+- Self-spec commits about 2.1 tokens per forward pass. GSM8K accuracy is the same in both modes within noise
+  (87.5–93.5 % across settings).
+- Total throughput gains less than per-request speed as concurrency rises (1.37× at 1 request, 1.21–1.40× at 4–8,
+  0.98× at 16): with more requests in flight the GPU is busy anyway, which is why the model targets low-concurrency use.
+
+The same weights also answer typed decisions with the decision head, so an on-device agent can route, gate, classify and
+score with the model already in memory instead of loading a separate classifier, and get probabilities it can threshold.
+
+## Files
+
+| file | contents |
+|---|---|
+| `model-000NN.safetensors` (17 shards), `model.safetensors.index.json` | language model + vision tower (bf16) |
+| `config.json`, `generation_config.json`, tokenizer files, `chat_template.jinja`, `preprocessor_config.json` | standard Qwen3.5 VL files |
+| `block_diffusion.json` | diffusion block size (8) and mask token (`248077`) |
+| `decision_head.pt` | the typed-decision (pointer) head |
+| `temperature.json` | the fitted calibration temperature for decisions (1.59) |
+| `zoro_decide.py`, `decide_request.py` | a single-file decider on transformers (see [Using the typed-decision head](#using-the-typed-decision-head)) |
+
+The checkpoint uses the Qwen3.5 vision-language layout (`Qwen3_5ForConditionalGeneration`), vocabulary 248,078. All
+evaluations below are text-only, except S1MB-vision.
+
+## Generation: self-speculative decoding
+
+Served with self-speculative decoding (generation block 8, `bd_bidir_shift`, 15 positions per forward pass) on the
+HybridDiffusion SGLang integration; temperature 1.0, top-k 20, top-p 0.95, reasoning on. Every model in a table is
+scored with the same configuration and harness.
+
+**Knowledge**
+
+| benchmark | **Zoro-1** |
+|---|---|
+| GSM8K | 89.4 |
+| MMLU-Pro | 63.1 |
+
+**Agentic** (full benchmark sets)
+
+| benchmark | **Zoro-1** |
+|---|---|
+| BFCL non-live AST (1,390) | 80.2 |
+| FunctionChat singlecall / dialog / call decision | 0.922 / 0.855 / 0.937 |
+| Ko-AgentBench success rate, L1–L7 (91 tasks) † | 0.747 |
+| tau2 retail (114) / airline (50) / telecom (114) † | 0.404 / 0.520 / 0.535 |
+
+- BFCL: the non-live categories (simple Python/Java/JavaScript, multiple, parallel, parallel-multiple, plus
+  irrelevance), prompted with the model's own chat template (Qwen3.5 XML tool calls); the AST summary is reported.
+- FunctionChat: all 500 single-call items, all 200 dialog turns and all 606 call-decision items, graded by an LLM judge.
+- Ko-AgentBench: all seven levels (91 tasks). tau2: the full `base` split of each domain, GPT-4o-mini as the user
+  simulator. One task moves Ko-AgentBench by 0.011, tau2 airline by 0.020 and retail / telecom by 0.009.
+- † Ko-AgentBench and tau2 are scored with standard autoregressive decoding (same weights, same sampling): their
+  longest multi-turn prompts (16k+ tokens) exceed the self-speculative server's prefill memory in the SGLang integration.
+
+## Typed decisions: vs Kev-4B and Jev
+
+Accuracy on kev's development suites, the Korean suites and typed-decisions, scored with kev's harness
+(`kev.benchmark`). Zoro-1 is scored at its fitted temperature (1.59), Kev-4B at its own served temperature.
+Brier score (multiclass, lower is better) in parentheses.
+
+**English (kev development splits)**
+
+| suite | **Zoro-1** | Kev-4B | Jev (published) |
+|---|---|---|---|
+| transfer-v4 (656) | 0.802 (0.273) | 0.817 (0.243) | **0.857** |
+| transfer-v9 (1,046) | 0.763 (0.328) | – | **0.854** |
+| decision-v7, ≤ 26 options (1,184) | 0.863 (0.196) | **0.871** (0.181) | – |
+| hard-v1 (1,083) | **0.813** (0.245) | – | 0.777 |
+| devtools-v1 (1,074) | 0.702 (0.416) | – | **0.713** |
+| documents-v1 (920) | **0.888** (0.168) | – | – |
+| SemIf (144) | 0.903 (0.157) | – | **0.965** |
+
+**Korean and typed-decisions (test splits; test items screened for overlap)**
+
+| suite | **Zoro-1** | Kev-4B |
+|---|---|---|
+| KorNAT common knowledge (6,007) | **0.658** (0.456) | 0.597 (0.517) |
+| KorNAT social values (4,000) | 0.491 (0.698), KL 0.226 | **0.537** (0.653), KL 0.180 |
+| CLIcK (1,995) | **0.621** (0.471) | 0.555 (0.519) |
+| KMMLU-Pro (2,822) | **0.448** (0.653) | 0.414 (0.665) |
+| typed-decisions test (2,000) | **0.733** (0.396), KL 0.133 | 0.669 (0.465), KL 0.223 |
+
+- Zoro-1 is within a few points of the decision-only Kev-4B and Jev in English while also being a full agent
+  model, and is ahead of Kev-4B on four of the five Korean / typed-decisions suites.
+- "Jev (published)" is TypeSafe Jev's published development accuracy from the kev README (accuracy only; our harness
+  was not run on it). Kev-4B was scored on transfer-v4 and decision-v7 only in English.
+- Development splits only; no locked test split was read. decision-v7 drops questions with more than 26 options (same
+  filtered split for every model). The decision-v7 and hard-v1 development splits overlap kev's public training data,
+  so scores there are likely optimistic for models trained in kev's scheme. SemIf has 144 questions (± ~3 points).
+- KorNAT social values and typed-decisions also report KL(target ‖ model) against the human-survey / teacher
+  distribution. For typed-decisions, its leaderboard lists TypeSafe Jev 1.13 at 0.727 accuracy.
+- Every item of every suite is scored. kev's harness reads `--data` files with a 384-token state limit and skips longer
+  records, so CLIcK, KMMLU-Pro and typed-decisions were read with kev's serving context (states up to 64k tokens), for
+  both models.
+- Typed-decisions train is in this checkpoint's training data, so its typed-decisions score belongs in the leaderboard's
+  "fitted on train" table, not the zero-shot one.
+
+**S1MB.** [S1MB](https://huggingface.co/datasets/hotchpotch/S1MB-english-v1) scores typed decisions across many
+public datasets, in three tasks: yes/no (noul), pick one (choice) and graded levels (score). Each benchmark's score is
+skill over a baseline, clipped to [0, 1]; Task Avg is the mean of the three task averages. Zoro-1 at its fitted
+temperature (1.59):
+
+| | Task Avg | noul | choice | score |
+|---|---|---|---|---|
+| **Zoro-1**, English (137 benchmarks, 26,269 decisions) | 54.9 | 58.2 | 60.7 | 45.9 |
+| **Zoro-1**, English, reasoned action: always reason | 58.5 | 60.2 | **71.8** | 43.5 |
+| **Zoro-1**, English, reasoned action: reason if conf < 0.7 (44 % of decisions) | **60.2** | **62.1** | 70.3 | **48.2** |
+| Kev-4B, English (published) | 42.3 | 48.5 | 52.0 | 26.5 |
+| **Zoro-1**, vision ([S1MB-vision](https://huggingface.co/datasets/hotchpotch/S1MB-vision-v1), 20 ranked benchmarks, 6,000 decisions) | 58.4 | 63.4 | 76.4 | 35.2 |
+
+- Scored by us with a reproduction of the S1MB evaluator, not an official leaderboard submission. The English scorer
+  reproduces Kev-4B's published per-benchmark scores exactly. Vision images are prepared with S1MB's own image policy;
+  the Box task is not supported and, as in S1MB, is not part of Task Avg.
+- The reasoned-action rows follow the protocol in [Reasoned action](#reasoned-action-think-in-text-then-decide-with-the-head)
+  below, with a 4,096-token reasoning budget (13 % of reasonings hit it) and the same decision temperature. They spend a
+  text generation on every decision they reason on, so compare them with single-pass scores such as Kev-4B's only with
+  that cost in mind. As on typed-decisions, always reasoning lowers graded levels (score) slightly; reasoning only on
+  unsure decisions raises them.
+- Nothing was tuned on S1MB: the temperature is fitted on kev's calibration split. The training data includes the train
+  splits of some public datasets that S1MB builds its test cases from; S1MB test cases themselves were screened out of
+  the training data by exact-state and shared-text matching.
+
+**Reranking with the decision head.** Asking one yes/no question per document ("does it help answer this query?")
+and sorting by the probability of yes turns the head into a reranker. Reranking BM25's top 100, nDCG@10 on five
+NanoBEIR sets that Zoro-1 was not trained on:
+
+| | NQ | FiQA | SciFact | ArguAna | NFCorpus | **average** |
+|---|---|---|---|---|---|---|
+| BM25 | 0.483 | 0.362 | **0.729** | 0.374 | 0.328 | 0.455 |
+| **Zoro-1** (decision head) | **0.702** | **0.466** | 0.719 | **0.509** | **0.332** | **0.546** |
+
+## Using the typed-decision head
+
+**In Python** (transformers; CUDA, Apple MPS or CPU). This repo ships `zoro_decide.py`, a single-file decider:
+
+```python
+import sys
+from huggingface_hub import snapshot_download
+sys.path.insert(0, snapshot_download("trillionlabs/Zoro-1"))   # zoro_decide.py ships in this repo
+from zoro_decide import Decider, open_image
+
+d = Decider("trillionlabs/Zoro-1")
+request = {
+    "state": {"ticket": "Order #W1 arrived broken. I want my money back.", "order": {"status": "delivered", "total": 42.0}},
+    "questions": {
+        "intent": {"type": "choice", "instructions": "What does the customer want?",
+                   "criteria": {"refund": "money back", "exchange": "a replacement", "info": "just information"}},
+        "urgent": {"type": "noul", "instructions": "Should this jump the queue?"},
+        "anger":  {"type": "score", "instructions": "How upset is the customer?", "criteria": ["calm", "annoyed", "angry"]}}}
+d.decide(request)                                    # direct: one forward pass
+# {"answers": {"intent": {"type": "choice", "choice": "refund", "confidence": 0.975,
+#                          "probabilities": {"refund": 0.9834, "exchange": 0.0144, "info": 0.0022}},
+#              "urgent": {"type": "noul", "noul": 0.9201},
+#              "anger":  {"type": "score", "score": 1.6872, "legend": ["calm", "annoyed", "angry"], ...}}, ...}
+d.decide(request, image=open_image("photo.png"))     # with an image in the state
+d.decide(request, reasoning=True)                    # reasoned action: write reasoning first, then decide
+d.decide(request, reasoning="auto")                  # reason only for questions whose top option is below 0.7
+```
+
+`python zoro_decide.py request.json [--image photo.png] [--reasoning on|auto]` does the same from the command line.
+Its probabilities match our evaluation runs exactly on text. On images they match within 0.004 on average, with the
+same top option on 98.5 % of questions; that remaining gap comes from batching differences in bf16. Reasoning here is
+plain transformers generation, about 24 tokens/s on an H100, so a reasoned decision takes seconds to a few minutes;
+for reasoning at volume, use the server.
+
+**As a server** ([trida-stack](https://github.com/trillion-labs/trida-stack/tree/main/inference/zoro-1), stock
+SGLang). It serves decisions, reasoned decisions and OpenAI-compatible chat from one engine and one copy of the weights,
+batching concurrent requests:
+
+```bash
+git clone https://github.com/trillion-labs/trida-stack && cd trida-stack/inference/zoro-1
+pip install "sglang>=0.5.22" fastapi uvicorn
+python serve.py --mode decide --port 30001
+curl -s localhost:30001/v1/decide -H 'content-type: application/json' \
+  -d '{"request": {"state": "...", "questions": {...}}, "reasoning": false}'
+```
+
+Both read the fitted calibration temperature (1.59) from `temperature.json`. Pass `temperature` to override it, or 1.0
+for raw probabilities. Both use the same request format, and requests are encoded the same way (`decide_request.py`).
+
+**With kev's tools.** trida-stack's `scripts/export_decision_checkpoint.py` writes the checkpoint in
+[kev](https://github.com/jaredpalmer/kev)'s layout for `kev.benchmark` / `kev.serve` (kev's harness scored the decision
+tables above). That layout is text-only: the vision tower is dropped.
+
+```bash
+python scripts/export_decision_checkpoint.py --ckpt <this repo, downloaded> --out <dir> --temperature 1.59
+python -m kev.benchmark --run <dir> ...      # score
+python -m kev.serve --run <dir>              # serve
+```
+
+## Reasoned action: think in text, then decide with the head
+
+Because one set of weights both generates text and answers typed decisions, the model can **reason before it
+decides**. The decision head stays the judge; generation only adds evidence to what it reads.
+
+1. **Prompt.** The decision request (state, plus every question with its options or levels) is rendered as one chat
+   message, with a single generic instruction to work through anything that needs calculating or checking. Thinking is
+   on, so the reply opens a `<think>` block. No per-task prompt is needed.
+2. **Reason.** The model generates until it emits `</think>` (token 248069), which is the stop token; nothing after it
+   is generated.
+3. **Decide.** The reasoning text is added to the request's state (as `reasoning`; a plain-string state becomes
+   `{"situation": ..., "reasoning": ...}`), and the pointer head scores every option exactly as in a direct decision.
+
+**Why it helps**
+
+- **Better probabilities, not just better answers.** The Brier score measures how close each predicted distribution is
+  to the true answer, so it rewards being right *and* confident. Reasoned decisions are both more often correct and more
+  decisive, which cuts the Brier score sharply where the answer has to be worked out: by 31 % on JevBench (0.303 →
+  0.209) and by 71 % on hard-v1 (0.245 → 0.070).
+- **Multi-step problems become answerable.** A direct decision is one prefill: the head must read the answer off the
+  hidden states in a single pass, which fails on arithmetic, date math, ordered rules and multi-hop lookups. Writing the
+  intermediate steps first puts their results in the state, where the head can read them.
+- **The answer stays typed.** The output is still the head's probability distribution over the allowed labels, never
+  free text to parse, so it cannot leave the label set.
+- **No second model, and opt-in per request.** The same weights in memory do both steps, so an on-device agent can
+  answer easy decisions directly (one prefill) and spend generation only on the hard ones. Self-speculative decoding
+  (above) makes the reasoning step cheaper at low concurrency.
+
+**Results.** Accuracy and Brier score (multiclass, against the label; lower is better). Both conditions use the same
+scorer and the same decision temperature (1.59); reasoning is sampled at temperature 0.6, top-p 0.95, top-k 20. The direct
+columns are re-scored in the same runs as the reasoned ones, so they can differ from the tables above by up to 0.5
+points.
+
+JevBench public split (231 items, JevBench's own scoring code; reasoning budget 32,768 tokens):
+
+| split | direct: accuracy / Brier | **reasoned**: accuracy / Brier |
+|---|---|---|
+| hard (111) | 0.523 / 0.592 | **0.757 / 0.397** |
+| original (72) | 0.958 / 0.056 | **1.000 / 0.053** |
+| easy (48) | 1.000 / **0.004** | 1.000 / 0.009 |
+| all (231) | 0.758 / 0.303 | **0.883 / 0.209** |
+
+kev suites (reasoning budget 4,096 tokens):
+
+| suite | direct: accuracy / Brier | **reasoned**: accuracy / Brier |
+|---|---|---|
+| hard-v1 (1,083) | 0.815 / 0.245 | **0.958 / 0.070** |
+| transfer-v4 (656, held-out datasets) | 0.800 / 0.273 | **0.852 / 0.213** |
+| decision-v7, ≤ 26 options (1,184) | 0.861 / 0.197 | **0.869 / 0.196** |
+| typed-decisions test (2,000) | **0.735 / 0.396** | 0.720 / 0.402 |
+
+- The gains are largest where the answer has to be worked out: JevBench hard +23 points, hard-v1 +14, held-out
+  transfer-v4 +5, each with a lower Brier score.
+- It does not help everywhere. decision-v7 gains only about 1 point. On typed-decisions the gold is a teacher model's soft
+  judgment; reasoning makes the model commit to its own view, so it agrees less with the teacher (accuracy −1.5 points,
+  KL from the gold distribution 0.133 → 0.213). Use reasoned action for decisions with a checkable answer, not for
+  matching subjective judgments.
+- **Give it enough budget.** A reasoning cut off mid-thought is worse than none. Even at 32,768 tokens, 7 % of the
+  JevBench reasonings hit the limit; 4,096 tokens is the smallest budget we recommend.
+- Reasoned probabilities are sharper than direct ones. If you threshold them, fit a separate temperature for reasoned
+  mode rather than reusing 1.59.
+- The head was trained without reasoning in the state, so these gains need no extra training. With an image, the
+  image goes into the generation step as well. On S1MB-vision, reasoning helps where the answer needs working out (the
+  hard generalization sets +2–11 points, ScienceQA) but hurts perceptual judgments (image quality, defect detection,
+  image similarity), so Task Avg falls from 58.6 (direct, scored in the same run) to 56.2 (57.9 when reasoning only below 0.7). Keep direct answers for
+  perceptual questions.
+
+### In practice: reason only when the direct answer is unsure
+
+Reasoning costs a generation, so use it as an escalation: answer every request directly first (one prefill), and only
+when the head's top-option probability is below a threshold, generate the reasoning and decide again. Confident direct
+answers are usually right already, so this keeps their speed and spends generation where it changes the answer.
+
+On the same runs as above (accuracy / Brier; below each, the share escalated to reasoning, as questions / requests):
+
+| set | direct only | escalate if conf < 0.5 | escalate if conf < 0.7 | escalate if conf < 0.9 | always reason |
+|---|---|---|---|---|---|
+| JevBench public (231 requests, 231 questions) | 0.758 / 0.303 | 0.801 / 0.270<br>9 % / 9 % | 0.853 / 0.240<br>25 % / 25 % | 0.874 / 0.220<br>50 % / 50 % | **0.883 / 0.209** |
+| hard-v1 (700 requests, 1,083 questions) | 0.815 / 0.245 | 0.854 / 0.204<br>8 % / 12 % | 0.932 / 0.116<br>29 % / 40 % | 0.958 / 0.072<br>49 % / 64 % | **0.958 / 0.070** |
+| transfer-v4 (656 requests, 656 questions) | 0.800 / 0.273 | 0.805 / 0.270<br>6 % / 6 % | 0.838 / 0.240<br>28 % / 28 % | **0.852 / 0.213**<br>58 % / 58 % | **0.852 / 0.213** |
+| decision-v7 (944 requests, 1,184 questions) | 0.861 / 0.197 | 0.862 / 0.198<br>2 % / 3 % | 0.869 / 0.192<br>16 % / 19 % | **0.871 / 0.187**<br>35 % / 41 % | 0.869 / 0.196 |
+
+- A request is escalated when any of its questions is below the threshold; the reasoning is generated once per
+  request, so the request share is the generation cost.
+- **0.7 is a good default:** reasoning on about 25–30 % of requests (40 % on hard-v1) recovers about 70–80 % of the
+  accuracy gain of always reasoning on JevBench, hard-v1 and transfer-v4. **0.9** recovers nearly all of it (all of
+  it on hard-v1, transfer-v4 and decision-v7, about 90 % on JevBench) at about 50–60 % of the requests (64 % on
+  hard-v1). **0.5** is cheapest (about 10 % of requests) but keeps only 10–35 % of the gain; a yes/no answer's top probability is never below 0.5, so at
+  0.5 only choice and score questions escalate.
+- Where reasoning does not help (decision-v7, subjective or opinion questions), no threshold helps much either; keep
+  the direct answer.
+
+`zoro_decide.py` does this with `d.decide(request, reasoning="auto")`. Against the trida-stack server, a minimal version:
+
+```python
+import requests
+
+URL = "http://localhost:30001/v1/decide"   # trida-stack: python serve.py --mode decide --port 30001
+
+
+def decide(request, reasoning=False):
+    body = {"request": request, "reasoning": reasoning, "max_reasoning_tokens": 4096}
+    return requests.post(URL, json=body).json()["answers"]
+
+
+def confidence(answer):   # probability of the top option
+    if answer["type"] == "noul":
+        return max(answer["noul"], 1 - answer["noul"])
+    return max(answer["probabilities"].values())
+
+
+def decide_with_escalation(request, threshold=0.7):
+    answers = decide(request)                                   # direct: one prefill
+    unsure = [qid for qid, a in answers.items() if confidence(a) < threshold]
+    if unsure:                                                  # one reasoning covers the whole request
+        reasoned = decide(request, reasoning=True)
+        answers.update({qid: reasoned[qid] for qid in unsure})  # confident direct answers are kept
+    return answers
+```
+
+The probabilities of escalated answers come from reasoned mode, which is sharper than direct mode; fit a separate
+temperature for them if you threshold those probabilities again.
+
+## License
+
+Model weights are **Apache-2.0**. The base model ([`Qwen/Qwen3.5-4B`](https://huggingface.co/Qwen/Qwen3.5-4B)) is Apache-2.0, and no use restriction propagates from it.
+
+## Acknowledgements
+
+- Trained with **[trida-stack](https://github.com/trillion-labs/trida-stack)**.
+- The typed-decision training scheme is inherited from **[kev](https://github.com/jaredpalmer/kev)**.

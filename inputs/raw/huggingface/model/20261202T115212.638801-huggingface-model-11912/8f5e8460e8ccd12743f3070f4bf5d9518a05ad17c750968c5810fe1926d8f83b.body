@@ -1,0 +1,138 @@
+---
+license: apache-2.0
+base_model: Jackrong/DeepSeek-V4-Pro-Qwen3.5-9B
+tags:
+- gguf
+- llama.cpp
+- qwen3_5
+- mtp
+- speculative-decoding
+- thai
+- vocabulary-pruning
+- model-surgery
+language:
+- th
+- en
+---
+
+# DeepSeek-V4-Pro-Qwen3.5-9B-MTP-Mew-Surgeon (GGUF)
+
+Thai + English only, **+34% faster with MTP drafting** and 15% smaller, made without any training.
+
+DeepSeek-V4-Pro-Qwen3.5-9B-MTP ที่ตัดคำศัพท์เหลือแค่ไทย + อังกฤษ (+ โค้ด) ไม่ได้เทรนใหม่ เล็กลง 15% และเร็วขึ้น 34% เมื่อใช้ MTP
+
+`DeepSeek-V4-Pro-Qwen3.5-9B-MTP-Q4_K_M.gguf` from
+[Jackrong/DeepSeek-V4-Pro-Qwen3.5-9B-MTP-GGUF](https://huggingface.co/Jackrong/DeepSeek-V4-Pro-Qwen3.5-9B-MTP-GGUF)
+(sha256 `afa0567d…fb78e176`) with its vocabulary cut to the tokens Thai, English and code need. No training: the
+token-embedding and output rows of the kept tokens are copied byte for byte (still Q4_K_M), the rest are removed
+and the tokenizer is renumbered. Made with model-surgery.
+
+| | original | this file |
+|---|---|---|
+| vocabulary | 248,320 | 100,100 |
+| size | 5,512 MB | 4,705 MB (−14.6%) |
+| generation, no drafting | 68.1 t/s | 76.3 t/s (+12%) |
+| generation, MTP draft n=4 | 104.1 t/s | **139.8 t/s (+34%)** |
+
+The drafts are accepted about as often as before (53.2% vs 52.7% at n=4), so the gain is most likely the smaller
+output layer, which every main and draft step computes.
+
+File: `DeepSeek-V4-Pro-Qwen3.5-9B-MTP-Mew-Surgeon-th-en-Q4_K_M.gguf`, sha256 `e2cced3e94c22ca8c2f09be256492b9cc5bc234965508a5b188b8f298b7b7670`.
+
+## What was cut, and what that costs
+
+- Kept: Thai, Latin script, digits, punctuation, code, every special token (chat, thinking, tool call, vision).
+  The token set came from a corpus of Thai and English Wikipedia plus code and tool-call text; English words whose
+  whole-word tokens a first cut removed were then checked one by one, and the ones the model misspelt put back.
+- **Gone: Japanese, Chinese, Korean and every other script.** Text in those scripts is written as raw bytes:
+  slow and mostly garbled. Do not use this file for them (Japanese tool-call requests: 2/15 right, original 15/15).
+- Of 388 English words whose whole-word tokens were removed, this file writes 1 wrongly that the original writes
+  right (`TextChanged`, 0.3%; `20261124-203358-vocab-spellcheck`). A first cut without that check got 9 wrong.
+
+## Measured (each line names its model-surgery run)
+
+Paired comparisons against the original file: the same items answered by both, greedy, thinking on.
+
+- File check: PASS, every kept row identical to the original's (`20261124-203100-gguf-vocab-prune`).
+- Tool calls, code, agentic steps (70 + 80 + 30 dev items), **without the 15 Japanese items: no reliable
+  difference, +1 / −2, p 1.0** (`20261124-210847-eval-gen`). The 95% upper bound of the loss over those 165 items
+  is **3.07 points**: this run cannot show the cut costs less than that.
+  - tool calls: English 27/27, Thai 27/28; 98.2% for both files
+  - agentic steps: 90% both
+  - code: 22.5% vs 23.8%. Low on both sides: these prompts were built with a different chat template than the
+    file's own, so this number is not the model's coding skill, only a like-for-like comparison.
+- Speed (`20261124-204152-speed`; an earlier cut measured the same within 1%): llama-server, one RTX 5060 Ti
+  16 GB, 24 real prompts (code, tool calls, Thai, English), 256 tokens each, thinking off, one request at a time.
+
+  | t/s | none | MTP n4 | MTP n6 |
+  |---|---|---|---|
+  | original | 68.1 | 104.1 | 96.4 |
+  | this file | 76.3 | 139.8 | 136.4 |
+  | this file, Thai prompts | 76.6 | 112.6 | 102.7 |
+  | this file, code prompts | 76.6 | 160.6 | 161.7 |
+
+- MTP plus llama.cpp's n-gram drafting (`ngram-mod`, which proposes continuations of text already in the
+  conversation), n=4,
+  both files in one run (`20261125-084119-speed`), same prompts and settings:
+
+  | t/s | MTP n4 | MTP n4 + ngram |
+  |---|---|---|
+  | original | 103.7 | 103.4 |
+  | this file | 139.6 | **145.2** |
+  | original, code prompts | 116.0 | 115.0 |
+  | this file, code prompts | 160.3 | **177.4** |
+  | this file, Thai prompts | 112.3 | 112.4 |
+
+  The n-gram drafts help this file on code only (+11%, also +11% in an earlier run, `20261125-081210-speed`);
+  the original gains nothing from them in the same run. Tool calls, Thai and English: no change.
+
+- Images, with the original's unchanged `mmproj-F32.gguf` (`20261124-211030-vision-check`): 12 questions on 6
+  screen images (dialog buttons, receipt numbers, a Thai dialog, a table, a code-editor error, coloured boxes):
+  **12/12, the same as the original** (English 9/9, Thai 3/3). Twelve questions only show a large loss: a loss of
+  up to 18.4 points is not ruled out.
+
+## Use
+
+```
+llama-server -m DeepSeek-V4-Pro-Qwen3.5-9B-MTP-Mew-Surgeon-th-en-Q4_K_M.gguf --spec-type draft-mtp --spec-draft-n-max 4 -ngl 99
+```
+
+For code, add n-gram drafting: `--spec-type draft-mtp,ngram-mod` (the setting measured above). Drafts of either
+kind are kept only where the model itself agrees, so quality does not change (checking a draft in one batch can
+round slightly differently, so a reply may now and then differ by a word).
+
+For images, add `--mmproj mmproj-F32.gguf` from the original repository (unchanged; see the line above).
+Sampling as the original recommends. The chat template is embedded in the file.
+
+## Credits
+
+All of this model's skills are the original authors' work; this repository only removed vocabulary.
+
+- **[Jackrong](https://huggingface.co/Jackrong)**: [DeepSeek-V4-Pro-Qwen3.5-9B](https://huggingface.co/Jackrong/DeepSeek-V4-Pro-Qwen3.5-9B),
+  a Qwen3.5-9B distilled from DeepSeek-V4-Pro (about 250K maths and STEM samples, SFT then GSPO), and the
+  [MTP GGUF and vision projector](https://huggingface.co/Jackrong/DeepSeek-V4-Pro-Qwen3.5-9B-MTP-GGUF) this file
+  was cut from. Their card thanks Kyle Hessling for hardware, training support and evaluation, and Unsloth for the
+  fine-tuning tooling.
+- **[Qwen](https://huggingface.co/Qwen)**: the Qwen3.5-9B base model.
+- **[DeepSeek](https://huggingface.co/deepseek-ai)**: DeepSeek-V4-Pro, the teacher model.
+- **[llama.cpp](https://github.com/ggml-org/llama.cpp)**: the GGUF format, MTP and n-gram drafting, and the
+  server every number above was measured with.
+
+ขอบคุณ Jackrong ผู้ทำโมเดลต้นฉบับ, ทีม Qwen, DeepSeek และ llama.cpp ความสามารถทั้งหมดของโมเดลเป็นผลงานของต้นฉบับ
+repo นี้แค่ตัดคำศัพท์ที่ไม่ใช้ออก
+
+If you use this model, please cite the original:
+
+```bibtex
+@misc{jackrong_deepseek_v4_pro_qwen35_9b,
+  title     = {DeepSeek-V4-Pro-Qwen3.5-9B},
+  author    = {Jackrong},
+  year      = {2026},
+  publisher = {Hugging Face}
+}
+```
+
+## License
+
+Apache-2.0, as the original model and its base (Qwen3.5-9B). Changes from the original file: vocabulary rows and
+tokenizer entries removed and renumbered as described above; no weight was retrained or requantized.

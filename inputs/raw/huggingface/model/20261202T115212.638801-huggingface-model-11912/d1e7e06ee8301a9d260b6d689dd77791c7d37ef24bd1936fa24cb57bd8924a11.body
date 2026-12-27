@@ -1,0 +1,74 @@
+---
+license: apache-2.0
+base_model: OpenMOSS-Team/MOSS-Audio-8B-Thinking
+base_model_relation: quantized
+library_name: mlx
+pipeline_tag: audio-text-to-text
+tags:
+- mlx
+- mlx-audio
+- audio
+- audio-understanding
+- sound-effects
+- music
+- apple-silicon
+- 4bit
+---
+
+# MOSS-Audio-8B-Thinking, MLX 4-bit
+
+[OpenMOSS-Team/MOSS-Audio-8B-Thinking](https://huggingface.co/OpenMOSS-Team/MOSS-Audio-8B-Thinking) converted to MLX for
+Apple Silicon. It understands audio in general, not only speech: sound effects, ambience, music, voice tone and
+non-human voices. It writes timestamped descriptions and answers questions about a clip.
+
+## Quantization
+
+- Language model linears, token embeddings and `lm_head`: 4-bit affine, group size 64.
+- Audio encoder, adapter and DeepStack mergers: **kept in bf16**. Their outputs feed the language model unattenuated,
+  so quantization error there isn't absorbed.
+- The audio-path tensors are byte-identical to fredchu's and RumiLabs' MLX ports. At 8 bits, the whole checkpoint has
+  the same layout as FractalSurfer's MOSS-Music 8-bit.
+
+| | Size | Peak RAM | Decode speed (M5 Max, 32-core GPU) |
+|---|---|---|---|
+| this (4-bit) | 5.9 GB | 7.1 GB | 87 tokens/s |
+
+## How it does
+
+On a 355-item benchmark of
+sound effects, ambience, music, voice delivery, accents, non-human voices and timed scenes, all generated with
+known labels, with greedy decoding:
+
+| | multiple choice (298) | detailed descriptions, 12 scenes (events heard) |
+|---|---|---|
+| this model, 8-bit, thinking | 59 % | ~43 / 60 |
+| this model, 4-bit, thinking | 62 % | ~32 / 60 |
+| this model, thinking off | 59 % | long and repetitive |
+| Gemini 3.8 Flash (medium) | 58 % | — |
+| Gemini 4 Hydrogen (low) | 69 % | ~45 / 60 |
+
+- **8-bit vs 4-bit.** They are equivalent on questions (McNemar p = 0.85 at equal thinking). On open descriptions
+  4-bit is clearly worse: it sometimes loops or misses most of a scene.
+- **Thinking.** Answers stop improving at about 250 thinking tokens. Descriptions use up to about 850, so a cap of
+  around 1,024 only catches runaway loops (about 1 % of questions).
+- **Weak spots.** Tempo and key are unreliable. Sources are sometimes misnamed (a door creak heard as a motor),
+  while timestamps are good to about a second.
+
+## Use
+
+With [mlx-audio](https://github.com/Blaizzy/mlx-audio) (tested with 0.6.8):
+
+```python
+from mlx_audio.stt import load
+model = load("jmcgomes/MOSS-Audio-8B-Thinking-MLX-4bit")
+print(model.generate("clip.wav", prompt="Describe this audio in detail, with timestamps.", max_tokens=2000).text)
+```
+
+The model reasons inside `<think>…</think>` before answering. To skip the reasoning, end the prompt with an empty
+think block (`<think>\n\n</think>\n\n`) after the assistant turn starts. That costs about 3 points on questions
+and is about 20× faster, but descriptions get long and repetitive without reasoning.
+
+## License
+
+Apache-2.0, the same as the original model. All credit goes to the OpenMOSS team: see the
+[MOSS-Audio technical report](https://arxiv.org/abs/2606.01802).

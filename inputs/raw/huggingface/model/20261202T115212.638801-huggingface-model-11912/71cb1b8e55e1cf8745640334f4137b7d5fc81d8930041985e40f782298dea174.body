@@ -1,0 +1,56 @@
+---
+library_name: cuteafd
+license: apache-2.0
+base_model: baidu/ERNIE-5.5-Flash-Preview-BF16
+datasets:
+- wrldsuksgo2mars/agentic-quant-panel-v2
+tags:
+- exl3
+- mixture-of-experts
+---
+
+# ERNIE 5.5 Flash Preview EXL3 K4 MC
+
+## What multi-core means
+
+All views share one K4 copy of the target and dSpark routed experts. The embedding,
+LM head, routers, indexers and dSpark special heads retain their source bytes.
+
+| View | Indexed payload | Use |
+| --- | ---: | --- |
+| original (default) | 153.93 GiB | Native target and dSpark core |
+| k8-compact | 146.93 GiB | Compact K8 target and dSpark core |
+| k6-compact | 145.18 GiB | Smallest stored core |
+
+## How it was made
+
+The source is `baidu/ERNIE-5.5-Flash-Preview-BF16@33a9925b17506c5ff57accac2b31a6520c951c4e`. Baidu's expert QAT targets MXFP4 W4A8.
+This checkpoint encodes its BF16 weights using EXL3. The panel uses token-budgeted
+real source code, worked mathematics, function-call schemas and multilingual text.
+ERNIE chat rendering uses thinking mode with high reasoning effort. ExLlamaV3
+standard rows follow in raw-token order. Long-context witnesses are reserved for
+parity checks. Calibration uses all 64 DSA indexer heads with flash filtering off.
+
+| Recipe | Setting |
+| --- | --- |
+| Codebook | MUL1 0x83DCD12D, whole projection side 1, automatic output scales |
+| Widths | K4 experts, K8 and K6 core from the same Hessian |
+| Seed and regularizer | 787 and 0.025 × mean diagonal |
+| Covariance | FP32 products of up to 128 rows, FP64 sum, FP32 storage |
+| Replay | Serialized BF16 reconstructions of K8 core and K4 experts feed the causal pass |
+| Calibration | 1,065,579 agentic tokens followed by 512,000 standard tokens |
+| Recovery | All natural top-10 routes, then ranks 11–20 with learnable expert scales and renormalized gamma, then raw-XTX identity observations to reach 1,024 |
+| Combine | Ascending expert order in FP32, then latent normalization and fc2 |
+
+HCA output group `g` uses the standard EXL3 bundle `linear_o_group_proj.groups.g` in
+each compact index. Apply group `g` to its own input channels and concatenate the
+eight outputs in ascending group order. The original index stores the native matrix.
+
+## Running it
+
+Load the default index for the native core. MC-aware loaders select a compact
+index through `cuteafd-mc.json`. Serving requires ERNIE 5.5 and EXL3 MUL1 support.
+
+## License
+
+The [Apache License 2.0](LICENSE) accompanies the checkpoint.

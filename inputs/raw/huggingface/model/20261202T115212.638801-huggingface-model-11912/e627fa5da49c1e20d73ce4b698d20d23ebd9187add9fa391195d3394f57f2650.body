@@ -1,0 +1,210 @@
+---
+base_model: RadixArk/DaisyRose-27B
+base_model_relation: quantized
+library_name: llama.cpp
+license: apache-2.0
+language:
+- en
+- zh
+pipeline_tag: image-text-to-text
+tags:
+- gguf
+- llama.cpp
+- quantization
+- imatrix
+- 2-bit
+- low-vram
+- unsloth-dynamic
+- qwen3.8
+- daisyrose
+- radixark
+- multimodal
+- vision-language
+- image-text-to-text
+- agent
+- reasoning
+- chat
+- text-generation
+- cpu-inference
+- edge
+---
+
+# DaisyRose-27B — UD-IQ2_XS (Unsloth-Dynamic-V3.1-style)
+
+**7.69 GB · 2.31 bpw · 755 tensors · 12 quantization types · runs 27B on an 8 GB GPU**
+
+A **UD-IQ2_XS** requantization of [RadixArk/DaisyRose-27B](https://huggingface.co/RadixArk/DaisyRose-27B) —
+RadixArk's RL-only post-train of Qwen3.8-27B (~1,200 curated long-horizon agent tasks, 18 days on 144 H200s).
+
+DaisyRose-27B keeps Qwen3.8-27B's architecture, tokenizer and chat template **byte-for-byte identical**
+(verified on `config.json`, `tokenizer.json`, `vocab.json`, `merges.txt`), which is what makes a
+Unsloth V3.1 tensor map for Qwen3.8-27B transfer to it at all. So that is exactly what this is:
+**the per-tensor layer selection read straight out of Unsloth's `UD-IQ2_XS` header, applied to DaisyRose's weights.**
+
+> ⚠️ **Not an official Unsloth release.** The *recipe* is Unsloth's Dynamic V3.1 layer selection;
+> the weights, imatrix and packaging are community work. See [Honest limitations](#-honest-limitations).
+
+## Files — two variants, same weights
+
+| File | Size | Tensors | Blocks | MTP head | Use when |
+|---|---:|---:|---:|---|---|
+| `RadixArk_DaisyRose-27B-UD-IQ2_XS.gguf` | **7.69 GB** | 755 | 64 | ❌ no | smallest file; llama.cpp / Ollama / LM Studio |
+| `RadixArk_DaisyRose-27B-UD-IQ2_XS-MTP.gguf` | **7.93 GB** | 770 | 65 | ✅ **yes** (Q4_0) | speculative decoding (`--spec-type draft-mtp`) |
+| `mmproj-DaisyRose-27B-f16.gguf` | 0.93 GB | — | — | — | **needed for image input** |
+
+Both are quantized with the identical 755-tensor UD recipe. The `-MTP` file additionally carries the
+NextN / MTP block (`blk.64.*`, 15 tensors, 8 of them at Q4_0 + 7 F32 norms) for **+0.24 GB**.
+`block_count` is 64 in the lean file and **65** in the MTP file — both are internally consistent, so
+the lean file loads everywhere and the MTP file loads in engines that understand the NextN layer.
+
+Size reference: Unsloth's own `Qwen3.8-27B-UD-IQ2_XS` is **7.63 GB**. The lean file is **+0.83%**.
+
+## Quantization mix (this is what "UD" means)
+
+755 tensors, each assigned its own type:
+
+| Type | Count | Where it went |
+|---|---:|---|
+| F32 | 353 | norms, `ssm_a`, `ssm_conv1d`, `ssm_dt` |
+| IQ2_XXS | 115 | bulk FFN `down` / `up` / `gate` |
+| IQ1_S | 63 | cheapest FFN layers |
+| Q8_0 | 48 | DeltaNet `ssm_beta_alpha` |
+| IQ3_XXS | 45 | `attn_gate`, `ssm_out` |
+| IQ2_XS | 45 | attention `q` |
+| IQ2_S | 42 | attention |
+| IQ3_S | 25 | final block attention |
+| Q4_K | 13 | attention `v` |
+| Q3_K / Q2_K / IQ4_XS | 2 / 2 / 2 | output head, final block |
+
+Early layers sit at IQ1_S, the last block gets IQ3_S/Q3_K/IQ4_XS, and `output` keeps Q3_K — the
+classic UD curve, more bits where they matter.
+
+## Which engine can load this
+
+| Engine | Status |
+|---|---|
+| **llama.cpp ≥ `b94959a`** (Nov 19 2026) | ✅ loads + generates — `ftype IQ2_XS - 2.3125 bpw` |
+| **llama.cpp < `b94959a`** | ❌ **`check_tensor_dims: tensor 'blk.0.ssm_beta.weight' not found`** |
+| **inx** (`Mr-DS-ML-85/Infernix`) | ❌ fails — `Tensor not found: blk.16.attn_qkv.weight` (see below) |
+| SGLang / vLLM | ❌ not supported — needs BF16/FP8/NVFP4, not GGUF |
+| Ollama / LM Studio / KoboldCpp | ⚠️ only if their bundled llama.cpp is ≥ `b94959a` |
+
+> ### ⚠️ Minimum llama.cpp version — read this
+>
+> These files use the **merged** qwen3.5 tensor layout (`attn_qkv_gate`, `ssm_beta_alpha`). Support for
+> it was added to llama.cpp in commit **`b94959a` (19 Nov 2026, "CUDA: implement support for duplicate
+> expert IDs")** — the `ssm_beta_alpha` code path does **not exist** in the parent commit.
+>
+> Builds older than that abort at load with:
+> ```
+> llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ssm_beta.weight' not found
+> ```
+>
+> Example: build `1574 / 6afa9a31` (4 Nov 2026) fails; build `b94959a` (19 Nov 2026) works.
+> **Update llama.cpp** (`git pull && cmake --build build --target llama-cli llama-server`) if you see that error.
+
+### The `inx` incompatibility, precisely
+
+This file uses the **merged** GGUF layout that `bartowski`'s converter emits:
+`blk.N.attn_qkv_gate.weight` (16384) and `blk.N.ssm_beta_alpha.weight` (96).
+
+Unsloth's and `inx`'s loader expect the **split** layout:
+`attn_qkv` (10240) + `attn_gate` (6144), and `ssm_alpha` (48) + `ssm_beta` (48).
+
+llama.cpp's `qwen35` loader accepts *both* — but **only since `b94959a`**: `attn_qkv_gate` /
+`ssm_beta_alpha_cat` are created with `TENSOR_NOT_REQUIRED` and sliced at graph-build time
+(`src/models/qwen35.cpp:82-91, 243-259, 382-393`).
+`inx` currently assumes only the split form (`crates/infernix-engine/src/llama_cuda.rs:4715-4721`).
+
+Everything else about `inx` already works on this file: it parses all 755 tensors, detects all
+12 quant types (`kernel] auto-detect: formats=[F32, IQ1_S, IQ2_S, IQ2_XS, IQ2_XXS, IQ3_S, IQ3_XXS, IQ4_XS, Q2_K, Q3_K, Q4_K, Q5_0, Q8_0]`),
+plans `--pof auto` correctly (`layers 0..15 on the host 1.30 GB, 15..64 on the GPU 5.50 GB`) and only
+then trips on the name lookup.
+
+## Usage
+
+```bash
+# llama.cpp
+llama-server -m RadixArk_DaisyRose-27B-UD-IQ2_XS.gguf \
+  --mmproj mmproj-DaisyRose-27B-f16.gguf \
+  -ngl 14 -c 8192 --jinja -fa
+```
+
+With MTP (speculative decoding):
+
+```bash
+llama-server -m RadixArk_DaisyRose-27B-UD-IQ2_XS-MTP.gguf \
+  --mmproj mmproj-DaisyRose-27B-f16.gguf -ngl 14 -c 8192 --jinja -fa \
+  --spec-type draft-mtp
+```
+
+On an RTX 4060 8 GB, `-ngl 14 -c 1024`: lean file **5.7 tok/s**, MTP file **5.2 tok/s** plain decode.
+MTP acceptance was not measured.
+`-ngl 99` will OOM — 7.69 GB of weights leaves no room for a KV cache on an 8 GB card.
+
+Thinking mode is on by default. The template default is `reasoning_effort = xhigh`.
+
+## How it was built
+
+```bash
+llama-quantize --allow-requantize \
+  --imatrix          imatrix_daisyrose_aug.gguf \
+  --tensor-type-file ud_iq2xs_daisyrose.tensor-types.txt \
+  --prune-layers 64 \
+  bartowski/RadixArk_DaisyRose-27B-GGUF  Q8_0  \
+  RadixArk_DaisyRose-27B-UD-IQ2_XS.gguf  iq2_xs  12
+```
+
+* **Source:** `bartowski`'s **Q8_0** (8.37 bpw). `--allow-requantize` is required because the source is
+  already quantized; Q8_0 is close to lossless so the double-quant penalty is small.
+* **Recipe:** the 755 per-tensor targets were read out of Unsloth's `UD-IQ2_XS` GGUF header over HTTP
+  range requests (no 851-tensor download), then transliterated to this file's tensor layout.
+* **imatrix:** `bartowski`'s DaisyRose imatrix — model-matched, 583 chunks of `calibration-v6.txt` —
+  augmented with two neutral entries (below).
+* **MTP:** the lean file strips it via `--prune-layers 64`, matching Unsloth's V3.1 convention for
+  quants at or below `UD-Q2_K_XL` (`nextn_predict_layers = 0`). The `-MTP` file is quantized in one
+  pass **without** pruning, so `block_count=65` and `nextn_predict_layers=1` come out of the source
+  natively — no metadata surgery. Its 15 NextN tensors are pinned to Q4_0 (norms stay F32).
+
+## 🔍 Honest limitations
+
+Read this before trusting the file.
+
+1. **No quality evaluation was run.** No KL-divergence, no Divergence-300, no benchmark scores.
+   Every number Unsloth publishes for `UD-IQ2_XS` is *their* file, not this one. Treat quality as unverified.
+2. **Merged tensors cost fidelity.** A merged `attn_qkv_gate` can only hold one type, so each
+   `(attn_qkv, attn_gate)` pair was collapsed to the **higher-precision** of its two Unsloth targets.
+   That is why Q8_0 is 48 here vs 96 in Unsloth's file, and IQ2_XXS 115 vs 146. The bit budget is
+   close but not identical.
+3. **Two imatrix entries are synthetic.** Neither `bartowski`'s nor Unsloth's imatrix contains
+   `token_embd.weight` or `output.weight`, and `ggml_quantize_requires_imatrix()` hard-asserts for IQ
+   types. Two neutral all-ones entries were spliced in — equivalent to "no importance data" for those
+   tensors only.
+4. **The calibration corpus is DaisyRose's, not Unsloth's.** V3.1's gain comes from its layer
+   selection *and* its calibration set. This file has the former plus a different (model-matched) imatrix.
+5. **Metadata was repaired by hand.** `--prune-layers` leaves `attention.recurrent_layers` at length 65
+   and `nextn_predict_layers=1` while setting `block_count=64`, which makes the loader reject the file.
+   Both were rewritten (`recurrent_layers[64]`, `nextn_predict_layers=0`). No data offsets moved.
+6. **No MTP in the lean file** — use the `-MTP` variant for speculative decoding. Two files rather
+   than a sidecar because `inx`'s sidecar path (`MTP/mtp-*.gguf`) only auto-triggers when the main
+   file declares `nextn_predict_layers > 0`, which llama.cpp rejects without the tensors present.
+   Baking MTP in avoids that trap entirely.
+7. **Vision untested.** The mmproj is copied verbatim from the source repo, not re-validated.
+
+## Verification actually performed
+
+* **Recipe check — PASS**: 755/755 tensors, 0 missing, 0 unexpected, **0 type mismatches**
+* **llama.cpp `b94959a`**: loads, thinks, generates. `ftype IQ2_XS - 2.3125 bpw`
+* **RTX 4060 8 GB**: 5.7 tok/s gen / 29 tok/s prompt, `-ngl 14 -c 1024`
+* Lean file metadata: `block_count=64`, `nextn_predict_layers=0`, no `blk.64.*` tensors
+* MTP file metadata: `block_count=65`, `nextn_predict_layers=1`, 15 `blk.64.*` tensors, **770/770
+  tensors match recipe — PASS**; loads and generates in llama.cpp
+
+## Credits
+
+* Base model: [RadixArk/DaisyRose-27B](https://huggingface.co/RadixArk/DaisyRose-27B) — Apache-2.0
+* Upstream: [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) — Apache-2.0
+* Source GGUF + imatrix: [bartowski](https://huggingface.co/bartowski/RadixArk_DaisyRose-27B-GGUF)
+* Dynamic V3.1 layer selection: [Unsloth](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF)
+
+Licensed **Apache-2.0**, inherited from DaisyRose-27B / Qwen3.8-27B.

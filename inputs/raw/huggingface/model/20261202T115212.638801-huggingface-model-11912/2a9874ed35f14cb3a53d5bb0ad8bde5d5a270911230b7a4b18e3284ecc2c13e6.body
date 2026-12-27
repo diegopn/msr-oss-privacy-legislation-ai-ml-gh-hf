@@ -1,0 +1,75 @@
+---
+base_model: Qwen/Qwen3.6-35B-A3B
+license: apache-2.0
+tags:
+- basalt
+- qwen3_5_moe
+- moe
+library_name: basalt
+---
+
+![Basalt](assets/basalt-banner.png)
+
+# Qwen3.6-35B-A3B for Basalt
+
+Website: [basalt.jgulfo.com](https://basalt.jgulfo.com)
+
+Model file for [Basalt](https://github.com/jesdga95/basalt), a local inference engine for NVIDIA Blackwell GPUs (sm_120)
+with an OpenAI- and Anthropic-compatible API. Basalt runs this model on one Blackwell card with every weight on the card.
+Needs Basalt 0.6.1 or later.
+
+One self-contained file: weights, the tokenizer and chat template, the vision tower and the model's own MTP drafter, built from
+Qwen's official BF16 checkpoint ([Qwen/Qwen3.6-35B-A3B](https://huggingface.co/Qwen/Qwen3.6-35B-A3B), revision `345d467b`).
+
+| file | size | experts | KLD, top-1 |
+|---|---:|---|---|
+| `Qwen3.6-35B-A3B-NVFP4.basalt` | 22.6 GB (21.1 GiB) | NVFP4 | 0.0119 ± 0.0004, 96.82% |
+
+SHA-256: `57fca1e920fce077e917c5a9d3b9e9f7052a2d94c627d67a8c26ef6472bbd536`
+
+- **Context:** up to 262,144 tokens (`--max-context`, default 8,192); `--kv int8` or `--kv nvfp4` shrink the cache.
+- **Drafter:** the MTP drafter is on by default; drafted tokens are verified, so the output is the model's own. `--spec 0` turns it off.
+- **Cards:** one Blackwell card (multi-GPU modes are refused for this model).
+
+## What is in the file
+
+| part | format |
+|---|---|
+| Routed experts (256 per layer, top 8) | NVFP4, rounded from BF16 on the GPU |
+| Attention, GDN and shared-expert matrices | Q8_0 |
+| Router, shared-expert gate, token embedding | BF16 |
+| Output head | F8_E4M3 rows, an FP32 scale per row |
+| MTP drafter | the model's own layer |
+
+## Speed
+
+`basalt-bench --seed 1 -r 2` on an RTX 5090 at 400 W, `--kv int8`, the MTP drafter at its default:
+
+| test | tok/s | draft acceptance |
+|---|---:|---:|
+| Prompt read, 16K tokens | 25,517 | |
+| Decode, conversation | 544 | 68.3% |
+| Decode, structured output | 1,005 | 98.3% |
+| Decode, prose | 503 | 62.3% |
+
+## Quality
+
+Against Qwen's BF16 model in vLLM on the Basalt [quality suite](https://github.com/jesdga95/basalt/blob/main/docs/precision/quality-suite.md),
+417 chat, code, reasoning, multilingual, tool-call and long-context conversations whose assistant turns the BF16 model wrote itself
+(190,794 scored tokens, greedy, thinking off): mean KLD 0.0119 ± 0.0004, top-1 agreement 96.82 ± 0.10%, PPL ratio 1.0113.
+The reference is in [jesdga/basalt-quality-v2](https://huggingface.co/datasets/jesdga/basalt-quality-v2) (`qwen36-35b-a3b/`);
+score a pack with `basalt-bench --model PACK.basalt --quality ref_qwen36_35b_assistant.safetensors --quality-max-context 34000`.
+
+## Run
+
+```sh
+hf download jesdga/Qwen3.6-35B-A3B-Basalt Qwen3.6-35B-A3B-NVFP4.basalt --local-dir models
+bin/basalt serve models/Qwen3.6-35B-A3B-NVFP4.basalt
+```
+
+More: [Qwen3.6-35B-A3B on Basalt](https://github.com/jesdga95/basalt/blob/main/docs/models/qwen36-35b-a3b.md).
+
+## License
+
+Qwen3.6-35B-A3B is released by Qwen under Apache-2.0. This file is a modified (quantized and repacked) form of the original
+weights, distributed under the same license. This is not an official Qwen release. The Basalt engine is MIT.

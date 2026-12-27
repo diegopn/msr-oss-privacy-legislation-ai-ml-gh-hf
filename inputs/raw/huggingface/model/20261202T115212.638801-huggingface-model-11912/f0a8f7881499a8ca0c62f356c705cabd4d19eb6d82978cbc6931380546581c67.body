@@ -1,0 +1,96 @@
+---
+license: apache-2.0
+library_name: llama.cpp
+pipeline_tag: image-text-to-text
+base_model: occ-ai/OCC-4B
+base_model_relation: quantized
+tags:
+- gguf
+- qwen3_5
+- vision
+---
+
+<p align="center">
+    <img src="figures/occ.png" alt="OCC" width="320" />
+</p>
+
+<p align="center">
+    <a href="https://huggingface.co/occ-ai/OCC-4B"><b>Model</b></a>&nbsp;&nbsp;|&nbsp;&nbsp;<a href="https://github.com/optimal-cognitive-core/OCC/blob/main/OCC_Technical_Report.pdf"><b>Technical Report</b></a>&nbsp;&nbsp;|&nbsp;&nbsp;<a href="https://github.com/optimal-cognitive-core/OCC"><b>GitHub</b></a>
+</p>
+
+# OCC-4B-GGUF
+
+The GGUF release of OCC-4B accepts text and images and generates text. OCC-4B is a Qwen3.5-4B fine-tune for multi-turn assistant tasks and tool use. [Base model](https://huggingface.co/occ-ai/OCC-4B)
+
+## GGUF variants
+
+| Variant | Model file | Size |
+| --- | --- | ---: |
+| BF16 | `OCC-4B-BF16.gguf` | 8.67 GB |
+| F16 | `OCC-4B-F16.gguf` | 8.67 GB |
+| Q8_0 | `OCC-4B-Q8_0.gguf` | 4.61 GB |
+| Q6_K | `OCC-4B-Q6_K.gguf` | 3.56 GB |
+| Q5_K_M | `OCC-4B-Q5_K_M.gguf` | 3.16 GB |
+| Q4_K_M | `OCC-4B-Q4_K_M.gguf` | 2.78 GB |
+| Q4_0 | `OCC-4B-Q4_0.gguf` | 2.61 GB |
+| IQ4_XS | `OCC-4B-IQ4_XS.gguf` | 2.59 GB |
+
+IQ4_XS was quantized directly from the BF16 model without an importance matrix.
+
+## Files
+
+Choose one language-model file from the table. For image input, also download `mmproj-OCC-4B-F16.gguf`, the FP16 vision encoder and projector shared by all variants.
+
+## Usage
+
+Run llama.cpp from the directory containing the downloaded files. This command serves IQ4_XS with image support.
+
+```sh
+llama-server --offline -m OCC-4B-IQ4_XS.gguf \
+  --mmproj mmproj-OCC-4B-F16.gguf --jinja --reasoning off \
+  --host 127.0.0.1 --port 8080
+```
+
+The embedded template defaults to instruct mode. The tested server injects its own thinking flag, so the command sets its default explicitly. A chat request can enable thinking with `"chat_template_kwargs": {"enable_thinking": true}`.
+
+Save a PNG image as `image.png` in your working directory to run this example. Text-only requests can pass a string as the user message content.
+
+```python
+import base64
+from pathlib import Path
+import requests
+
+image = base64.b64encode(Path("image.png").read_bytes()).decode()
+response = requests.post(
+    "http://127.0.0.1:8080/v1/chat/completions",
+    json={
+        "messages": [{"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + image}},
+            {"type": "text", "text": "What is in this image?"},
+        ]}],
+        "temperature": 0,
+        "max_tokens": 64,
+    },
+    timeout=300,
+)
+response.raise_for_status()
+print(response.json()["choices"][0]["message"]["content"])
+```
+
+## License
+
+This model is licensed under the [Apache License 2.0](LICENSE).
+
+## Citation
+
+If you find our work helpful, feel free to give us a cite.
+
+```bibtex
+@misc{occ4b,
+    title  = {{OCC-4B} Technical Report},
+    author = {{OCC AI}},
+    month  = {November},
+    year   = {2026},
+    url    = {https://github.com/optimal-cognitive-core/OCC/blob/main/OCC_Technical_Report.pdf}
+}
+```

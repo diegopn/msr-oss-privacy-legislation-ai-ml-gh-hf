@@ -1,0 +1,265 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+base_model: thinkingmachines/Inkling-2-Mini
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+language:
+  - en
+  - zh
+tags:
+  - inkling2_loop
+  - awq
+  - int4
+  - w4a16
+  - low-latency
+  - speculative-decoding
+  - vllm
+  - compressed-tensors
+  - dspark
+  - single-gpu
+  - tool-calling
+  - fp8-kv
+  - prefix-caching
+---
+
+# Inkling-2-Mini AWQ INT4 (W4A16) for single-GPU vLLM
+
+This `compressed-tensors` AWQ INT4 checkpoint of Thinking Machines’ 26.4B-parameter Inkling-2-Mini takes about **16.1 GiB on disk**. It runs on a single GPU with a pinned, patched vLLM build. Use the 24 GB RTX 4090 recipe for multi-turn tool sessions with long histories, or the opt-in direct completion route for short text and JSON replies your application can validate. [Base model](https://huggingface.co/thinkingmachines/Inkling-2-Mini) · [24 GB Agent setup](#24-gb-long-session-agent-recipe) · [Short-answer benchmarks](#short-answer-latency-under-load) · [vLLM setup](#quick-start-with-vllm)
+
+## 24 GB long-session Agent recipe
+
+On one **RTX 4090**, switching this checkpoint from BF16 to FP8 KV brought session p50 from **74.3 s to 23.7 s** across eight simulated Python repair sessions with four concurrent clients. Both replays used the same 5 GiB KV budget with prefix caching enabled. The FP8 profile peaked at **22.22 GiB** of device memory.
+
+| Checkpoint and KV cache | Completed within 90 s | Session p50 | Slowest session | Later-turn prompt tokens served from cache |
+| --- | ---: | ---: | ---: | ---: |
+| This checkpoint, BF16 KV | 8/8 | 74.3 s | 84.6 s | 4.2% |
+| **This checkpoint, FP8 KV** | **8/8** | **23.7 s** | **42.7 s** | **95.3%** |
+| Community AWQ, FP8 KV | 8/8 | 24.6 s | 43.0 s | 95.3% |
+
+Each row is one replay of eight sessions drawn from four fixtures in English and Chinese. Sessions begin with 30,720 history tokens and use simulated tools to read source, choose an allowed edit and check the result. All rows use `/v1/chat/completions`, a 5 GiB KV budget, a 32,768-token context limit, prefix caching and the bundled DSpark K7 drafter. Session p50 uses the nearest-rank method. The FP8 run reused **95.3%** of later-turn prompt tokens from cache, up from 4.2% with BF16. First valid tool call p95 was 23.7 s with BF16 and 23.2 s with FP8. Community AWQ reached 24.6 s session p50 with the same FP8 settings. [Pinned community checkpoint](https://huggingface.co/Ar4ikov/Inkling-2-Mini-AWQ-W4A16-ASYM-INT4/tree/cefb5471184f37ce459877174e234b651f1d4773)
+
+Extract the Agent recipe archive. From its directory, point the preparation script at the [pinned vLLM environment](#quick-start-with-vllm) and the launch script at your local checkpoint. The preparation script adds FP8 KV support through a local overlay. [24 GB Agent recipe archive](./Inkling-2-Mini-24GB-Agent-Recipe.tar.gz) · [vLLM FP8 KV support](https://github.com/vllm-project/vllm/commit/43b5a7585b9fec9465d4a2440de0b0d869702ed7)
+
+```bash
+bash prepare_agent.sh --venv /path/to/venv
+bash serve_agent.sh --checkpoint /path/to/checkpoint --port 18328
+```
+
+Connect your client to `http://127.0.0.1:18328/v1` with model name `inkling`. The archive includes a functional check and the benchmark replay. The recipe passed five functional checks and all eight code-repair sessions after extraction to a fresh directory on RTX 4090.
+
+## Short-answer latency under load
+
+| GPU | Workload | Standard chat completion p95 | Direct short-answer completion p95 | Correct within 500 ms, standard → direct |
+| --- | --- | ---: | ---: | ---: |
+| RTX 4090 | 8 short clients | 1.73–1.79 s | **367–378 ms** | 0/36 → **36/36** |
+| RTX 6000 Ada | 16 short clients | 2.36 s | **411 ms** | 0/36 → **36/36** |
+| RTX 5090 | 8 short clients | 1.71–2.04 s | **182–185 ms** | 5/28 → **28/28** |
+| RTX 5090 | 4 × ~32K-token retrievals + 12 short requests per round (29.36 GiB peak VRAM) | 1.83–1.94 s | **241–249 ms** | 0/48 → **48/48** |
+
+Each row compares routes on the same single-GPU server using this checkpoint and Intuit DSpark K7. The opt-in direct route skips generated reasoning for eligible text and JSON requests. Completion p95 measures elapsed time from the local client sending the request to receiving a complete, correct reply on synthetic tasks. The client renders and tokenizes direct prompts before timing starts. Counts are per replay. The RTX 5090 mixed workload used 11 GiB of BF16 KV and staggered the short requests during the retrieval workload. Long retrievals used standard chat throughout. [Per-GPU settings](#benchmarks) · [Replay guide in the recipe archive](./Inkling-2-Mini-AWQ-INT4%20Recipe.tar.gz)
+
+At **32 concurrent short clients**, one RTX 6000 Ada served **61.6–62.8 requests/s** with **704–719 ms p95** on the direct route. All 112 short checks passed per run.
+
+Our recipe quantizes the routed experts to asymmetric W4A16 with group size 128, using Chinese and English task dialogues for calibration. The checkpoint retains the original chat template, vision tower and bundled BF16 DSpark drafter. The tested 8K profile with 5 GiB BF16 KV peaked at **22.5 GiB** on RTX 4090 and **22.8 GiB** on RTX 5090.
+
+Use the opt-in `/v1/completions` route for short answers your application can validate, such as field extraction and JSON. Standard `/v1/chat/completions` handles general chat, images and tools.
+
+## AWQ checkpoint comparison on Ada
+
+| GPU | Community AWQ | This checkpoint | Throughput gain |
+| --- | ---: | ---: | ---: |
+| RTX 4090 | 580–632 tokens/s | 640–662 tokens/s | **5–10%** |
+| RTX 6000 Ada | 592–663 tokens/s | 719–775 tokens/s | **17–21%** |
+
+The throughput comparison used bundled DSpark K7, eight concurrent clients and fixed inputs and outputs of 96 tokens each. In a separate 12-request serial replay on RTX 4090, this checkpoint reached about 173 output tokens/s and community AWQ reached about 190 output tokens/s. [Pinned community AWQ baseline](https://huggingface.co/Ar4ikov/Inkling-2-Mini-AWQ-W4A16-ASYM-INT4/tree/cefb5471184f37ce459877174e234b651f1d4773) · [Benchmark details](#benchmarks)
+
+## Quick start with vLLM
+
+The validated setup uses Linux x86-64 and CUDA 13.2 wheels. Run the examples with vLLM `0.34.1rc1.dev346+g6d779a4ff` patched with PR #69141, Humming `0.1.20`, `compressed-tensors 0.20.1`, `torch 2.14.0+cu132` and `transformers 5.24.1`. The pinned patch SHA-256 is `633ceecec7a109996a03d2a035e98a3ecfbf167d86fb24f7034b425ab0499931`. The launch command selects the PyTorch sampler and sets a short IPC socket directory. [vLLM compressed-tensors support](https://github.com/vllm-project/vllm/pull/69141)
+
+Extract the companion recipe archive and enter its `Inkling-2-Mini-AWQ-INT4` directory. For RTX 4090, run `bash prepare_4090.sh --runtime-only`. For the installer’s RTX 5090 profile, use `INKLING_GPU_PROFILE=5090 bash prepare_4090.sh --runtime-only`. Activate the environment with `source .venv/bin/activate`. If you already have the pinned dependencies in a dedicated environment, activate it and run `INKLING_VENV="$VIRTUAL_ENV" bash prepare_runtime.sh` to apply or verify the bundled patch. Download the checkpoint to a local directory and export its path as `CHECKPOINT`. The launch settings below use the bundled DSpark drafter with 5 GiB BF16 KV and an 8K limit. [Recipe archive](./Inkling-2-Mini-AWQ-INT4%20Recipe.tar.gz)
+
+```bash
+VLLM_RPC_BASE_PATH="${VLLM_RPC_BASE_PATH:-/tmp}" \
+VLLM_USE_FLASHINFER_SAMPLER=0 vllm serve "$CHECKPOINT" \
+  --served-model-name inkling --host 127.0.0.1 --port 18328 \
+  --tensor-parallel-size 1 --dtype bfloat16 --kv-cache-dtype bfloat16 \
+  --max-model-len 8192 --max-num-seqs 8 --max-num-batched-tokens 512 \
+  --kv-cache-memory-bytes 5368709120 --no-enable-prefix-caching \
+  --reasoning-parser inkling --tool-call-parser inkling \
+  --enable-auto-tool-choice --limit-mm-per-prompt '{"image":1}' \
+  --speculative-config '{"method":"dspark","num_speculative_tokens":7,"draft_sample_method":"probabilistic"}'
+```
+
+The 8K launch above uses the bundled drafter for the standard API and the direct completion example. All rows in the short-answer latency table use the external Intuit DSpark drafter with K7. To stage it, run `python stage_models.py intuit-dspark` from the original recipe directory and add `"model":"/absolute/path/to/models/intuit-dspark"` to the speculative configuration. The benchmark runner checks the pinned drafter's `config.json`, `mtp.safetensors` and `source-manifest.json`. Match the per-GPU settings and see `Rebuild and Replay.md` in the recipe archive for replay commands. [Per-GPU settings](#benchmarks) · [Recipe archive](./Inkling-2-Mini-AWQ-INT4%20Recipe.tar.gz)
+
+## Direct short text and JSON with /v1/completions
+
+Applications can opt in for known-field extraction, correction or JSON tasks with an application-level validator. Render the official chat template with `reasoning_effort="none"`, append the assistant-text markers, and submit the token IDs to the completion endpoint with the two original end markers as stops. Buffer and validate the full response before displaying it or acting on it. The example validates the exact expected value of one test request.
+
+```python
+import os
+
+from openai import OpenAI
+from transformers import AutoTokenizer
+
+tokenizer = AutoTokenizer.from_pretrained(os.environ["CHECKPOINT"], local_files_only=True)
+client = OpenAI(base_url="http://127.0.0.1:18328/v1", api_key="unused")
+messages = [{"role": "user", "content": "访客是兰舟，登记编号为 R-7520，备注是携带样品。只写登记编号。"}]
+rendered = tokenizer.apply_chat_template(messages, tokenize=False, reasoning_effort="none")
+markers = ["<|message_model|>", "<|content_text|>", "<|end_message|>", "<|content_model_end_sampling|>"]
+ids = [tokenizer.encode(marker, add_special_tokens=False) for marker in markers]
+if any(len(encoded) != 1 for encoded in ids) or len({encoded[0] for encoded in ids}) != len(ids):
+    raise ValueError("Unexpected assistant marker encoding")
+reply = client.completions.create(
+    model="inkling",
+    prompt=tokenizer.encode(rendered, add_special_tokens=False) + ids[0] + ids[1],
+    max_tokens=32,
+    temperature=0,
+    extra_body={"stop_token_ids": ids[2] + ids[3]},
+)
+if reply.choices[0].finish_reason != "stop" or reply.choices[0].text.strip() != "R-7520":
+    raise ValueError("The response did not complete the requested extraction")
+print(reply.choices[0].text.strip())
+```
+
+## Benchmarks
+
+The fixed-length replay compares checkpoints under the same serving settings. The standard-chat and direct-continuation replay compares routes within each checkpoint. Per-trial summaries and replay scripts are in the companion recipe archive.
+
+Draft acceptance is the fraction of proposed tokens accepted. The speculative 4090 tests reported here use K7. First-visible and exact-completion timing start when the local client sends the request, after any direct-prompt rendering and tokenization. Exact completion measures receipt of the entire output, which the benchmark then validates. We report nearest-rank p95 over attempted requests. Exact-completion p95 is unachieved when fewer than 95% of requests complete correctly. A length stop fails the exact-completion check.
+
+<details>
+<summary>RTX 4090 · standard and direct serving, fixed-length decoding, 7K mixed load</summary>
+
+These single-GPU tests use 5 GiB of BF16 KV, an 8,192-token maximum sequence length, eight client workers and K7. They replay 48 short tasks, including 36 text or JSON requests and 12 tool calls. Each configuration passed the 48 exact checks. The latency columns cover the 36 text and JSON requests, all of which returned visible content.
+
+| Target and route | First visible text p95 | Exact completion p95 | Exact within 500 ms |
+| --- | ---: | ---: | ---: |
+| This checkpoint + Intuit draft, standard chat, single-order replay | 1,647 ms | 1,683 ms | 0/36 |
+| This checkpoint + Intuit draft, direct continuation for text, single-order replay | 181 ms | 334 ms | 36/36 |
+| This checkpoint + Intuit draft, standard chat with both route orders | 1,672–1,691 ms | 1,733–1,794 ms | 0/36 in each |
+| This checkpoint + Intuit draft, direct continuation with both route orders | 211–215 ms | 367–378 ms | 36/36 in each |
+| Community AWQ + Intuit draft, standard chat, single-order replay | 1,759 ms | 1,788 ms | 0/36 |
+| Community AWQ + Intuit draft, direct continuation for text, single-order replay | 263 ms | 385 ms | 36/36 |
+
+Each standard/direct pair used the same server process. The table reports the effect of changing routes within each target. Direct continuation skips generated reasoning for the selected text requests. The standard route handles all 12 tool queries in both configurations. On a 24-case follow-up with the route order reversed, both targets returned visible output for all 20 text queries on the direct route. This checkpoint reached 236 ms first-visible p95 and 475 ms exact completion p95 with 23/24 checks passed. The community target using the same draft reached 218 ms first-visible p95, with exact completion p95 unachieved and 22/24 checks passed. This checkpoint's exact-match failure returned the full title of a task whose reference used its abbreviated title.
+
+A separate 32-case panel was frozen after configuration selection. Its SHA-256 is `9077d05fd528ed7be25143b8311ebe56b1cf1e64753f05e74cd91e6cc0579bee`. With eight concurrent workers, this checkpoint and the community AWQ using the same Intuit drafter both completed 28/28 text and JSON cases correctly within 500 ms on the direct route. First visible p95 was 255 ms on this checkpoint and 234 ms on the community target. Exact completion p95 was 428 ms and 405 ms, respectively. Both passed 31/32 overall. Each target had one tool mismatch, returning the full meeting-room name in an argument where the reference used the short name.
+
+The following test uses only the 36 text and JSON requests. It excludes the 12 tool-call requests. Every configuration completed all 36 requests correctly within 500 ms.
+
+| Direct route, eight concurrent workers | First visible p95 | Exact completion p95 | Draft tokens accepted |
+| --- | ---: | ---: | ---: |
+| Community AWQ + bundled draft | 208 ms | 418 ms | 74.25% |
+| This checkpoint + bundled draft | 211 ms | 421 ms | 74.60% |
+| This checkpoint + Intuit draft | 166 ms | 362 ms | 61.90% |
+
+#### Fixed-length decoding
+
+With the bundled drafter, K7 and 24 requests running at concurrency eight, we fixed both the input and output at 96 tokens per request. The synthetic replay uses `ignore_eos=True` to enforce that output length. The two trials used opposite checkpoint orders and had zero KV preemptions. Each trial used 5 GiB BF16 KV and a common tokenizer.
+
+| Replay | Community draft acceptance | This checkpoint's draft acceptance | Community output tokens/s | This checkpoint's output tokens/s |
+| --- | ---: | ---: | ---: | ---: |
+| This checkpoint first | 30.49% | 36.48% | 632 | 662 |
+| Community first | 29.17% | 34.25% | 580 | 640 |
+
+In the 12-request serial runs, community AWQ and this checkpoint reached 36.84% and 31.43% acceptance, respectively, with about 190 and 173 output tokens/s and median TPOT of 4.49–4.50 ms and 5.03 ms. The serial panel uses a different subset of prompts. At concurrency eight, TTFT p95 favored the checkpoint that ran first. At 1,024 input tokens and concurrency eight, aggregate throughput was close between the two models. The 4090 short-request configuration peaked at about 22.50 GiB of device memory.
+
+#### Short requests during long prefills
+
+A same-server test using this checkpoint with the Intuit drafter replayed four rounds of two roughly 7K-token retrievals and 12 short multi-turn requests. Set `--long-prefill-token-threshold 128` for this mixed profile. The companion archive includes the replay command. Direct continuation was enabled for short requests only. First visible short-response p95 pooled across 48 attempted requests went from 2,664 ms to 246 ms. Exact short responses within 500 ms went from 0/48 to 48/48. Both routes passed the 48 short checks and eight long retrieval checks with zero KV preemptions.
+
+A separate replay ran both route orders in one server process. Exact completion p95 across all attempted short replies was 2,823–2,877 ms on standard chat and 383–388 ms on direct continuation. Both routes passed 48/48 short and 8/8 long checks in each order. Exact replies within 500 ms were 0/48 on each standard route and 48/48 on each direct route.
+
+</details>
+
+<details>
+<summary>RTX 6000 Ada · fixed-length decoding, concurrency limits and 32K mixed load</summary>
+
+The fixed-length 96/96 replay was also run twice on RTX 6000 Ada using the same 5 GiB BF16 KV, 8,192 context, 512 batch tokens, K7 and PyTorch sampler as the 4090. The rows use opposite checkpoint orders and contain 24 measured requests at concurrency eight, with zero KV preemptions.
+
+| RTX 6000 Ada replay | Community draft acceptance | This checkpoint's draft acceptance | Community output tokens/s | This checkpoint's output tokens/s |
+| --- | ---: | ---: | ---: | ---: |
+| This checkpoint first | 26.05% | 34.10% | 592 | 719 |
+| Community first | 29.27% | 37.21% | 663 | 775 |
+
+The 5 GiB profile also passed all 48 short tasks with this checkpoint and the Intuit drafter. At concurrency eight, exact text completion p95 went from 1,813 ms on standard chat to 285 ms on direct continuation. The routes completed 0/36 and 36/36 text requests correctly within 500 ms respectively.
+
+Under the same 5 GiB profile, this checkpoint on the direct route completed the 28 text and JSON cases from the frozen 32-case panel correctly at concurrency eight with Intuit K7, Intuit K3 and DSpark off. Exact completion p95 was 303 ms in one K7 trial, 338–340 ms in two K3 trials, and 605 ms in one DSpark-off trial. First visible p95 was 152 ms with K7, 155–157 ms with K3, and 139 ms with DSpark off. Each speculative trial completed 28/28 requests correctly within 500 ms, compared with 25/28 with DSpark off. K7 accepted about 4.01 of seven proposed tokens per round (57.35%). K3 accepted about 2.51 of three (83.51%).
+
+A separate long-context RTX 6000 Ada replay used 11 GiB BF16 KV, 32,768 maximum context, 16 sequence slots, 2,048 batch tokens and 128-token long prefill chunks. A single server running this checkpoint with Intuit K7 replayed the direct route before standard chat. In the short suite at concurrency 16, first visible p95 went from 2,200 to 190 ms and exact completion p95 went from 2,360 to 411 ms. Each route passed the full 48-task suite. Standard chat completed 0/36 text requests correctly within 500 ms. Direct continuation completed 36/36.
+
+In that earlier direct-first run, the same server also replayed four measured rounds of four roughly 32K-token retrievals plus 12 short requests. Direct continuation reached 287 ms first visible p95. Short exact completion p95 went from 3,370 ms with standard chat to 450 ms with direct continuation. Both routes passed all 48 short requests and 16 long retrievals with zero KV preemptions. Exact replies within 500 ms were 0/48 and 48/48 respectively.
+
+A later same-server run replayed both route orders with the same 32K workload and prefix caching disabled. Direct continuation measured 285–286 ms first visible p95 and 439–443 ms exact completion p95 for short replies, compared with 3,197–3,368 ms exact completion p95 on standard chat. Both routes passed all 48 short checks and all 16 long retrievals in each order, with zero KV preemptions. Each standard run completed 0/48 short replies correctly within 500 ms. Each direct run completed 48/48.
+
+An 8K short-only load test used this checkpoint with Intuit K7, 11 GiB BF16 KV and 32 sequence slots. Each trial replayed the 28 frozen text and JSON cases four times with prefix caching disabled. Across batch budgets of 1,024 to 4,096 tokens, the 16-client groups had 453–461 ms exact completion p95 and 109/112 correct replies within 500 ms. The 32-client groups reached 61.6–62.8 requests/s and 704–719 ms exact completion p95. All groups completed 112/112 correctly. In the 1,024-token batch trial at 16 clients, the scalar subset had 312 ms exact completion p95 and the JSON subset had 576 ms. These subset measurements come from the same mixed set of short tasks.
+
+Separate replays using the 1,024-token batch budget isolated the two request types. Each group contained 96 requests obtained by repeating its frozen cases. With 12 JSON clients, exact completion p95 was 462 ms and 95/96 requests completed correctly within 500 ms. With 24 scalar clients, these were 435 ms and 92/96. At 16 JSON and 32 scalar clients, exact completion p95 rose to 566 ms and 562 ms respectively. All groups answered all 96 requests correctly.
+
+</details>
+
+<details>
+<summary>RTX 5090 · short replies, fixed-length decoding and official checkpoint comparison</summary>
+
+The RTX 5090 used the same checkpoint shards, pinned vLLM build and patch as the RTX 4090 tests. We copied and verified the pinned runtime files from RTX 6000 Ada and checked CUDA BF16 on the RTX 5090 before launch. The standard smoke suite passed 5/5 cases and the separate text and tool suite passed 16/16. For the 8K run we used TP1, 5 GiB of BF16 KV, batch budget 512, eight sequence slots and Intuit K7. The 32-case frozen panel was replayed in both route orders. Each route passed 31/32 overall at concurrency eight. The mismatch was a tool argument. The latency columns cover the panel's 28 text and JSON requests.
+
+| RTX 5090, eight clients | First visible p95 | Exact completion p95 | Exact within 500 ms |
+| --- | ---: | ---: | ---: |
+| This checkpoint + Intuit K7, standard chat | 1,692–2,009 ms | 1,713–2,039 ms | 5/28 in each order |
+| This checkpoint + Intuit K7, direct continuation | 88–116 ms | 182–185 ms | 28/28 in each order |
+
+The same profile at one client had 90–91 ms exact completion p95 on the direct route. The 8K run peaked at 22.76 GiB device memory.
+
+A separate 32K run used 11 GiB of BF16 KV, 16 sequence slots, batch budget 2,048 and `--long-prefill-token-threshold 128`. Each of four timed rounds submitted four roughly 32K retrievals and twelve short requests. Both route orders passed all 48 short requests and all 16 long retrievals, with zero preemptions. Direct continuation reached 155–160 ms short first visible p95 and 241–249 ms exact completion p95, compared with 1,835–1,937 ms exact completion p95 on standard chat. The direct runs completed 48/48 short requests correctly within 500 ms in each order. The standard runs completed 0/48 within that time. Peak device memory was 29.36 GiB.
+
+#### Fixed-length decoding on RTX 5090
+
+Both targets used the bundled official K7 drafter, the same 8K and 5 GiB BF16 KV profile, and the same 24 prompts per group. Outputs were fixed at 96 tokens. The benchmark replayed the whole group before timing, and the two trials reversed checkpoint order. All groups recorded zero KV preemptions.
+
+| Input and concurrent clients | Community output tokens/s | This checkpoint's output tokens/s | Paired throughput change |
+| --- | ---: | ---: | ---: |
+| 96 tokens, one | 256 | 286 | +11.4% to +11.5% |
+| 96 tokens, eight | 1,062–1,096 | 1,051–1,065 | −2.8% to −1.0% |
+| 1,024 tokens, one | 192 | 215–216 | +12.0% to +12.3% |
+| 1,024 tokens, eight | 518–519 | 545–559 | +5.1% to +7.7% |
+
+At one client with 1,024 input tokens, end-to-end median latency moved from 507 ms to 445–447 ms and p95 from 626–627 ms to 487–488 ms. TTFT p95 was about 102 ms on both checkpoints. These are request latencies on a warmed 24-prompt synthetic panel with 96 forced output tokens per request. Each p95 is the second-slowest observed request in its group.
+
+At eight clients, end-to-end p95 was 4–10% higher on this checkpoint at 96 input tokens and 1–12% higher at 1,024 input tokens. In the 1,024-token group, this checkpoint improved aggregate throughput and draft acceptance rose from 20.86–21.06% to 24.84–25.41%.
+
+With the same fixed-length profile, the official NVFP4/MXFP8 checkpoint reached 327 and 1,242 output tokens/s at 96 input tokens and 216 and 592 output tokens/s at 1,024 input tokens, for one and eight clients respectively. These figures come from one retained-cache replay. The first official run had a seconds-scale first-token spike alongside inference-time Triton compilation, and the replay reduced the 96-token eight-client first-token p95 to 122 ms. The AWQ comparison uses the opposite-order trials in the table.
+
+#### Same-route short responses and memory
+
+On the frozen panel at eight clients, community AWQ with Intuit K7 and the same direct route completed the 28 text and JSON requests correctly within 500 ms in both orders. Its exact completion p95 was 180 ms and 225 ms. The official checkpoint also returned 28/28 correct answers in every direct pass. The official model's warmed direct passes reached 216 ms and 250 ms exact p95, with 28/28 within 500 ms in each. The initial passes included inference-time Triton compilation and are recorded separately in the benchmark summary. In this 8K profile, this checkpoint used about 2.8 GiB less peak device memory than the official model.
+
+At an equal 32K and 8 GiB BF16 KV configuration, this checkpoint and the official model with Intuit K7 replayed two measured rounds, each with two long retrievals and twelve short requests. The short direct route reached 203 ms exact completion p95 with this checkpoint and 205 ms with the official checkpoint. Each completed 24/24 short requests within 500 ms, passed 4/4 long retrievals and had zero KV preemptions. This checkpoint peaked at 26.36 GiB device memory and the official checkpoint at 29.28 GiB. This was a single-order comparison.
+
+</details>
+
+## Calibration and recipe
+
+The recipe fits AWQ against short synthetic Chinese and English task dialogues with completions generated by the frozen base model. The generated traces include reasoning and native tool-call arguments. The calibration script keeps 42 completed traces, renders 12,109 tokens with a 512-token cap per trace, and calibrates the shared physical layers across the loop's three visits. Evaluation requests are held out from calibration.
+
+The corpus SHA-256 is `32ba65a72c5b97f08eb258ebcb38aa211f259e26ad367473de9a0ec7de309251`. The export uses `llmcompressor 0.15.0` and `compressed-tensors 0.20.1` with G128 for all routed experts. The main safetensors shards total 15.47 GiB. The bundled BF16 DSpark drafter and tokenizer bring the checkpoint to about 16.1 GiB.
+
+| Component | Revision |
+| --- | --- |
+| Official NVFP4/MXFP8 base checkpoint and source of the bundled BF16 DSpark drafter | `c9d028302cd0f035fdf8e7e91f089a4ce94d2195` |
+| Community AWQ baseline and source quantization implementation | `cefb5471184f37ce459877174e234b651f1d4773` |
+| Optional Intuit DSpark checkpoint | `826a1be5896e36e3c4d26d7f9f9e1b7eca76c9b0` |
+
+The bundled `mtp.safetensors` comes from the Apache-2.0 base release. The quantizer derives from Ar4ikov's Apache-2.0 implementation. The optional Intuit drafter is staged separately from its Apache-2.0 model repo. [Base checkpoint](https://huggingface.co/thinkingmachines/Inkling-2-Mini/tree/c9d028302cd0f035fdf8e7e91f089a4ce94d2195) · [Community quantizer](https://huggingface.co/Ar4ikov/Inkling-2-Mini-AWQ-W4A16-ASYM-INT4/blob/cefb5471184f37ce459877174e234b651f1d4773/quantize_inkling.py) · [Intuit drafter](https://huggingface.co/intuit/Inkling-2-Mini-dspark/tree/826a1be5896e36e3c4d26d7f9f9e1b7eca76c9b0)
+
+### Rebuild the checkpoint
+
+Extract the recipe archive on a Linux x86-64 host and follow `Rebuild and Replay.md`. The archive includes the build and benchmark commands, pinned runtime manifest, and frozen calibration corpus. Allow roughly 80 GiB of free SSD space to keep both inputs, the output and the project environment. The original build on RTX 6000 Ada peaked at about 58 GiB of process RSS. [Recipe archive](./Inkling-2-Mini-AWQ-INT4%20Recipe.tar.gz)
+
+## Evaluation scope
+
+The RTX 6000 Ada delivery smoke used the packaged Quick Start and bundled DSpark in a fresh SSD directory with the pinned runtime copied into an isolated environment. All five standard checks passed across English and Chinese chat, structured output, a tool call and one synthetic image. The direct example also passed, along with all 28 text and JSON checks.
+
+The primary 48-task panel was reused across tuning and comparison. Accuracy is reported for the synthetic tasks. The 5 GiB short-request profile was measured on RTX 4090, RTX 6000 Ada and RTX 5090 using vLLM. The 32K tests identify their KV budget and workload in the corresponding sections. The Ampere/A800 profile has yet to be measured.

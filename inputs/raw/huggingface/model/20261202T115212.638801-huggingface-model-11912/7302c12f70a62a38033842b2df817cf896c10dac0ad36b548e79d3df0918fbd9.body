@@ -1,0 +1,84 @@
+---
+license: apache-2.0
+base_model: frogggias/Ripple-65B-Preview-MLX-4bit
+library_name: mlx
+tags:
+  - quantization
+  - safetensors
+  - mlx
+---
+# Accuracy repair patches for Ripple-65B Preview on Apple Silicon
+
+If you run Ripple-65B Preview in 4-bit MLX, start with **`strict-op5`**. Raising just two attention output projections to 5 bits improved accuracy from **73.53% to 76.84%** on 6,400 HellaSwag and MMLU questions, with **12.5 MiB** of additional model weights. Choose **`fold095`** to keep the original weight size. It reached **76.45%** by rescaling existing weights.
+
+## Choose a patch
+
+| Patch | What changes | Added model weight storage | Accuracy |
+|---|---|---:|---:|
+| Original MLX 4-bit | Base for both comparisons | 0 MiB | 73.53% |
+| `strict-op5` (P) | Two attention output projections, one in each of the first two blocks, use 5 bits | 12.5 MiB | **76.84% (+3.31 pp)** |
+| `fold095` (F) | One scalar rescales the existing post-normalisation weights in all 80 blocks | 0 MiB | **76.45% (+2.92 pp)** |
+
+Both patches can use the same base directory. Give each repaired model its own new output directory. The downloads carry replacement tensors (68.75 MiB for `strict-op5`, 1.5625 MiB for `fold095`), a manifest and runtime files. The reconstruction tool writes a complete model to a new directory.
+
+We scored the same four choices for each model on 3,200 HellaSwag validation items and 3,200 MMLU test items. We use character-length-normalised scores for HellaSwag and summed log likelihoods for MMLU. Each task contributes half of the reported accuracy. Changes are in percentage points (pp). The original checkpoint answered 4,706 questions correctly. The two-projection repair answered 4,918 correctly, a net gain of 212. To reproduce the comparison on a CPU, run `python3 scripts/reproduce.py` from the companion repository. [Per-question results and reproduction script](https://github.com/Nyarlathoteppppp/llm-quantization-audit/tree/e80391404f9b5ad55095dad56311fe9595cbb56c)
+
+## Rebuild a model
+
+**Disk space.** Allow about 37 GB of disk for the pinned base and another 37 GB for one repaired checkpoint. If you already have the base revision shown below, set `BASE_DIR` to its local path and skip the first `hf download` command. The examples use Python 3.12. Run them in the same shell session so the environment and model paths carry over. Set `VARIANT` to `fold095` to use the size-preserving patch.
+
+```sh
+python3.12 -m venv .ripple-venv
+. .ripple-venv/bin/activate
+python3 -m pip install huggingface_hub
+VARIANT=strict-op5
+BASE_DIR=./ripple-q4-base
+
+hf download frogggias/Ripple-65B-Preview-MLX-4bit \
+  --revision 4a33b33f043f41a51ae7236edd440d64cfa7cc94 --local-dir "$BASE_DIR"
+
+hf download Nyarlathoteppppp/Ripple-65B-MLX-repair-patches \
+  --revision 6fed6d18f301575dfd19c51e9f0765917e21fbdf \
+  --include "$VARIANT/*" --include "tools/*" --local-dir ./ripple-patches
+
+python3 ./ripple-patches/tools/hf_repair_release.py apply \
+  --base-dir "$BASE_DIR" --patch-dir "./ripple-patches/$VARIANT" \
+  --output-dir "./ripple-$VARIANT"
+```
+
+The tool checks the base tensors and patch against the manifest as it writes the weights. A successful run leaves a `repair-application.json` receipt in the new model directory.
+
+## Run on Apple Silicon
+
+The original repaired exports were tested with MLX 0.32.4, mlx-lm 0.32.2 and Transformers 5.22.1. The command below uses the output from the previous step. The custom architecture is supplied as the upstream `ricursive.py`, which `trust_remote_code=True` allows MLX to load.
+
+```sh
+python3 -m pip install "mlx==0.32.4" "mlx-lm==0.32.2" "transformers==5.22.1"
+python3 - "./ripple-$VARIANT" <<'PY'
+import sys
+from mlx_lm import generate, load
+from mlx_lm.sample_utils import make_sampler
+
+model, tokenizer = load(sys.argv[1], trust_remote_code=True)
+prompt = tokenizer.apply_chat_template(
+    [{"role": "user", "content": "Explain how a rainbow forms."}],
+    tokenize=False,
+    add_generation_prompt=True,
+)
+print(generate(model, tokenizer, prompt=prompt, max_tokens=128,
+               sampler=make_sampler(temp=0.0)))
+PY
+```
+
+## Provenance and integrity
+
+`fold095` multiplies 160 post-normalisation weight arrays by 1/0.95, two in each of the 80 blocks. `strict-op5` uses the official BF16 matrices for `model.layers.0.self_attn.o_proj` and `model.layers.1.self_attn.o_proj`, quantised to 5-bit MLX affine format with group size 64. Each variant directory contains its replacement tensors, a manifest with individual SHA-256 digests and the support files needed for native MLX loading.
+
+| File | SHA-256 |
+|---|---|
+| `fold095/repair.safetensors` | `2a9d7e5e0dee38fe8b11a7d0e5e5e849a108c2d2a33a7b2e329fcb6fc263add0` |
+| `strict-op5/repair.safetensors` | `e8065997ae607e2bcda906213bae0e4f9ca4849a2675068848e68acb2de7ec99` |
+
+Ricursive Intelligence created Ripple-65B-Preview. The BF16 donor revision is `e27e171792f303d74c048184e8259ba663cfa0d5`. The patches apply to frogggias's MLX conversion at revision `4a33b33f043f41a51ae7236edd440d64cfa7cc94`. [Official BF16 model](https://huggingface.co/ricursiveAI/Ripple-65B-Preview/tree/e27e171792f303d74c048184e8259ba663cfa0d5) · [Exact MLX base](https://huggingface.co/frogggias/Ripple-65B-Preview-MLX-4bit/tree/4a33b33f043f41a51ae7236edd440d64cfa7cc94)
+
+**Research authors:** [Bowen Xu](https://huggingface.co/Nyarlathoteppppp) and [Benhuang Liu](https://huggingface.co/steinsgo), *Global Compensation, Local Damage: Revealing and Repairing Early-Layer Quantisation Failures in Large Language Models*. The model patches follow the upstream Apache License 2.0. The bundled reconstruction script is distributed under the [companion project's MIT license](tools/LICENSE). [Model license](LICENSE) · [Companion repository](https://github.com/Nyarlathoteppppp/llm-quantization-audit)

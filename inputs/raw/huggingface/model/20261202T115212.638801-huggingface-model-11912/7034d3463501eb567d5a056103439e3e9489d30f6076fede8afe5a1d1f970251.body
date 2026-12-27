@@ -1,0 +1,71 @@
+---
+language: [uz]
+license: apache-2.0
+tags: [tokenizer, uzbek, qwen3, vocabulary-extension]
+datasets: [Digitaluz/uzbek-language-corpus]
+---
+
+# qwen3-uzbek-ext-16k
+
+Qwen3's tokenizer with **16,000 Uzbek tokens added** (Latin, Cyrillic, reformed Latin). It needs **47% fewer tokens** for Uzbek text, and English tokenization is unchanged (-0.03%). All 151,669 Qwen3 token ids are unchanged, including `<think>` and `<tool_response>`; the new tokens are 151,669-167,668.
+
+## Tokens per word (lower is better)
+
+| Tokenizer | Web Latin (a) | Latin (e) | Reformed (c) | Cyrillic (b) | Mixed (d) | Average |
+| --- | --- | --- | --- | --- | --- | --- |
+| Qwen3 | 3.199 | 3.518 | 3.103 | 4.509 | 3.838 | 3.633 |
+| qwen3-uzbek-ext-16k | 2.006 | 1.815 | 1.829 | 1.972 | 2.014 | 1.927 |
+
+## Does a model learn it? (Qwen3-0.6B-Base)
+
+Continued pretraining for 538 steps of 32,768 tokens, training only the embeddings and the bottom 2 and top 2 layers, once with Qwen's own tokenizer and once with this one (new embeddings start as the mean of the Qwen pieces they replace). Bits per byte of raw text, lower is better:
+
+| Eval set | Qwen3 tokenizer | ext-16k | Change |
+| --- | --- | --- | --- |
+| Web Latin (a) | 1.4925 | 1.5576 | +4.4% |
+| Latin (e) | 1.1624 | 1.1111 | -4.4% |
+| Reformed (c) | 1.4707 | 1.4303 | -2.7% |
+| Cyrillic (b) | 0.6799 | 0.6411 | -5.7% |
+| Mixed (d) | 0.9968 | 0.9675 | -2.9% |
+| English (WikiText-2) | 1.3172 | 1.3046 | -1.0% |
+| **Uzbek average** | 1.1605 | 1.1415 | -1.6% |
+
+Web Latin (a) is raw web text with every kind of apostrophe (‘ ’ ' and ʻ); Qwen's tokenizer doesn't standardize them, and the new tokens were learned from text that uses ʻ, so words with other marks miss them. Likely reason, not yet tested: standardizing apostrophes before tokenizing should help.
+
+Same number of steps, so about the same compute (149 vs 164 min on a T4). With the same *text* instead (so half the steps for the extended model) it was worse, so give the new embeddings enough training. One run each; both runs lost some English, so mix English text into training.
+
+## Versions
+
+- **v1.1 (1 Dec 2026, current).** Token ids 0-151,668 are exactly Qwen3's, including `<|endoftext|>` (151,643),
+  `<think>` (151,667) and `<tool_response>` (151,665); the 16,000 Uzbek tokens are 151,669-167,668.
+  Token pieces and merges are the same as v1.0, so every token count above is unchanged.
+- **v1.0 (28 Nov 2026), git tag `v1.0`.** Its new tokens started at 151,665, so 4 of them took the ids of Qwen3's
+  `<tool_response>`, `</tool_response>`, `<think>` and `</think>` (151,665-151,668), and those 4 tokens were missing.
+  All other ids, including `<|endoftext|>` (151,643), were correct. Base-model use was not affected, so the 0.6B
+  results above (measured with v1.0) stand. Chat and thinking models need v1.1.
+
+## How to use
+
+```python
+import json, torch
+from huggingface_hub import hf_hub_download
+from transformers import AutoTokenizer, AutoModelForCausalLM
+tok = AutoTokenizer.from_pretrained("IslombekT/qwen3-uzbek-ext-16k")
+base_tok = AutoTokenizer.from_pretrained("Qwen/Qwen3-0.6B-Base")      # any Qwen3 model
+model = AutoModelForCausalLM.from_pretrained("Qwen/Qwen3-0.6B-Base")
+info = json.load(open(hf_hub_download("IslombekT/qwen3-uzbek-ext-16k", "new_tokens.json")))
+first, new = info["first_new_id"], info["new_tokens"]
+model.resize_token_embeddings(max(model.get_input_embeddings().weight.shape[0], len(tok)), mean_resizing=False)
+emb, bpe = model.get_input_embeddings().weight, base_tok.backend_tokenizer.model
+with torch.no_grad():                      # each new token = mean of the Qwen pieces it replaces
+    for k, t in enumerate(new):
+        emb[first + k] = emb[[x.id for x in bpe.tokenize(t)]].mean(0)
+# for models with a separate output layer, initialise model.get_output_embeddings() the same way
+# then continue pretraining on Uzbek (with some English) before use
+```
+
+The tokens were learned by continuing BPE on Qwen3's own pieces over Uzbek text, so every new merge is one Qwen's tokenizer actually reaches.
+
+## Data attribution
+
+New tokens learned from the Uzbek Language Corpus by the Ministry of Digital Technologies of the Republic of Uzbekistan (Digitaluz/uzbek-language-corpus), ODC-By v1.0. Base tokenizer: Qwen3 (Apache-2.0).

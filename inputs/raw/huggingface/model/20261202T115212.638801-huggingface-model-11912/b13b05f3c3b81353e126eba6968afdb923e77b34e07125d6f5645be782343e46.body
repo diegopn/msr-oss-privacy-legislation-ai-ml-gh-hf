@@ -1,0 +1,141 @@
+---
+license: apache-2.0
+base_model: prism-ml/Ternary-Bonsai-2.5-27B-GGUF
+tags:
+  - gguf
+  - llama.cpp
+  - ternary
+  - 8gb
+  - rtx-4060
+  - presets
+language:
+  - en
+  - tr
+---
+
+# Ternary-Bonsai-2.5-27B on an 8 GB GPU — measured presets + launcher
+
+**A 27B model on an 8 GB card, with up to 64K context, and every setting measured on an RTX 4060.**
+
+This repo does **not** contain model weights and is **not** a new quantization. It uses Prism ML's official files from [`prism-ml/Ternary-Bonsai-2.5-27B-GGUF`](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF) (revision `28a7093c`), downloaded and SHA256-checked by the launcher. What we add:
+
+- `presets/llama.cpp/8gb.json` — four llama.cpp settings that fit an 8 GB card, each with its measured VRAM peak and speed.
+- `tools/bonsai-8gb.ps1` — one-command Windows launcher: reads your GPU's free VRAM, picks the largest preset that fits, downloads and verifies the model and runtime, starts `llama-server` on `127.0.0.1`.
+- Measurement tables, graphs and the raw CSVs behind every number.
+
+> Created using Bonsai by Prism ML.
+
+Two-minute film (no voice-over): [`assets/the-move-en.mp4`](assets/the-move-en.mp4) · Türkçe: [`assets/the-move-tr.mp4`](assets/the-move-tr.mp4)
+
+## Quick start (Windows, NVIDIA)
+
+```powershell
+# from this repo's folder; files downloaded from the web are blocked by default:
+Unblock-File .\tools\bonsai-8gb.ps1      # or run with: powershell -ExecutionPolicy Bypass -File .\tools\bonsai-8gb.ps1
+.\tools\bonsai-8gb.ps1 -Doctor           # check GPU, driver, disk
+.\tools\bonsai-8gb.ps1 -DryRun           # show the chosen preset and the exact command
+.\tools\bonsai-8gb.ps1                   # download (once), verify SHA256, start the server
+.\tools\bonsai-8gb.ps1 -Profile 8gb-fast-mtp   # pick a preset yourself
+```
+
+The server listens on `http://127.0.0.1:8080` (OpenAI-compatible). Downloads: model 5.99 GB (6.23 GB for the MTP file) + runtime ~0.6 GB.
+
+## Presets
+
+Measured on an RTX 4060 8 GB **with no display attached**, Prism llama.cpp fork `prism-b12178-03ec600` (CUDA 13.3), 25 Nov 2026. "Peak" is the server process's dedicated VRAM peak while answering a needle-in-a-haystack prompt that fills 90% of the context (needle found 3/3 at every preset). "Shared" is the Windows shared-memory peak (above ~200 MiB means the driver is silently spilling to system RAM; all presets stay below).
+
+| Preset | File | Context | KV cache | ub | Needs free | Peak (MiB) | Shared (MiB) | Gen tok/s code | Gen tok/s prose | Gen tok/s, context 90% full | Prompt tok/s |
+|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `8gb-compact` | PTQ1_0 | 16K | q8_0 | 512 | 6570 | 6441 | 136 | 37.5 | 37.7 | 35.2 | 646 |
+| `8gb-balanced` | PTQ1_0 | 32K | q8_0 | 512 | 7130 | 7001 | 152 | 37.5 | 37.7 | 33.5 | 609 |
+| `8gb-fast-mtp` | PTQ1_0-mtp | 32K | q8_0 | 128 | 7850 | 7727 | 158 | **89.4** | **56.3** | 81.8 | 592 |
+| `8gb-long` | PTQ1_0 | **64K** | q8_0 | 64 | 8020 | 7891 | 148 | 36.9 | 37.3 | 29.7 | 471 |
+
+- **Needs free** = measured peak + 120 MiB, rounded up to 10 MiB. With a desktop on the same GPU (typically 0.3–1.5 GB used), the launcher falls back to a smaller preset automatically.
+- **MTP** uses Prism's official MTP file with `--spec-type draft-mtp --spec-draft-n-min 0 --spec-draft-n-max 3 --spec-draft-p-min 0`. Draft acceptance: 86% on code, 41% on prose → **2.4× on code, 1.5× on prose** versus the same card without MTP.
+- Other 8 GB cards (RTX 3060 Ti/3070/4060 Ti 8 GB, …) were **not measured**; the same presets should fit if the same amount of VRAM is free, but speeds will differ.
+
+## What we found
+
+1. **The official 32K / f16-KV setting misses our fit rule on 8 GB, by a hair.** In `llama-server` with the default ub 512 it reaches 7,885 MiB dedicated and 208 MiB already spills to shared memory at startup (our limit is 200), so we did not run the needle test on it. The verbatim official `llama-cli` quick-start command gives the same picture (7,901 MiB dedicated, 208 MiB shared; `measurements/bq.csv`). With ub 64 the same setting fits (7,811 MiB, 88 MiB shared, needle 3/3).
+2. **An 8-bit KV cache doubles the context on the same card.** q8_0 KV fits 64K (ub ≤ 128); q8_0/q4_0 fits 64K at ub 512; q4_0 fits 96K at ub 64 (7,503 MiB, 96 MiB shared). 128K does not fit even with q4_0 KV (258 MiB shared at ub 64).
+3. **8-bit KV costs about as much quality as switching between Prism's own two official files.** KLD versus the f16-KV reference (same PTQ1_0 file):
+
+| Context | q8_0 KV | Official Q2_0 file vs PTQ1_0 (Prism fork) | Same, stock llama.cpp | q8_0/q4_0 KV | q4_0 KV |
+|---|---:|---:|---:|---:|---:|
+| 512 (4 sets, mean) | 0.00025 | 0.00022 | 0.00024 | 0.0010 | 0.0023 |
+| 4K (2 sets, mean) | 0.00037 | 0.00037 | 0.00047 | 0.0013 | 0.0033 |
+| 16K (long set) | 0.0022 | 0.0017 | 0.0027 | 0.0062 | 0.0145 |
+| 64K (long set, full) | 0.0014 | 0.0015 | — | 0.0049 | 0.0112 |
+
+   q4_0 KV drifts 7–9× more than q8_0; we recommend q8_0. The 64K row is one long text (no noise-floor run at 64K; stock llama.cpp was not run at 64K). Full tables: `measurements/tablo-kv-kld.md`.
+4. **Stock llama.cpp + the official Q2_0 file** (≥ b11556; we used b12722) fits much less on 8 GB because the file is 7.67 GB: 16K with q8_0 KV, 32K with q4_0 KV (ub 64), at ~28.7 tok/s. The fork + PTQ1_0 path gives 2–4× the context and ~30% more speed.
+5. **Speed does not depend on how much context you reserve**: ~37 tok/s from 8K to 64K with a short prompt. With the 64K window 90% full it is ~30 tok/s.
+
+## Function calling (BFCL v3)
+
+Does the 8 GB setting break tool use? BFCL v3 AST, 5 categories, the same 1,240 questions, temperature 0, client `tools/bfcl_olc.py` against `llama-server`. Run on an RTX 5060 Ti 16 GB with the settings of `8gb-long` (PTQ1_0, 64K, q8_0 KV), against an f16-KV reference (PTQ1_0, 32K). Prompts are short (~330–610 tokens), so this tests the KV precision, not a full 64K window.
+
+| Thinking | Setting | Overall | simple | multiple | parallel | parallel multiple | irrelevance | Answers that differ | Cut off |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| medium | f16 reference | 89.0 | 93.0 | 91.0 | 89.0 | 84.0 | 84.6 | | 0 |
+| medium | 8 GB setting | 88.5 | 92.8 | 91.0 | 88.5 | 83.5 | 83.8 | 5 | 0 |
+| off | f16 reference | 89.0 | 94.0 | 91.5 | 87.0 | 82.5 | 85.8 | | 0 |
+| off | 8 GB setting | 89.2 | 94.3 | 91.5 | 87.5 | 82.0 | 86.3 | 6 | 0 |
+
+Only 5–6 of 1,240 answers change, and the 8 GB setting is slightly behind in one mode and slightly ahead in the other: we read this as no measurable loss. Per-question results: `measurements/bfcl/`.
+
+## MTP draft sweep
+
+RTX 4060, PTQ1_0-mtp, 32K, q8_0 KV, **ub 512**, generation tok/s (p_min 0):
+
+| n_max | Code | Prose | Tool call | Reasoning | Acceptance code | Acceptance prose | Shared (MiB) |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 (no MTP) | 37.9 | 37.9 | 37.6 | 37.9 | | | 152 |
+| 2 | 79.8 | **59.4** | 82.8 | 77.5 | 90% | 55% | 252 |
+| **3** | **90.6** | 56.3 | **91.7** | **84.2** | 88% | 41% | 316 |
+| 4 | 60.8 | 35.7 | 60.9 | 55.5 | 82% | 37% | 446 |
+
+- n_max 3 is fastest on code, tool calls and reasoning; n_max 2 is slightly faster on prose. n_max 4 is slower everywhere (it also spills the most).
+- p_min 0.1 gave the same acceptance and speeds within 1.7 tok/s of p_min 0.
+- At ub 512 the MTP file spills above our 200 MiB rule, so this sweep is a relative comparison. The shipped `8gb-fast-mtp` preset uses n_max 3 at ub 128 (7,727 MiB, 158 MiB shared; 89.4 / 56.3 tok/s). Tool-call replies are short (~21 drafted tokens per reply), so that column is the noisiest.
+- Raw: `measurements/mtp.csv`.
+
+## Method
+
+- Hardware: RTX 4060 8 GB (fit, speed, MTP sweep; no display on the card) and RTX 5060 Ti 16 GB (KLD, BFCL), Windows 11, driver 616.56.
+- Fit rule: server starts, a needle prompt at 90% of the context is answered with the needle found at 10%, 50% and 90% depth (3/3), Windows shared-memory peak ≤ 200 MiB.
+- KLD: `llama-perplexity --kl-divergence` against an f16-KV PTQ1_0 base, 4 text sets at 512, 2 at 4K, a held-out long set at 16K. A "noise floor" row (same model, batch halved) is included in the tables.
+- The fit and KLD tables in `measurements/` are generated from `measurements/*.csv` by `tools/kart_uret.py`; the preset and KLD tables on this card were copied from the same CSVs and checked against them.
+
+## Files
+
+| Path | What |
+|---|---|
+| `presets/llama.cpp/8gb.json` | presets, file hashes, runtime hashes, measured numbers |
+| `tools/bonsai-8gb.ps1` | launcher (`-Doctor`, `-DryRun`, `-Verify`, `-Profile`, `-NoMtp`, `-Gpu`, `-Port`) |
+| `tools/preset_dogrula.py` | preset validator (`--katı` lists unfilled fields) |
+| `tools/bfcl_olc.py` | BFCL v3 AST client for `llama-server` (BFCL v3 data files go in `tools/veri/`) |
+| `measurements/` | raw CSVs (fit, extra fit tests `fit2.csv`, KLD, MTP sweep), generated tables and graphs; `bfcl/` per-question BFCL results |
+| `assets/` | the 2-minute film (EN, TR) |
+
+## License and attribution
+
+Apache-2.0 (this repo's presets, tools and measurements). The model is Prism ML's Ternary-Bonsai-2.5-27B (Apache-2.0), built from Qwen3.8-27B (Apache-2.0); see Prism's [NOTICE](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/blob/main/NOTICE.txt). Created using Bonsai by Prism ML. This is an independent community project, not affiliated with Prism ML.
+
+---
+
+## Türkçe özet
+
+**27 milyar parametreli model, 8 GB kartta, 64K'ya kadar bağlamla; her ayar RTX 4060'ta ölçüldü.** Bu repo ağırlık içermez ve yeni bir quant değildir; Prism ML'nin resmî dosyalarını kullanır, başlatıcı indirip SHA256 ile doğrular.
+
+- `.\tools\bonsai-8gb.ps1` kartının boş VRAM'ini okur, sığan en büyük ayarı seçer, `llama-server`'ı `127.0.0.1:8080`'de başlatır. `-DryRun` ne yapacağını gösterir, `-Profile` ile ayar seçilir.
+- **Resmî 32K / f16 KV ayarı 8 GB'ta kıl payı taşıyor:** llama-server'da varsayılan ub 512 ile 7.885 MiB ve açılışta 208 MiB paylaşımlı belleğe taşma (sınırımız 200). ub 64 ile sığıyor.
+- **8 bit KV ile aynı kart 64K bağlam taşıyor.** Kalite kaybı (KLD), Prism'in kendi iki resmî dosyası arasındaki farkla aynı boyda; q4_0 KV'nin sapması 7-9 kat fazla.
+- **MTP ile kodda 2,4 kat, düz yazıda 1,5 kat hız** (89,4 / 56,3 tok/s; MTP'siz 37,5).
+- Kısa istemde hız 8K'dan 64K'ya ~37 tok/s; 64K pencere %90 dolu iken ~30 tok/s.
+- Stok llama.cpp + resmî Q2_0 dosyası 8 GB'ta en çok 16-32K bağlam veriyor (~28,7 tok/s).
+- **Araç kullanma bozulmuyor (BFCL v3, 1.240 soru):** düşünme orta kipte f16 referans %89,0, 8 GB ayarı (64K, 8 bit KV) %88,5; kapalı kipte %89,0 ve %89,2. Yalnız 5-6 soruda sonuç farklı.
+- **MTP taraması:** n_max 3 kod, araç çağrısı ve akıl yürütmede en hızlısı (90,6 / 91,7 / 84,2 tok/s); n_max 4 her yerde yavaş; p_min 0,1 fark yaratmıyor.
+- 64K bağlamda KLD: q8_0 KV 0,0014, iki resmî dosya arası 0,0015, q4_0 KV 0,011.
+- Diğer 8 GB kartlar ölçülmedi. Resmî `llama-cli` komutunun birebir koşusu da aynı sonucu verdi (7.901 MiB, 208 MiB taşma).

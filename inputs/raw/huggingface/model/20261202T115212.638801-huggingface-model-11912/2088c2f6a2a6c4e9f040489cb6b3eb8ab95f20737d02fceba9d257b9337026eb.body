@@ -1,0 +1,219 @@
+---
+base_model: prism-ml/Ternary-Bonsai-2.5-27B-GGUF
+base_model_relation: adapter
+library_name: llama.cpp
+license: apache-2.0
+tags:
+  - lora
+  - gguf
+  - opencode
+  - coding
+  - ternary
+  - bonsai
+  - qwen3.8
+---
+
+# Ternary-Bonsai-2.5-27B-OpenCode-LoRA (v4b7)
+
+A rank-8 f16 LoRA adapter for [prism-ml/Ternary-Bonsai-2.5-27B-GGUF](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF) (`PTQ1_0`), trained to make the model a better **OpenCode-style coding agent** with tool calls. Trained end to end on a **single consumer RTX 3090 (24 GB)**.
+
+This is, to my knowledge, the first community OpenCode coding-agent LoRA for the Bonsai 2.5 ternary 27B. Everything here, the adapter, the eval harness, the training scripts, and the negative results, is published so you can reproduce, attack, and improve the recipe.
+
+## 1. TL;DR and honest verdict
+
+**Use it at `--lora-scaled ...:0.5` if you want the same accuracy with less work per task.** At scale `0.5`, on a deterministic (temperature `0.0`) 15-task OpenCode 6-tool suite it:
+
+- **matches Stock: `12/15`**, losing **zero** tasks and gaining zero (identical pass set),
+- solves **more tasks on the first try: `try1` 9 vs 8**,
+- uses **~32% fewer turns: `9.73` vs `14.33` average**,
+- has **zero ` thinking` leaks**,
+- shows **zero regression** on a multi-language Aider Polyglot run (same pass set, `python 2/8`).
+
+**The honest part.** The 4K off-policy SFT did **not** raise peak algorithmic accuracy over Stock. It ties it. The gain is efficiency, not capability. The pre-registered ship bar (`+2` Gate B tasks) was **not** met, and this adapter is published as a *recommended default* on the strength of the tie plus fewer turns, not as a headline accuracy win. Full accounting, including the arms that regressed, is in [Results](#4-results).
+
+If you have the VRAM to do better, jump to [Key lessons](#5-key-lessons-and-how-to-improve-upon-this).
+
+## 2. Quick start (`llama-server`)
+
+Requires the PrismML `llama.cpp` fork (the `PTQ1_0` ternary kernels are not in stock llama.cpp; see the base model card).
+
+```bash
+# from the directory that holds the adapter (see the Windows note below)
+llama-server \
+  -m /path/to/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf \
+  --lora-scaled bonsai25-opencode-v4b7-sft-ep1-r8-f16.gguf:0.5 \
+  --reasoning off \
+  -ngl 99 -fa on -c 65536 \
+  --temp 0.7 --top-p 0.8 --top-k 20 --presence-penalty 1.5
+```
+
+Scale matters. `0.5` is the recommended default. `0.35` and `0.65` also tie Stock on the suite but `0.35` cost a large `tool_error_rate` (`2.267`) and `0.65` a smaller one (`0.333`), so `0.5` is the efficient point that keeps errors near Stock.
+
+A convenience launcher is included: [`scripts/start_server.ps1`](scripts/start_server.ps1) (Windows) drives the power limit, the correct `--lora-scaled` form, and the sampling defaults.
+
+```powershell
+.\scripts\start_server.ps1 -ModelPath <BASE_GGUF> `
+    -LoraPath <ADAPTER_DIR>\bonsai25-opencode-v4b7-sft-ep1-r8-f16.gguf -LoraScale 0.5
+```
+
+### Two Windows pitfalls we hit
+
+These cost real debugging time, so they are worth stating plainly.
+
+1. **`FNAME:SCALE` breaks on a drive-letter colon.** This `llama.cpp` build parses `--lora-scaled FNAME:SCALE` as **one token** and splits on the **first** `:`. Passing a full absolute path such as `<ADAPTER_DIR>\adapter.gguf:0.5` makes the drive colon the separator, and it fails with `lora-scaled format: FNAME:SCALE`. It also rejects the two-argument form. **Fix:** pass a **bare or relative filename** and run the server **from the adapter folder**.
+2. **The scale is locale-formatted.** Format `0.5` with the invariant culture. On a comma-decimal locale such as `es-AR`, `0,5` is emitted and fails the same parse. **Fix:** force a dot decimal (`0.5`).
+
+## 3. Training recipe and hardware setup
+
+| | |
+| --- | --- |
+| Hardware | Single RTX 3090, 24 GB, `nvidia-smi -pl 250` during every stage |
+| Base | `PTQ1_0` ternary weights, **unpacked** (`base-unpacked-2.5/`), loaded 4-bit NF4 |
+| LoRA | `r=8`, `alpha=16`, `dropout=0.05` |
+| Targets | all 7 linear projections, `q/k/v/o/gate/up/down` (**256 module pairs / 512 GGUF tensors**) |
+| LR / epochs | `1e-5`, 1 epoch (the shipped `ep1`), `1.5` epochs also trained |
+| Loss | pure-PyTorch **chunked LM-head cross-entropy**, `chunk=256`, `expandable_segments:True` |
+| Window | `4096` tokens, assistant-only loss |
+| Peak VRAM | `21.48` to `22.7` GB at 4,096 tokens |
+| `ask` leaks | 0 (greedy-verified) |
+
+### Data mix (~571 trajectories)
+
+Translated to the OpenCode message schema and filtered at `4096` tokens:
+
+- **Public OpenCode / Claude-Code trajectories, 1:1 mapped** from `nvidia/Nemotron-SFT-OpenCode-v1` and `liangzhidanta/claude-code-glm53-swesmith-trajectories` (plus `choucsan/mimo-claude-code-traces-1k` in the pool), and
+- **distilled multi-turn traces** produced from the teacher model, plus
+- **25 to 30% Stock self-anchors** to hold the base behaviour and prevent catastrophic forgetting.
+
+Output was enforced to have **0 ` thinking` leaks** and roughly **35 to 50 tokens of visible plain-text rationale** before each tool call, matching how the target agent is expected to narrate.
+
+Pool accounting: Tier 1 kept `300` of `4564` scanned (the rest were schema-unmappable); Tier 2 kept `240`; merged external pool `540` rows. The built SFT set: `552` records / `497` tasks (train `488`, val `64`), `66` teacher records, `27` self-anchors, languages `python 519 / typescript 26 / javascript 7`, render length `min 1354 / p50 3099 / p90 3951 / max 4093`.
+
+The training scripts are in [`scripts/`](scripts/): `10_build_v4b_sft_dataset.py`, `11_train_sft_v4b.py`, `12_train_rpo_v4b.py`, `13_seqlen_ladder.py`, with the chunked-CE core shared by `08_train_dpo_v4.py` and the export step in `04_export_gguf.py`.
+
+## 4. Results
+
+All numbers below are **deterministic**: `temperature = 0.0` (greedy), same 15 holdout ids for every arm, on the same machine and power limit. Greedy makes the seed irrelevant.
+
+### Move 1: Gate B head-to-head (the decision run)
+
+| arm | scale | passed/15 | try1 | tool_error_rate | avg_turns | leaks | vs Stock |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Stock** | - | **12/15** | 8 | 0.133 | 14.33 | 0 | - |
+| v3-ep1 | 0.5 | 9/15 | 8 | 0.000 | 8.87 | 0 | lost 3 tasks |
+| v3-ep1 | 1.0 | 10/15 | 8 | 0.067 | 7.47 | 0 | lost 2 tasks |
+| v4b7-sft-ep1 | 0.35 | 12/15 | 9 | 2.267 | 12.87 | 0 | tie, high errors |
+| **v4b7-sft-ep1** | **0.50** | **12/15** | **9** | **0.200** | **9.73** | 0 | **tie, efficient** |
+| v4b7-sft-ep1 | 0.65 | 12/15 | 9 | 0.333 | 10.93 | 0 | tie |
+| v4b7-sft-ep1.5 | 0.50 | incomplete | - | - | - | - | stalled |
+
+Per-language, every `v4b7` arm is identical to Stock: `js 5/5`, `py 3/5`, `ts 4/5`. The `v3-ep1` arms are the only ones that **lose** tasks, and they lose TypeScript ones. The `ep1.5` arm at `0.5` could not be scored: it drives the model to shell out to a blocking `python -m unittest` call and the gate stalls; not decisive, since its sibling at `1.0` scored `12/15`.
+
+### Gate A: multi-language Aider Polyglot (no-regression check)
+
+| arm | passed | completed | python | javascript | rust | java | leaks |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Stock | 2 | 32 | 2/8 | 0/8 | 0/8 | 0/8 | 0 |
+| v4b7-sft-ep1 @ 0.5 | 2 | 28 | 2/8 | 0/8 | 0/8 | 0/4 | 0 |
+
+Identical pass set. No regression. (Local toolchains for `go`/`cpp` were absent, so those languages are not run.)
+
+### The 24-hour campaign that led here
+
+A pre-registered overnight campaign (`v4b24`, `NO-SHIP`) ran the training window ladder, the baselines, and four SFT arms:
+
+| tag | stage | label | scale | passed/15 | try1 | err | turns |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Stock | - | - | - | 12/15 | 7 | 0.267 | 15.0 |
+| v4b6 | sft | ep1 | 1.0 | 11/15 | 7 | 0.200 | 12.6 |
+| v4b6 | sft | ep2 | 1.0 | 11/15 | 8 | 0.133 | 9.47 |
+| v4b7 | sft | ep1 | 1.0 | 12/15 | 8 | 0.333 | 13.13 |
+| v4b7 | sft | ep1.5 | 1.0 | 12/15 | 8 | 0.267 | 12.93 |
+
+**Verdict: NO-SHIP.** No arm cleared the bar (Gate B `+2` tasks, and no `tool_error_rate` regression). The best arm tied Stock at `12/15` but with a worse `err` (`0.333 > 0.267`), which is why the campaign shipped nothing. The **Move 1** run afterwards is what changed the recommendation: at scale `0.5` the same `v4b7 ep1` adapter ties Stock while *improving* `try1` and cutting turns, and the sweep bug that had blocked scale `0.5` during the campaign is fixed.
+
+### Evolution: what failed and why
+
+| stage | what it was | outcome |
+| --- | --- | --- |
+| `v3-ep1` | first LoRA attempt | loses TypeScript tasks (`ts_command_router`, `ts_cursor_pagination`); dropped |
+| `v4a` | KL-anchored on-policy DPO | reward-margin blow-up; Gate A did not improve (`5/34`) |
+| `v4b1` to `v4b5` | small data, high LR | regression vs Stock; Aider numbers at non-zero temperature were sampling noise, not signal |
+| `v4b6` | SFT at `lr=2e-5` | over-steering; val loss fell (`0.328 -> 0.298`) but Gate B did not gain |
+| `v4b7` | SFT at `lr=1e-5` + heavy self-anchoring | restores parity (`12/15`, `0` tasks lost); the basis of this release |
+
+The consistent lesson: on ternary weights, **lower LR plus heavier self-anchoring restores parity**, and non-zero-temperature Aider runs are too noisy to steer by.
+
+## 5. Key lessons and how to improve upon this
+
+For anyone with **80 GB+** of VRAM, this is the map of what to do differently.
+
+- **Ternary weights are sensitive.** Adapters trained against BF16 Qwen3.8 drift when applied to the QAT-shifted ternary weights. Training **directly against the unpacked `PTQ1_0`** and **scaling down at inference (`0.5`)** is what prevents over-steering. Do not port a BF16-trained adapter and expect it to behave.
+- **The 4K VRAM wall is the real ceiling.** Even with chunked cross-entropy, `8192` tokens reserved `25.84` GB and did not fit; `4096` peaked at `21.45` GB with only `1.15` GB headroom. Long multi-file trajectories are therefore **truncated or dropped**, which caps how much agentic competence SFT can teach from one 24 GB card.
+- **High-leverage next steps for contributors:**
+  1. Rent or use an **80 GB A100/H100/B200** and unlock **`8192` to `12288`** context, so long trajectories survive intact.
+  2. **Bump rank** to `r=16` or `r=32`, which 24 GB could not afford.
+  3. Move from off-policy SFT to **on-policy RL**, GRPO or rejection sampling, on **Bonsai 2.5's own rollouts**, with `verifier_correctness + tool_efficiency` rewards. This is where the capability gain that SFT did not deliver should come from.
+  4. Re-run the same deterministic gates (`14_opencode_gate.py` for Gate B, `run_polyglot.py` for Gate A) so results stay comparable.
+
+## Files
+
+```
+bonsai25-opencode-v4b7-sft-ep1-r8-f16.gguf   the adapter (rank 8, alpha 16, f16, 512 tensors)
+SHA256SUMS.txt                               sha256 of the adapter
+LICENSE                                      Apache-2.0
+NOTICE.txt                                   upstream attribution
+README.md                                    this card
+evals/move1_report.md                        deterministic Gate B head-to-head write-up
+evals/move1_gateb.json                       raw per-arm numbers
+evals/campaign_summary.json                  curated 24-hour campaign summary
+scripts/                                     the reusable pipeline (see scripts/README below)
+```
+
+### Evaluation methodology
+
+- **Gate B**: 15 held-out OpenCode tasks across a 6-tool surface (`read`, `write`, `edit`, `shell`, `glob`, `grep`), `temperature = 0.0`, fixed holdout ids. Metrics: tasks passed, first-try passes (`try1`), tool errors per call, average turns, ` thinking` leaks.
+- **Gate A**: a local Aider Polyglot runner (2-try protocol) over `python`, `javascript`, `rust`, `java`, `--deterministic`, `--per-language-cap 8`.
+- Both are resumable and keyed by run name. Run names in the write-ups are the campaign's own.
+
+### Scripts
+
+The shipped scripts are the reusable core, with local paths replaced by flags or environment variables (`<WORKDIR>`, `<BASE_GGUF>`, `<ADAPTER_DIR>` are placeholders). Key entry points:
+
+```bash
+python scripts/13_seqlen_ladder.py --ladder 4096            # find a safe training window
+python scripts/10_build_v4b_sft_dataset.py                  # build the SFT set
+python scripts/11_train_sft_v4b.py --lr 1e-5 --tag v4b7     # SFT + GGUF export
+python scripts/14_opencode_gate.py --holdout <ids> --temperature 0.0   # Gate B
+python scripts/run_polyglot.py --deterministic --per-language-cap 8    # Gate A
+python scripts/17_hf_pool.py                                # build the external trajectory pool
+```
+
+`scripts/secret_scrub.py` is the redaction helper every mining path passes text through before it is written into a prompt or trace.
+
+## License and attribution
+
+Released under **Apache-2.0**, matching the base model. See [`NOTICE.txt`](NOTICE.txt) for upstream attribution, the base model lineage, and the public datasets used. The public datasets carry their own upstream licenses; check them before redistributing derivative data.
+
+## Citation
+
+```bibtex
+@misc{ternary_bonsai25_opencode_lora_v4b7,
+    title  = {Ternary-Bonsai-2.5-27B OpenCode LoRA (v4b7)},
+    year   = {2026},
+    note   = {Rank-8 f16 LoRA adapter for prism-ml/Ternary-Bonsai-2.5-27B-GGUF, trained on a single RTX 3090},
+    url    = {https://huggingface.co/}
+}
+```
+
+Please also cite the base model:
+
+```bibtex
+@techreport{bonsai2_5_27b,
+    title  = {Ternary Bonsai 2.5 27B: A 27B Ternary Model Built for Agents},
+    author = {PrismML},
+    year   = {2026},
+    month  = {November},
+    url    = {https://prismml.com}
+}
+```

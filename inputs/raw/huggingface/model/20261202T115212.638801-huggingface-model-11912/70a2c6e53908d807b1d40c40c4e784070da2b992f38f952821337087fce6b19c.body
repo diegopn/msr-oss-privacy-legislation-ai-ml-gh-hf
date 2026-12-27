@@ -1,0 +1,103 @@
+---
+license: apache-2.0
+base_model: thinkingmachines/Inkling-2-Mini
+base_model_relation: quantized
+tags:
+  - inkling
+  - moe
+  - looped-transformer
+  - quantization
+  - 3-bit
+  - hibana
+  - modelopt
+  - qad
+---
+
+# Inkling-2-Mini · Hibana W3
+
+3-bit copies of **[thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini)**
+(revision `c9d0283`) in the W3 format of [Hibana](https://github.com/sharar-project/hibana) (formerly sharar): the
+128 routed experts of all 24 layers and the attention projections (q, k, v, gate, o), fitted with **loop-aware GPTQ**
+and refined with **quantization-aware distillation (NVIDIA ModelOpt)**.
+
+This repository holds only the 3-bit matrices (10.25 GB). Everything else (embedding, BF16 head, norms, router,
+relative-position and sink projections, vision tower, tokenizer) comes from the base checkpoint, which the serving
+engine loads alongside. Whole model as served: 12.22 GB, 3.75 bits per weight over 26.07B parameters (the head and
+embedding stay BF16).
+
+## Format
+
+`manifest.json` (format 1, base revision) and one safetensors file per matrix with `planes` (3-bit codes as bit
+planes in the kernel's fragment order), `scales` (one E4M3 scale per 32 weights) and `row_scale` (FP32 per row). Each
+weight is `codebook[code] × scale × row_scale` with the 8-level Lloyd codebook ±0.40625, ±1.25, ±2.25, ±3.5: 3.25 bits
+per weight plus 32 bits a row.
+
+| Entry | Shape | Content |
+|---|---|---|
+| `layers.{i}.experts.w13` | [128·2304, 2304] | fc1 (gate and up) per expert, rows in the kernel order: blocks of 16 up rows, then the 16 matching gate rows |
+| `layers.{i}.experts.w2` | [128·2304, 1152] | fc2 (down) per expert |
+| `layers.{i}.attn.qkvg` | [8192, 2304] | `wq_du` (3072) · `wk_dv` (1024) · `wv_dv` (1024) · `gate_attn` (3072) |
+| `layers.{i}.attn.o` | [2304, 3072] | `wo_ud` |
+
+The kernels multiply the 3-bit weights with E4M3 activations (per row and 32-group) and accumulate in FP32. The
+experts serve every call; the attention copies serve decode and verification calls (prefill keeps the BF16 weights).
+Note that the base checkpoint stores `w13` rows gate/up interleaved (row 2j gate j, 2j+1 up j).
+
+## How it was made
+
+1. **Data.** Prompts from Open-PerfectBlend, UltraChat, OpenCodeInstruct, aya, Nemotron instruction following,
+   MMLU / MMLU-Pro validation and LongAlign, answered by the base model itself (thinking on, effort low / medium / high
+   at 20 / 30 / 50%, temperature 1.0). Every prompt sharing a 13-word span with HLE, LongBench v2 (questions and
+   contexts), GPQA, MMLU-Pro test, MATH-500, GSM8K, HumanEval, MBPP, IFBench or RULER was dropped.
+2. **Loop-aware GPTQ.** Per-expert Hessians weighted by the squared routing weight, accumulated over 4.67M calibration
+   tokens; for the looped layers (6–17, three passes with shared weights) all three passes add to the same Hessian.
+   GPTQ with the Lloyd codebook and E4M3 group scales; sparse experts' Hessians shrunk toward the layer's pool.
+3. **QAD.** Student = the 3-bit model with the kernels' numerics, teacher = the base model; KL over the vocabulary on
+   6.5M tokens of the base model's own answers (packed 4K sequences). Trainable: the attention projections' latent
+   codes and row gains (ModelOpt `QuantLinear` with custom W3 backends) and the experts' row gains.
+
+## Results
+
+Against the base model as released (NVFP4 / MXFP8 experts), on H100 through an SGLang port of the W3 kernels.
+
+| | base | this model |
+|---|---|---|
+| KL to the base model, held-out answers (465K tokens, full vocabulary) | — | 0.032 (top-1 agreement 93.5%) |
+| HLE-Diamond, 32K token budget (1000 questions) | 7.5% | 7.1% (−0.4 ± 1.8) |
+| LongBench v2, short + medium (395 questions, 128K truncation) | 59.7% | 59.0% (−0.8, 95% CI −4.6 to +3.1) |
+| MRCR v2, 8 needles, 256K–512K (all 236 samples, ~596K tokens each, effort high, 128K) | 28.1% | 24.4% (−3.7, 95% CI −9.8 to +2.4) |
+| GPQA-Diamond (198 questions × 2 samples, effort xhigh, 64K) | 85.1% | 82.6% (−2.5, 95% CI −5.4 to +0.3) |
+| AIME 2025 (30 problems × 4 samples, effort xhigh, 64K) | 90.0% | 90.0% (±0.0, 95% CI −3.3 to +3.3) |
+| LiveCodeBench v6 (131 problems from 2025-02, effort xhigh, 64K) | 69.5% | 67.2% (−2.3, 95% CI −9.2 to +4.6) |
+| LiveCodeBench v6, all 1055 problems (effort high, 128K) | 87.7% | 83.7% (−4.0, 95% CI −5.8 to −2.2) |
+| … hard problems (350) | 71.1% | 63.7% (−7.4, 95% CI −11.7 to −3.4) |
+| GSM8K, first 250 (sanity) | 97.2% | 97.2% |
+
+HLE: official prompts and judge prompt, judged by the base model for both arms, temperature 1.0, default effort;
+capped answers count as wrong. LongBench v2: official 0-shot template, thinking on. MRCR v2: giulio98/MRCR_v2_common
+(8needle_in_262144_524288), score = SequenceMatcher ratio after the required prefix (0 without it). GPQA-Diamond:
+options shuffled per sample. LiveCodeBench: the official prompt, extraction and grader. Confidence intervals are paired
+(per question).
+
+Same KL measure for simpler fits: round-to-nearest 0.091, GPTQ 0.045.
+
+**Known limitation.** Long, hard reasoning loses points: on all of LiveCodeBench v6 the hard problems drop 7.4 points
+(easy −0.9, medium −3.4). A token-level diagnostic on 20–64K-token reasoning traces attributes most of the long-range
+error to the 3-bit attention projections; the 3-bit experts alone stay close to the base model. With these experts
+and FP8 attention and head instead (same size), the full LiveCodeBench is within noise of the base model (−0.3, 95% CI
+−1.9 to +1.2; hard −1.1, −5.4 to +3.1); that variant is planned as the next revision.
+
+## Usage
+
+Serving needs an engine with the W3 kernels and Inkling-2-Mini support (Hibana; the H100 numbers above used an SGLang
+port of the kernels). Point it at the base model and this directory, e.g. for the SGLang port:
+
+```bash
+SGLANG_SHARAR_W3=/path/to/Inkling-2-Mini-hibana-w3 python -m sglang.launch_server \
+  --model-path thinkingmachines/Inkling-2-Mini --tp 1 --ep 1 --attention-backend fa4 --page-size 128 \
+  --reasoning-parser inkling --tool-call-parser inkling2
+```
+
+## License
+
+Apache 2.0, as the base model; use is subject to Thinking Machines' [acceptable use policy](https://thinkingmachines.ai/model-acceptable-use-policy/).

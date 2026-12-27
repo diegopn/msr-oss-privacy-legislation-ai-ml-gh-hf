@@ -1,0 +1,133 @@
+---
+base_model: harness-hub/Qwen3.8-27B-super-adapter
+license: apache-2.0
+tags:
+- gguf
+- llama.cpp
+- lora
+- agents
+- harbor
+- pi
+- hermes
+- opencode
+- harness-adapter
+---
+
+# Qwen3.8-27B · super-adapter (LoRA, GGUF)
+
+![](banner.png)
+
+The GGUF version of [harness-hub/Qwen3.8-27B-super-adapter](https://huggingface.co/harness-hub/Qwen3.8-27B-super-adapter),
+one LoRA adapter for pi, Hermes Agent and OpenCode alike, merged from the three single-harness adapters, on
+[Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B), for [llama.cpp](https://github.com/ggml-org/llama.cpp).
+
+- **SWE-bench Pro (hard 51), thinking on:** 74.5% → 74.5% under pi, 45.1% → 60.8% under Hermes Agent, 47.1% → 66.7%
+  under OpenCode.
+- **Terminal-Bench 2.1, thinking on:** 52.9% → 57.6% under pi, 58.6% → 64.4% under Hermes Agent, 54.7% → 58.1% under
+  OpenCode.
+- **Thinking off:** better than the base model on all six harness–benchmark pairs (mean 39.5% → 49.0%), with 53–73%
+  fewer tool calls per task.
+
+> [!Tip]
+> **One adapter, three harnesses: use it with thinking on.** With thinking on, it beats the base model thinking at the
+> same effort (`xhigh`) on five of six harness–benchmark pairs and ties the sixth (mean pass@1 55.5% → 63.5%), with
+> 19–48% fewer tool calls per task. If you use a single harness with thinking off, its own adapter is the better choice:
+> [pi](https://huggingface.co/harness-hub/Qwen3.8-27B-pi-adapted-GGUF),
+> [Hermes Agent](https://huggingface.co/harness-hub/Qwen3.8-27B-hermes-adapted-GGUF),
+> [OpenCode](https://huggingface.co/harness-hub/Qwen3.8-27B-opencode-adapted-GGUF).
+
+> [!Note]
+> These scores come from the BF16 adapter served by vLLM, under each harness (one attempt per task, a 100-step budget, a
+> 131,072-token context window, temperature 0.8). This GGUF file has not been re-evaluated through llama.cpp, and a
+> quantized base will move the results further. They are not comparable with the scores on the
+> [Qwen3.8-27B card](https://huggingface.co/Qwen/Qwen3.8-27B), which uses other harnesses and larger budgets.
+
+The [original adapter card](https://huggingface.co/harness-hub/Qwen3.8-27B-super-adapter) describes the merge, the
+training of the three adapters behind it and the evaluation, and links every evaluation trajectory.
+
+`Qwen3.8-27B-super-adapter-lora-F16.gguf` is the adapter only (about 956 MB, rank 96). It runs on top of the base
+model's GGUF.
+
+## Run
+
+### 1. Download the base model and the adapter
+
+```sh
+hf download ggml-org/Qwen3.8-27B-GGUF Qwen3.8-27B-Q8_0.gguf --local-dir .
+hf download harness-hub/Qwen3.8-27B-super-adapter-GGUF Qwen3.8-27B-super-adapter-lora-F16.gguf --local-dir .
+```
+
+The three adapters behind it were trained on the BF16 weights. The closer the base is to them, the closer you get to the
+evaluated behavior. `Q8_0` is a good default; `Q4_K_M` is smaller, but drifts further from what the adapters learned
+against.
+
+### 2. Serve
+
+```sh
+llama serve -m Qwen3.8-27B-Q8_0.gguf --lora Qwen3.8-27B-super-adapter-lora-F16.gguf \
+    -c 131072 --port 8080 --alias qwen3.8-super
+```
+
+Thinking is on by default, the recommended setting. To turn it off, add
+`--chat-template-kwargs '{"enable_thinking": false}'`. Long thinking-on sessions under Hermes Agent and OpenCode, which
+send each turn's reasoning back to the model, need a large context: keep `-c` at 131,072 or more if memory allows.
+
+### 3. Point a harness at it
+
+#### pi
+
+```sh
+pi install git:github.com/huggingface/pi-llama
+pi --model llama-cpp/qwen3.8-super
+```
+
+#### Hermes Agent
+
+Install Hermes Agent:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash
+```
+
+Add the server to `~/.hermes/config.yaml`:
+
+```yaml
+model:
+  default: qwen3.8-super
+  provider: custom
+  base_url: http://localhost:8080/v1
+  api_key: dummy
+```
+
+```sh
+hermes chat -q "Find out why the tests in tests/test_parser.py fail and fix the bug."
+```
+
+#### OpenCode
+
+Add the server to `~/.config/opencode/opencode.json`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "local": {
+      "npm": "@ai-sdk/openai-compatible",
+      "options": { "baseURL": "http://localhost:8080/v1", "apiKey": "dummy" },
+      "models": { "qwen3.8-super": {} }
+    }
+  }
+}
+```
+
+```sh
+opencode run --standalone --model local/qwen3.8-super "Find out why the tests in tests/test_parser.py fail and fix the bug."
+```
+
+## Conversion
+
+Converted from the PEFT adapter with llama.cpp's `convert_lora_to_gguf.py`, at F16:
+
+```sh
+python llama.cpp/convert_lora_to_gguf.py <adapter dir> --base <Qwen/Qwen3.8-27B config dir> --outtype f16
+```

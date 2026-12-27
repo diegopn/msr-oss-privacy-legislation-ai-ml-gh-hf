@@ -1,0 +1,301 @@
+---
+license: apache-2.0
+base_model:
+- unsloth/Inkling-2-Mini-GGUF
+base_model_relation: quantized
+tags:
+- gguf
+- llama.cpp
+- inkling2
+- mxfp8
+- nvfp4
+- abliterated
+---
+
+# Inkling-2-Mini UD-Q8_K_XL-MXFP8-Q8attn + abliterated variant (GGUF)
+
+![Checkpoint 11: speed against the first build and stock llama.cpp, and what the patched llama.cpp adds](cp11_banner.png)
+
+> **🩹 Checkpoint 11.1 (2026-12-01): a crash fix, same speed and output.** With a long conversation (about 100k+ tokens)
+> in the server's RAM prompt cache (`--cache-ram`, on in the launchers), a short request in between (an agent's image
+> tool, a title or helper call) and then the long conversation again crashed llama-server, and the conversation had to
+> be prefilled again. 11.1 fixes the restore: a 160k-token conversation comes back from RAM in seconds. Only
+> `llama.dll` (Windows) / `libllama.so` (Linux) changed; the archive and folder names stay the same, so download the
+> archive again and extract it over the old folder. Launchers unchanged.
+>
+> **⚡ New: checkpoint 11 (2026-11-29), 17-22% faster decode with the same quality and the same VRAM.**
+> Against checkpoint 10 on the same machine and day: coding task 24.8 -> 29.1 t/s, 16k code review 21.2 -> 26.0 t/s,
+> ~100k context 15.3 -> 17.9 t/s. A long real-world agent task (multi-step tool calls, ~50k context) took 13 min, against 18 with
+> checkpoint 10 and 38-40 with stock llama.cpp. [All numbers](#measured-setup) ·
+> [what the build adds](#llama-cp11-vs-stock-llamacpp) · [run it](#run-it)
+>
+> **Its first run tunes it, nothing to configure:**
+> 1. The first start measures the machine in about 3 s (`bench-cp11.exe`) and sets the threads and the context.
+> 2. Then use it until the model has written about 5-10k tokens in total (the answers it generates, not the prompt).
+>    If you run it through an agent harness, do this first session in that harness: checkpoint 11 learns from the
+>    real work how to share its GPU expert cache between the layer groups, so it fits the way your harness uses the
+>    model (saved to `moe-cache-tune.json` next to llama-server).
+> 3. Restart the server once: from then on it starts with the learned split, at its best for your workload.
+
+A near-lossless Q8 repack of Inkling-2-Mini, its abliterated variant (below), and everything needed to serve them on
+an 8 GB GPU with 32 GB of system RAM at 262,144 tokens of context: the prebuilt patched llama.cpp (checkpoint 11, the
+newest), its launchers and the chat template. It starts from Unsloth's `Inkling-2-Mini-UD-Q8_K_XL.gguf`. Apache-2.0,
+like the original weights; who made which part: [Licenses and credits](#licenses-and-credits).
+
+| | Unsloth UD-Q8_K_XL | this file |
+|---|---|---|
+| Size | 21.3 GiB | 16.7 GiB |
+| Experts, layers 0-19 | NVFP4 (as released) | unchanged |
+| Experts, layers 20-23 | BF16 | MXFP8, bit-exact (every BF16 value there is already an MXFP8 value) |
+| Attention q/k/v/o/gate + output head (121 tensors) | BF16 | Q8_0 |
+| Everything else (token_embd, router, loop, attn_rel, conv, norms) | as released | unchanged |
+
+## Abliterated variant: `Inkling-2-Mini-UD-Q8_K_XL-MXFP8-Q8attn-ablit.gguf`
+
+The file above with the attention output projections of layers 4-23 (`blk.4-23.attn_output.weight`, 20 Q8_0
+tensors) replaced by OpenUncensored's refusal edit for Inkling 2 Mini. Every other byte is identical, so it has the
+same size, needs the same build and runs at the same speed and memory: set `$MainModel` in the launcher to this file.
+
+- **The edit** (directional ablation): `W' = W - s Q Q^T W`, with Q = 2 orthonormal residual-stream directions (the
+  late refusal subspace) and s = 4.0 on layers 4-5 and 18-23, 2.5 on the loop core 6-17 (it runs three times per
+  token), 0 on layers 0-3. Experts, router, embeddings, vision and everything else are untouched.
+- **How it was built:** only Q and s were taken from the publisher (`edit.pt` of
+  [OpenUncensored/Inkling-2-Mini-Uncensored](https://huggingface.co/OpenUncensored/Inkling-2-Mini-Uncensored),
+  read without unpickling). They were applied to the original BF16 weights from
+  [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) in float64, rounded to
+  BF16, and stored as Q8_0 with ggml's own quantizer, the same step as the rest of this repo.
+- **Supply-chain check (poisoned-LoRA):** the publisher's 19.5 GB safetensors was diffed against the original
+  (Hugging Face Xet chunk maps, plus a byte compare of the rest). Only these 20 tensors differ, and they are exactly
+  the documented edit: bit-identical to a recomputation from the original on 99.99% of values, the rest last-bit
+  rounding. There is no hidden LoRA. Tokenizer, chat template and configs are unchanged; only a `dtype` line was
+  dropped from config.json.
+- **Same model as the publisher's:** Q8_0 of the publisher's own tensors differs from this file's in 527 of
+  150,405,120 bytes (last-bit rounding, each at most one Q8_0 step). After Q8_0, each edited layer's output
+  component along Q is exactly x3 (s 4) or x1.5 (s 2.5) the original's, as designed.
+- **Behavior:** the publisher reports refusals removed and MMLU 78.95% -> 79.47% (BF16, greedy decoding). Coding and
+  long agent tasks were not measured, by the publisher or here. The variant follows requests the original refuses;
+  you are responsible for how you use it.
+
+## Quality
+
+KL divergence against the lossless MXFP8 step (f16 KV cache), code corpus, 4 x 2048 tokens:
+
+- f16 KV cache: 0.0039. On this model a trivial 1-ulp rounding change already scores 0.0032 (the looped layers amplify
+  rounding), so the Q8_0 step sits close to that floor.
+- q4_0 KV cache, as served: 0.0093, against 0.0094 for the lossless file.
+
+## llama-cp11 vs stock llama.cpp
+
+What this build adds to the llama.cpp it starts from (upstream b12572 + the Unsloth Inkling pin set), for this model on an
+8 GB GPU:
+
+| | stock llama.cpp | llama-cp11 |
+|---|---|---|
+| This repo's GGUF (MXFP8 experts in layers 20-23) | does not load | loads; CPU and CUDA MXFP8 kernels, including a decode kernel for cached MXFP8 experts |
+| KV cache on Inkling's banded attention | f16 only, 32 KiB per token | q4_0, 9 KiB per token |
+| 262,144 context on an 8 GB GPU | no: the f16 KV cache alone is 8 GiB | yes |
+| Expert cache in VRAM (`--moe-cache-mib`) | uploads every miss over PCIe and keeps the first experts it sees | misses run on the CPU; an expert is promoted only when it is used more than the coldest cached one; all three passes of the loop layers (6-17 run three times per token) count; the MXFP8 layers 20-23 get a share learned from use |
+| VRAM use | fixed: KV for the whole context, compute buffer for the largest prefill | one pool: unused context and the idle compute buffer hold more hot experts and are handed back when needed |
+| Drafting for copies and edits | ngram-mod, fixed draft length | gearbox: drafts grow 24 -> 256 -> 512 tokens while accepted, with rollback snapshots |
+| Inkling's small helper ops | many small GPU kernels | fused: depth mix, loop controllers, clip, short convolution with its state, SiTU activation, expert scales |
+| Decode threads on a hybrid CPU | as set (all threads by default) | the performance cores (each op ends at a barrier that waits for the slowest core) |
+| Hardware setup | by hand | `bench-cp11.exe` measures RAM, PCIe and VRAM and counts the core types in 3 s; threads and context follow |
+
+### Bigger NVIDIA cards: context scales by itself
+
+The launchers are set for an 8 GB card. On the first start, `bench-cp11.exe` reads the card, and with `$AutoCtx = $true`
+(the default) every MiB of VRAM above 8 GB becomes about 78 more tokens of context (9 KiB of q4_0 KV + 4 KiB of attention
+mask per token), up to the model's native 1,048,576:
+
+| GPU VRAM | context the launcher sets |
+|---|---|
+| 8 GB | 262,144 (measured end to end) |
+| 10 GB | about 420,000 |
+| 12 GB | about 580,000 |
+| 16 GB | about 864,000-905,000 (RTX 5070 Ti on Linux: 864,256, tested with checkpoints 10 and 11) |
+| 24 GB and up | 1,048,576 (native) |
+
+The launcher counts the VRAM the driver reports, which is a little below the label (the RTX 5070 Ti's 16 GB showed
+15,840 MiB on Linux), so your number can sit a bit under the table; its `[KV` line at start shows it. Nothing to edit:
+download, run the launcher (Windows `.ps1` or Linux `.sh`). As on 8 GB, the part of the context a conversation has not
+reached yet holds extra hot experts until it is needed (checkpoint 9's elastic cache). Decode runs on the performance
+cores of a hybrid CPU (on other CPUs on all cores, up to 16); prefill uses up to 16 threads. The bench runs again by
+itself when the GPU, driver, CPU or RAM size changes.
+
+Tested on 16 GB (RTX 5070 Ti, Ryzen 9 5950X, Linux, checkpoint 10): boots at 864,256, a 23k-token prompt then 512 tokens
+at 31.7 t/s; lowest free VRAM 762 MiB (measured with the compute switch off). With that much VRAM and a short
+conversation the elastic KV cache already lends gigabytes to the expert cache, so checkpoint 10's switch measured no gain
+there (31.7 vs 32.9 t/s); it pays where VRAM is tight, as on 8 GB. Checkpoint 11 on a 16 GB RTX 5070 Ti (Linux, Xeon E5-2686 v4 with one core type, so no performance-core gain), interleaved with checkpoint 10 on the same machine: coding task 32.2 -> 38.1 t/s, a 23k-token prompt then 512 tokens 31.4 -> 35.6 t/s (with its learned split), prefill 1,170 -> 1,250 t/s, lowest free VRAM 759 -> 793 MiB. 10, 12 and 24 GB are not tested. To pin a size, set
+`$AutoCtx = $false` and `$CtxSize` to the value you want.
+
+Speed on the measured setup below (262,144 context, q4_0 KV). The left column is the first build that ran this setup at
+all: the stock build with the first three local patches (q4_0 KV needs one of them) and Unsloth's original UD-Q8_K_XL.
+
+| | first build (2026-11-21) | llama-cp11 |
+|---|---|---|
+| prefill, 16k prompt | 271 t/s | 463 t/s |
+| decode after a 16k prompt | 11.7 t/s | 26.0 t/s |
+| lowest free VRAM | 155 MiB | 483 MiB |
+| free RAM while serving | 2.4 GB | 7.2 GB (checkpoint 10 the same day: 7.2) |
+
+The two columns ran eight days apart with different benchmark scripts, so read them as a rough comparison.
+
+## Measured setup
+
+RTX 3070 Ti Laptop (8 GB), 32 GB DDR5, i7-12700H (6 performance + 8 efficient cores). q4_0 KV, flash attention,
+temperature 1.0, ctx 262,144, 1 slot; checkpoints up to 10 decode on 16 threads, checkpoint 11 on the 6 performance
+cores (prefill on 16). Checkpoint 7 keeps the busiest experts in a 1,344 MiB GPU cache and computes the others on the
+CPU. Checkpoint 9 adds an elastic KV cache: the 262k context memory holds VRAM (8 MiB chunks, CUDA virtual memory) only
+for the part of the conversation in use, and the rest holds extra cached experts until the conversation grows.
+Checkpoint 10 does the same with the compute buffer: llama.cpp reserves it for the largest prefill step (1.5-1.8 GB
+here), but a decode step needs 4-70 MiB, so between prefills that memory holds about 430 more hot experts and is taken
+back before the next prefill or draft check. Checkpoint 11 cuts the waiting around the math: decode on the performance
+cores, the MXFP8 layers 20-23 in the expert cache too (their share of the same budget is learned from use and saved in
+`moe-cache-tune.json` next to llama-server; `$CodaSplit = "auto"`, a number pins it, `"0"` gives checkpoint 10's
+cache), fused Inkling ops and shorter CPU-GPU handoffs. Peak VRAM stays checkpoint 9's. The launchers'
+`$ComputeElastic = $false` gives checkpoint 9's compute buffer, and `$KvElastic = $false` checkpoint 8.
+
+| decode, t/s | checkpoint 6 (ctx 393,472) | checkpoint 7/8 | checkpoint 9 | checkpoint 10 | checkpoint 11 |
+|---|---|---|---|---|---|
+| coding task, thinking on, whole turn | | | | 24.76 | 29.09 |
+| 16k code review | 11.87 | 17.41 | 19.99 | 22.46 (21.23*) | 25.98 |
+| ~100k context | 10.56 | 13.68 | 14.74 | 16.63 (15.33*) | 17.92 |
+| ~100k follow-up, whole turn | 11.26 | 13.90 | 14.62 | 16.56 (15.37*) | 16.72 |
+| near-full context | | 11.4 (240k) | 11.05 (240k) | 12.76 (225k) | |
+| real file copy (ngram drafts) | | 70.3 | 82.8 | 86.4 | |
+| edit copy (ngram drafts) | | 104.3 | 114 | 124 | |
+
+t/s after the first 128 tokens unless the row says whole turn. Checkpoint 11 ran interleaved with checkpoint 10 on the
+same day, each with its own launcher; * = checkpoint 10 in that same run (the machine was a little slower that day than
+on checkpoint 10's own day). Empty cells were not measured. The checkpoints wrote different answers, so the gains compare
+speed, not identical text.
+
+Checkpoint 11 also: prefill 463 t/s at 16k, 419 at ~100k; lowest free VRAM 483 MiB at 16k, 513 at ~100k; a long agent task
+(multi-step tool calls, ~50k context) took 13 min end to end, against 18 with checkpoint 10, 25 with checkpoint 9 and 38-40 with
+stock llama.cpp.
+
+- Use 1 slot (the launchers' default). With `$Parallel = 2` and a unified KV cache, a 16k prompt already pages VRAM
+  on an 8 GB card.
+- Context: 262,144 on an 8 GB card; bigger cards get more by themselves (see
+  [Bigger NVIDIA cards](#bigger-nvidia-cards-context-scales-by-itself)).
+- Quality as served (decode path, KLD against an f16 KV cache, checkpoint 7): 0.0137 ± 0.0021, against 0.0143 ± 0.0022
+  for checkpoint 6. Checkpoints 9-11 change no weights and no math; each checkpoint 11 change gives the same output bits
+  with the cache size pinned, and caching layers 20-23 on the GPU moves only rounding (decode KLD against no expert
+  cache: 0.0032, checkpoint 10 0.0033). On this model rounding alone moves these numbers by several thousandths.
+- Seeds: CPU and GPU round differently and the cache history picks each expert's device, so the same seed can give
+  another text after another history. Use `$MoeCacheMiB = 0` with `$CtxSize = 393472` only for more context: that is
+  checkpoint 6 again.
+- Sampling defaults stored in the GGUF: temp 1.0, top_p 1.0, top_k 0, min_p 0.
+
+## Requirements
+
+MXFP8 as a matmul weight type is a local llama.cpp patch, so a stock build will not load this file. The matching build
+is in this repo: `llamacpp-unsloth-inkling-cp11.tar.xz` (Windows x64, CUDA 12.8 runtime included, built for
+RTX 30/40/50, tested on 30): upstream b12572 + the Unsloth Inkling pin set + local patches (MXFP8 weights, q4_0/q8_0 KV for
+the banded attention, fused Inkling ops, ngram-mod gearbox, strided rollback snapshots), plus checkpoint 7: a hot-expert
+cache with CPU misses and a shared K/V read in decode; checkpoint 8: an opt-in LoopCD switch (off by default);
+checkpoint 9: an elastic KV cache that lends unused context memory to the expert cache; checkpoint 10: an elastic
+compute buffer, so context, hot experts and the prefill workspace share one VRAM pool; checkpoint 11: lossless decode
+speed (decode on the performance cores, the MXFP8 layers in the expert cache with a share learned from use, fused
+Inkling ops, shorter CPU-GPU handoffs), plus `bench-cp11.exe`, a 3-second hardware profile the launchers read.
+Prebuilt binaries only;
+the source of the local patches is not published.
+
+Linux x64: `llamacpp-unsloth-inkling-cp11-linux.tar.xz`, the checkpoint 11 build plus a Linux `bench-cp11` (glibc 2.35+, e.g. Ubuntu 22.04+ / Debian 12+; NVIDIA driver 570+; CUDA runtime
+included; tested on an RTX 5070 Ti), with the launcher `server-Inkling-2-Mini-UD-Q8_K_XL-MXFP8-cp11.sh`. Threads, context and the learned expert-cache split work as on Windows (`CODA_SPLIT=auto`, saved to `moe-cache-tune.json` next to llama-server).
+
+## Run it
+
+1. Download every file in this repo.
+2. `tar -xf llamacpp-unsloth-inkling-cp11.tar.xz -C C:\tools` (creates `C:\tools\llamacpp-unsloth-inkling-cp11`).
+3. Put the `.gguf` files and the `.jinja` template in `D:\AI\Inkling\` (the launcher's `$modelDir`; edit it to use
+   another folder).
+4. `pwsh -File server-Inkling-2-Mini-UD-Q8_K_XL-MXFP8-cp11.ps1` (llama-server on port 8080), or
+   `pwsh -File server-Inkling-2-Mini-UD-Q8_K_XL-MXFP8-cp11-ablit.ps1` for the abliterated variant. The first start measures the machine
+   (`bench-cp11.exe`, about 3 s).
+
+Linux: `tar -xf llamacpp-unsloth-inkling-cp11-linux.tar.xz -C ~`, put the `.gguf` files, the `.jinja` template and the `.sh` launcher in one folder, then
+`./server-Inkling-2-Mini-UD-Q8_K_XL-MXFP8-cp11.sh` (or `... ablit`). `LLAMA_DIR`, `MODEL_DIR` and `PORT` override the defaults.
+
+## Chat template: Arrow for Inkling
+
+`chat_template_sharp-v22.5.0-arrow4.2.2-inkling.jinja` is the Inkling port of
+[Arrow 4.2.2](https://huggingface.co/gbuzhf/Qwen-Sharp-Arrow-Chat-Templates), an agent chat template that turns the
+model's reasoning into action and keeps long tool runs on track (status line, step back on repeated failure, think
+cadence, hand-back, `.arrow` project memory; details on its page). Inkling-specific:
+
+- Renders Inkling's official message format (one `tool_declare` block, one message per content part, thinking blocks,
+  JSON tool invokes). With Arrow's features off it matches the official template byte for byte.
+- Effort names and `<|think_*|>` tags map onto Inkling's numeric `Thinking effort level` (low 0.2, medium 0.7,
+  high 0.9, max 0.99).
+- Arrow's notes and status line arrive as system messages after the message they belong to; the think seed and cadence
+  are Inkling thinking blocks.
+- Compaction manager: an agent's context-compaction summary request (Hermes Agent's summarizer preamble) runs at
+  thinking effort 0.2, whatever it asks for. Same 9.8k-token summary: 160 s -> 84 s (thinking 1,560 -> 147 tokens),
+  just as complete. Every other request renders exactly as before.
+
+## Files
+
+| file | bytes | sha256 |
+|---|---|---|
+| Inkling-2-Mini-UD-Q8_K_XL-MXFP8-Q8attn.gguf (the model) | 17,899,852,512 | 9a0a84264958a3750e57378d94e087f830397a213de65a222e10bd34e2acc4c6 |
+| Inkling-2-Mini-UD-Q8_K_XL-MXFP8-Q8attn-ablit.gguf (abliterated variant) | 17,899,852,512 | f8bd8947d29c4063127fc4d3553372249102cec1de33457f7c045c02e1fd7673 |
+| Inkling-2-Mini-UD-Q8_K_XL-MXFP8-Q8attn-ablit-orcarouter.gguf (abliterated variant, orcarouter's abliteration via heswithme's native NVFP4 rebuild) | 17,899,852,512 | 71f835c83465c809b5af862feef4c483dd9507f5632f4d49e79e7e05085194d5 |
+| mmproj-F16.gguf (vision projector, unchanged from Unsloth) | 639,348,160 | 3bff75ffeb2d6e0371ba7bd42e30d26a7d98aea681fa44b03b5a20891cfa2c5f |
+| dspark-Inkling-2-Mini-Q8_0.gguf (Inkling's 3-layer drafter, unchanged from Unsloth; used only if the launcher's `$Dspark` is on, which is off because it slowed decode here) | 402,278,560 | 2ec78510da837e8fc3be54a14757a0c5fbd2d8d9e85a0d92853fafdf674f3773 |
+| chat_template_sharp-v22.5.0-arrow4.2.2-inkling.jinja (the launcher's chat template; compaction summaries think at 0.2) | 104,788 | 2cd6f5b0ce863177ad1e96cbc6b4eb302a965e53728fe92f05b0b82aa18960b1 |
+| llamacpp-unsloth-inkling-cp11.tar.xz (prebuilt CP11.1 llama.cpp, Windows x64, 21 files) | 549,850,848 | fa2d6ed44b261e9d0affaed53fc5be5fe0effe7f68b9037074082d9ba867ceb8 |
+| server-Inkling-2-Mini-UD-Q8_K_XL-MXFP8-cp11.ps1 (launcher) | 13,987 | cff5173df2407d2980e69232b95cc1b3d0d3ef547b7f22162c49d7f7b9f5ca43 |
+| server-Inkling-2-Mini-UD-Q8_K_XL-MXFP8-cp11-ablit.ps1 (launcher, abliterated variant) | 14,004 | 5a96744d96da628972dd9481e7aba58bf75e28851b822f5f0409ed420c297d44 |
+| llamacpp-unsloth-inkling-cp11-linux.tar.xz (prebuilt CP11.1 llama.cpp, Linux x64, with bench-cp11) | 558,588,788 | deb2c46d670bf9ece34c42264f080eb8484b632c5702e5a052213a167c552a01 |
+| server-Inkling-2-Mini-UD-Q8_K_XL-MXFP8-cp11.sh (Linux launcher; `ablit` argument for the abliterated variant) | 6,219 | 8c5399517ae09624f9ba553049a6bd480809e0bc93faff639c5db991d263a37f |
+| cp11_banner.png (the image at the top of this card) | 1,053,704 | 6f1bd73552fa5f24c26afcfe145599fb29a9cf55416be5ac7789da8166cb4496 |
+
+## How it was made
+
+1. `to_mxfp8.py`: the layer 20-23 expert tensors, BF16 -> MXFP8 (lossless, checked bit-exact).
+2. `to_q8_0.py`: the BF16 attention q/k/v/o/gate + output head -> Q8_0 with ggml's reference quantizer; every other
+   byte copied verbatim.
+3. Abliterated variant, `apply_attn_edit.py`: Q8_0(original BF16 attention output) must equal step 2's bytes for all
+   24 layers, then `W - s Q Q^T W` -> BF16 -> Q8_0 for layers 4-23 into a copy of step 2's file; re-read: every
+   other byte identical.
+
+## Licenses and credits
+
+The repository is released under Apache-2.0, the license of the original weights.
+
+| part | by | license |
+|---|---|---|
+| Inkling-2-Mini weights | [Thinking Machines](https://huggingface.co/thinkingmachines/Inkling-2-Mini) | Apache-2.0 |
+| UD-Q8_K_XL GGUF this repack starts from, `mmproj-F16.gguf`, `dspark-Inkling-2-Mini-Q8_0.gguf` (unchanged) | [Unsloth](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF) | Apache-2.0 |
+| Refusal-edit directions and strengths (abliterated variant) | [OpenUncensored](https://huggingface.co/OpenUncensored/Inkling-2-Mini-Uncensored) | Apache-2.0 |
+| Chat template upstreams (Arrow builds on them) | [froggeric](https://huggingface.co/froggeric/Qwen-Fixed-Chat-Templates), [peculiar-ragdoll](https://huggingface.co/peculiar-ragdoll/Qwen-Sharp-Chat-Templates) | Apache-2.0 |
+| llama.cpp / ggml (upstream b12572) and the Unsloth Inkling pin set, inside the prebuilt build | the ggml authors, Unsloth | MIT (notice below) |
+| CUDA 12.8 runtime DLLs in the build archive (`cudart64_12`, `cublas64_12`, `cublasLt64_12`) | NVIDIA | redistributed under the CUDA Toolkit EULA |
+| MXFP8 re-store of layers 20-23 + Q8_0 attention/output head; the abliterated file (edit applied to the original BF16 weights, supply-chain check); local llama.cpp patches, checkpoints 1-11 (MXFP8 weights, banded attention KV, fused Inkling ops, ngram gearbox, rollback snapshots, hot-expert cache, LoopCD switch, elastic KV cache, elastic compute buffer, lossless decode speed; binaries only), bench-cp10, bench-cp11; launchers; [Arrow](https://huggingface.co/gbuzhf/Qwen-Sharp-Arrow-Chat-Templates), its Inkling port and the compaction manager | gbuzhf | Apache-2.0 |
+
+llama.cpp / ggml license notice (applies to the prebuilt build):
+
+```
+MIT License
+
+Copyright (c) 2023-2026 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

@@ -1,0 +1,124 @@
+---
+license: apache-2.0
+library_name: dettato
+tags:
+- music
+- audio
+- music-transcription
+- automatic-music-transcription
+- audio-to-midi
+---
+
+# dettato-evidence
+
+<p>
+  <a href="https://huggingface.co/collections/kobimusic/dettato"><img alt="Collection: dettato" src="https://img.shields.io/badge/collection-dettato-FFD21E?logo=huggingface&logoColor=000"></a>
+  <a href="https://github.com/kobimusic/dettato"><img alt="Code: kobimusic/dettato" src="https://img.shields.io/badge/code-dettato-181717?logo=github"></a>
+  <a href="https://kobi.music"><img alt="kobi.music" src="https://img.shields.io/badge/web-kobi.music-B73E6A"></a>
+</p>
+
+**dettato-evidence** is the second of the four dettato models. It reads the notes from the
+[dettato](https://huggingface.co/kobimusic/dettato) transcriber, and it also reads the evidence the transcriber had for each
+note. Then it edits the notes. It drops notes it thinks are mistakes, it moves onsets and ends, and it adds notes the transcriber
+did not find. It is a 4.9M-parameter note transformer.
+
+On nine public benchmark sets it raised the composite F1 by 0.30 (the 95% interval is +0.18 to +0.42). Note offsets rose by
+1.96 and onsets rose by 0.38. The frame score dropped by 1.14, as it ends some long notes early.
+
+**What to expect.** It is not a big gain. I think the main win is in where notes end, and that could matter more for some
+music than others. It only works with the dettato transcriber,
+as the model reads the hidden state of the transcriber. The numbers here have the base network of the transcriber in front. So
+the full chain as it ships has not been scored yet.
+
+It is part of the [dettato collection](https://huggingface.co/collections/kobimusic/dettato), with
+[dettato](https://huggingface.co/kobimusic/dettato), [dettato-grouper](https://huggingface.co/kobimusic/dettato-grouper) and
+[dettato-drums](https://huggingface.co/kobimusic/dettato-drums).
+
+![What the evidence repairer changes, by measure](figures/bench_evidence.png)
+
+## How It Works
+
+It reads a song in 8 s windows of notes, and each transcribed note is one token. A token has:
+
+- the pitch, a velocity from the transcriber's confidence, and the onset and length in the window. It also has the note's
+  neighbors. These are the gaps to the last and next note on the same key, the chord size and how many notes are close by. It
+  also gets a beat-grid phase. It estimates that phase from the onsets in the window.
+- the **evidence vector**. This is 769 numbers from the transcriber at that note. 33 of them come from the transcriber's six
+  probability maps near the note. These are the onset, frame and offset probabilities of both voices before, during and after
+  the note. The onset probabilities on nearby and harmonic keys are in there too. The rest is the last hidden state of the
+  transcriber (368 numbers) at the onset, and then averaged along the note.
+
+The model is a transformer with 192 dims, 9 layers and 6 heads. It uses rotary positions on onset time and pitch. For each note
+it predicts the chance to keep it, an onset fix and a length ratio. The onset fix is in 5 ms steps, up to 0.5 s in either
+direction. It also has 2 insert slots per note. Each slot predicts the chance that a note should be added nearby, plus the pitch,
+onset and length of that note.
+
+A note is dropped when its keep chance is under 0.4. An insert is added when its chance is 0.6 or more. An insert is thrown out
+when a kept note of the same pitch starts within 30 ms.
+
+![The repairer on a Beethoven 5 excerpt: notes kept, dropped and inserted](figures/evidence_edits.png)
+
+## Use
+
+```bash
+pip install git+https://github.com/kobimusic/dettato
+dettato song.mp3 -o out/          # the full system (this model is its second stage)
+```
+
+From Python, transcriber + repairer:
+
+```python
+from dettato.audio import load
+from dettato.evidence import EvidenceRepairer
+from dettato.transcriber import Transcriber
+
+t = Transcriber.from_pretrained("cuda")           # or "cpu"
+rep = EvidenceRepairer.from_pretrained("cuda")    # downloads this repo on first use
+notes, original, info = rep(t, load("song.mp3").at(16000))
+# notes: dict of arrays onset, offset (s), pitch (MIDI), inserted (bool), score
+# info: {"transcribed": ..., "kept": ..., "dropped": ..., "inserted": ...}
+```
+
+The files are `model.safetensors` and `config.json`. The config has the architecture and the keep and insert thresholds.
+
+## Results
+
+I used the same nine benchmark sets and scoring as the [dettato](https://huggingface.co/kobimusic/dettato) card. The composite is
+the mean of onset, frame, offset and drum F1. The numbers have an earlier checkpoint of the dettato transcriber in front.
+Both rows use the same drum notes.
+
+| system | composite | change |
+|---|---|---|
+| transcriber alone | 56.65 | |
+| transcriber + evidence repairer | **56.95** | **+0.30** (95% interval +0.18 to +0.42) |
+
+By score, onsets rose by 0.38 and offsets rose by 1.96. The frame score dropped by 1.14, as it shortens some long notes. With
+the current dettato checkpoint it moves the composite from 59.24 to 59.54, on the outputs in
+[dettato-benchmark](https://huggingface.co/datasets/kobimusic/dettato-benchmark).
+
+## Limits
+
+- It only works on pitched notes. It has no idea of instruments or tracks, as the grouper runs after it.
+- It is not a big gain (+0.3 composite). It gives up a little frame accuracy for better onsets and note ends.
+- A window with more than 4096 notes in 8 s is passed through as it is.
+
+## Training Data
+
+I trained it in stages on synthetic material that I made in-house. I am not releasing that material. In the last stage it learned from
+the notes and evidence of an earlier transcriber checkpoint. That was on synthetic audio, where I have the exact
+notes. No benchmark recording was used for training or for picking the thresholds.
+
+## Licence
+
+Apache-2.0.
+
+## Citation
+
+```bibtex
+@software{dettato2026,
+  title  = {Dettato: multi-instrument audio-to-MIDI transcription},
+  author = {Mills, Nathan},
+  year   = {2026},
+  url    = {https://github.com/kobimusic/dettato}
+}
+```

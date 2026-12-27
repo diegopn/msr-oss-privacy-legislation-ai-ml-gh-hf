@@ -1,0 +1,177 @@
+---
+library_name: gguf
+license: apache-2.0
+pipeline_tag: image-text-to-text
+base_model:
+- MattJob/Qwen3.6-35B-A3B-RAZOR-68.75-MLX-4bit
+- Qwen/Qwen3.6-35B-A3B
+tags:
+- gguf
+- moe
+- razor
+- invoice-extraction
+---
+
+# Qwen3.6 RAZOR R80 — GGUF Q4_K_M
+
+Compact vision-language model for llama.cpp, with **80 routed experts per
+layer**, 40 layers and top-8 routing. Download both files for image input:
+
+- `Qwen3.6-35B-A3B-RAZOR-68.75-Q4_K_M.gguf` — language model.
+- `mmproj-Qwen3.6-35B-A3B-RAZOR-68.75-F16.gguf` — vision encoder/projector.
+
+Combined model download: **8.60 GB**. Use this projector with this release.
+The language model was dequantized from MLX affine 4-bit, exported as F16 and
+requantized to Q4_K_M. This does not recover precision lost during the original
+quantization. GGUF uses llama.cpp's native compact MoE routing; numerical or
+quality equivalence with the custom MLX full-router loader is not established.
+The F16 conversion intermediate is not a separate full-precision base model.
+
+## Download
+
+```sh
+hf download MattJob/Qwen3.6-35B-A3B-RAZOR-68.75-GGUF --local-dir ./qwen-r80-gguf
+cd qwen-r80-gguf
+sha256sum -c SHA256SUMS
+```
+
+On macOS use `shasum -a 256 -c SHA256SUMS` instead. PDF inputs must first be
+rasterized into page images. The included launchers accept one image at a time;
+use a suitable llama.cpp application for multi-page image conversations.
+
+## Linux CPU — x86_64 and ARM64
+
+Requires Docker. The official CPU image is pinned by digest; the first pull
+needs internet access. Inference containers have no network access and mount
+only the model directory and the selected local image read-only.
+
+```sh
+sh run-cpu.sh 'Return only this JSON: {"test":42}'
+sh run-cpu.sh --image /path/to/invoice.png 'Read the invoice number, issue date and final net payable. Return JSON.'
+```
+
+Defaults: CPU only, 2,048-token context, maximum 1,024 image tokens, temperature
+0, 192 output tokens, thinking off. `--no-repack` reduces extra loading memory.
+
+## NVIDIA CUDA — Linux or a configured WSL2 environment
+
+Requires Docker with a compatible NVIDIA driver and the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html#configuring-docker).
+
+```sh
+sh run-cuda.sh --check
+sh run-cuda.sh --image /path/to/invoice.png 'Read the invoice number, issue date and final net payable. Return JSON.'
+```
+
+`--check` tests container GPU visibility via `nvidia-smi`; it does not run
+inference. The launcher requests GPU offload for both model and projector,
+4,096 context tokens and maximum 2,048 image tokens. The CPU and GPU launchers
+use the same GGUF files. CUDA inference, RTX 4090 memory use and performance
+must be measured on the target machine; no CUDA benchmark is claimed here.
+
+## Native llama.cpp — Metal, CUDA, Vulkan, ROCm or CPU
+
+Use a build supporting Qwen3.5-family MoE vision models. The converter is
+pinned to llama.cpp `06fa894b15f744d952df69357d4d2591cddac0d3`.
+Build the backend for your machine using the
+[official build guide](https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md)
+and [multimodal guide](https://github.com/ggml-org/llama.cpp/blob/master/docs/multimodal.md).
+
+| Platform | Suggested backend | How to launch |
+| --- | --- | --- |
+| Apple Silicon macOS | Metal | Target-machine qualification needed; the MLX package is the evaluated Apple Silicon path |
+| Linux CPU x86_64 / ARM64 | CPU | `sh run-native.sh --image invoice.png 'Describe this image.'` |
+| Linux NVIDIA | CUDA | CUDA Docker launcher above, or native build with `GPU_LAYERS=99` |
+| Linux AMD | Vulkan or ROCm | Matching native build with `GPU_LAYERS=99`; untested on AMD hardware |
+| Windows NVIDIA / AMD | CUDA or Vulkan | Matching native Windows binary; direct command below; untested on Windows |
+
+Set `LLAMA_CLI=/path/to/llama-cli` if the binary is not in PATH. GPU offload
+requires the matching compiled backend; setting the variable does not install
+drivers or validate accelerator support. Reduce `GPU_LAYERS` for partial offload
+when GPU memory is limited; memory use must still be measured. A native Windows PowerShell example:
+
+```powershell
+.\llama-cli.exe -m .\Qwen3.6-35B-A3B-RAZOR-68.75-Q4_K_M.gguf --mmproj .\mmproj-Qwen3.6-35B-A3B-RAZOR-68.75-F16.gguf --image .\invoice.png -ngl 99 -c 2048 --no-repack --temp 0 -n 192 --reasoning off --chat-template-kwargs '{"enable_thinking":false}' -st -p "Read the invoice number, issue date and final net payable. Return JSON."
+```
+
+Download size does not establish minimum RAM or VRAM. Context, images, caches,
+buffers and other workloads affect memory use. No universal hardware minimum
+or throughput is claimed. Native Metal and Linux CPU smoke-test results are
+recorded in `RELEASE.json`; other hardware paths are setup guidance only.
+
+## Conversion smoke tests
+
+- MLX on an M4 Max: text and synthetic invoice image passed with the supplied loader.
+- GGUF on Linux ARM64 CPU: text and synthetic invoice image passed in the pinned
+  container configured with a 6 GiB limit and four CPUs, with networking disabled.
+  This does not establish a minimum host RAM requirement or real-invoice quality.
+- **Metal inference is not qualified**: on the local 16 GiB Mac with existing
+  workloads, both full-offload and eight-GPU-layer attempts were stopped after
+  system swap grew beyond the guard threshold. Neither produced a completed
+  response. This is a resource-limited observation, not an architecture
+  incompatibility diagnosis or a universal 16 GiB memory conclusion.
+- CUDA/RTX 4090, AMD, Windows and Linux x86_64 inference were not executed here.
+  Launcher syntax, generated arguments and missing-file handling were checked.
+
+## Evaluation and limitations
+
+Exploratory evaluation on **22 previously examined private invoices (36 pages)**
+from a domain-specific French invoice/purchase-statement sample,
+with three fields per document: document number, issue date, and final net amount
+payable after deductions. These known cases are not an independent holdout.
+References are historical assistant annotations rather than a new human-adjudicated
+test set; one handwritten-date ambiguity remains. No statistical or general
+quality-equivalence claim follows from this sample.
+
+| Free decoding, original prompt | R80 MLX | Full Qwen3.6 MLX | Qwen3.8 27B reference |
+| --- | ---: | ---: | ---: |
+| Correct fields | 58/66 | 58/66 | 60/66 |
+| Exact document number | 15/22 | 14/22 | 16/22 |
+| Exact issue date | 21/22 | 22/22 | 22/22 |
+| Exact final payable | 22/22 | 22/22 | 22/22 |
+| All three values correct | 14/22 | 14/22 | 16/22 |
+
+Qwen3.8 reference identifier: `qwen3.8:27b-mtp-q4_K_M`; archived outputs were
+reused. The MLX R80 and full-model free-decoding controls were rerun with the
+same images and historical prompt, temperature 0, thinking disabled and 192
+maximum new tokens. Value scoring tolerates a single surrounding Markdown
+fence and monetary typography; it does not repair digits or invent missing
+answers. These value scores do **not** mean every first-attempt response is a
+valid application JSON object.
+
+**Raw JSON remains fragile:** R80 produced 5/22 responses satisfying the strict
+JSON contract (exact keys, string-or-null values and required date/amount
+format); 5/22 combined that contract with all three correct values. Applications
+must parse and validate outputs and handle failure. Stripping a Markdown fence
+alone does not enforce the contract.
+
+The tested constrained-decoding configuration improved raw JSON compliance to
+22/22 but reduced R80's value score to 46/66, often changing amount formatting
+and scale. It is not enabled in these launchers. This is a result for that
+decoder configuration, not evidence that all constrained decoders behave alike.
+
+The table measures the **MLX artifact with its supplied loader**. It does not
+validate GGUF quality or establish hardware-independent latency, memory minima,
+or a causal speedup from pruning. The small known sample cannot establish
+generalization to new suppliers, layouts or invoice types.
+
+## Provenance and data
+
+This is an experimental RAZOR-style expert-pruned derivative of
+`Qwen/Qwen3.6-35B-A3B`, using the public MLX 4-bit conversion. It is not a new
+instruction-tuned model. Retained expert weights were sliced from the base
+checkpoint, without recovery training on invoice answers. Expert selection used
+private invoice calibration data; retained expert indices are data-derived.
+Excluding source documents is not a formal differential-privacy guarantee.
+
+The public package contains only model weights, required routing/configuration
+files, tokenizers, launchers, dependency pins, aggregate documentation and
+licenses. Source invoices, individual predictions and calibration logs are
+excluded. `35B-A3B` identifies the base model lineage, not the compact model's
+new parameter count. See `ATTRIBUTIONS.md`, `LICENSE`, `RELEASE.json` and
+`SHA256SUMS` for provenance and file verification.
+
+The previous 96-expert / 62.5% release is preserved under tag `v1-r96`.
+This R80 release is **80/256 routed experts retained per layer**, or **68.75%
+of routed experts removed**; this percentage is not a reduction of all
+parameters or a measured speedup.

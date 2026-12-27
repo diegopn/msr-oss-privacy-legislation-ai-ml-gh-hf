@@ -1,0 +1,79 @@
+---
+license: apache-2.0
+base_model: Qwen/Qwen3.8-27B
+tags:
+  - tessera
+  - exlr8
+  - apple-silicon
+  - trellis
+  - speculative-decoding
+  - mtp
+  - vision
+  - multimodal
+---
+
+# Qwen3.8-27B exlr8 (`bit235`) — 24 GB Apple Silicon Recipe
+
+Slim `exlr8-v4` PMCGX mixed `K2`/`K3` trellis quantization (`2.350` avg bpw across all 400 dense linears) of [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B), engineered for **stock 24 GB Apple Silicon Macs** (`iogpu.wired_limit_mb=0`, `17.76 GiB` Metal working set) with **full 262,144-token context**, **4 concurrent slots**, **lossless native 1-layer MTP speculative decoding**, and **native Qwen3.5 vision on by default**.
+
+## What Is Included
+
+- `dense/exlr8-dense-000..063.safetensors` (`7.33 GB`): 64 KiB-aligned `bit235`-only dense trellis shards (`165/400` matrices at `K3`, `235/400` at `K2`, ranked by `(herr_k2 - herr_k3) / bytes`).
+- `dense/exlr8-vocab.safetensors` (`5.09 GB`): untied `embed_tokens` (served from host `PleStore`) + `lm_head` BF16 (repacked on load to `int4_g32` on Metal).
+- `dense/exlr8-extra-mtp.safetensors` (`0.85 GB`): native Qwen3.5 1-layer MTP drafter weights (headless, shares target `lm_head` via adaptive `DraftVocab` prefix).
+- `dense/exlr8-extra-vision.safetensors` (`0.94 GB`): native 27-layer BF16 Qwen3.5 ViT + 2×2 spatial merger. Part of the default download; `tesserax` (`v0.4.16+`) loads it automatically from `dense/`.
+- `manifests/exlr8-manifest-bit235.json`, regenerated `hashes/**/*.sha256`, and updated `chat_template.jinja` from `Qwen/Qwen3.8-27B@37561816`.
+- Total download: **`14.21 GB`** with vision (default); text + MTP alone is `13.27 GB` (`13,265,817,600` bytes).
+
+## Quality (Held-Out vs BF16)
+
+| Metric | `bit235` + `int4_g32` head |
+| --- | ---: |
+| KLD vs BF16 | **0.1216** |
+| Perplexity | **5.7219** |
+| Top-1 Agreement | **83.51%** |
+| Direct / Thinking QA Suite | **9/10 direct, 10/10 thinking** |
+| Greedy Parity (MTP vs non-MTP) | **100% exact token-for-token match** |
+| Vision E2E (`qwen35` ViT + 3D M-RoPE + MTP-7) | **Exact spatial localization, chart OCR, and multi-image** |
+
+## Performance (Stock 24 GB Apple M4 Mac mini)
+
+Full 64 layers, `262,144` context, `4` concurrent slots, FP8 paged KV cache, native headless MTP-7 (`--spec-adaptive`), `100%` Metal fast path (`0` fallback ops), streaming pure-decode throughput:
+
+| Workload | Throughput |
+| --- | ---: |
+| Solo Prose (warm, across 4 prose categories) | **10.36 – 12.17 tok/s** |
+| Solo CJK (warm) | **11.91 tok/s** |
+| Solo Code (Python) | **15.27 – 18.74 tok/s** (`3.0×` vs non-MTP) |
+| Solo Math | **16.53 tok/s** |
+| Solo Structured JSON | **18.62 tok/s** |
+| Thinking QA (`10/10` pass, median) | **12.69 tok/s** (`10.74 – 15.15 tok/s`) |
+| Concurrent Prose `N=1 / 2 / 3 / 4` | **10.73 / 16.23 / 20.46 / 21.63 tok/s** |
+| Concurrent Mixed `N=2 / 3 / 4` (prose+code+math+JSON) | **18.24 / 23.67 / 24.34 tok/s** |
+| Live Memory Footprint (with vision / text-only) | **`12G` / `10G`** (`0` OOMs) |
+| Static `tesserax size` (`262K` ctx, 4 slots; text + MTP, vision tower not counted) | **`fits: true`** (`18.92 GB <= 19.07 GB`) |
+
+## Usage (`tesserax` v0.4.16+)
+
+Download the whole repo (vision included), then serve it:
+
+```bash
+hf download kindlingai/qwen3.8-27b-exlr8-bit235 --local-dir ./qwen3.8-27b-exlr8-bit235
+
+tesserax --model ./qwen3.8-27b-exlr8-bit235 serve \
+  --manifest bit235 \
+  --head-dtype int4_g32 \
+  --kv-dtype fp8 \
+  --max-model-len 262144 \
+  --kv-cache-tokens 262144 \
+  --slots 4 \
+  --max-batch-rows 512 \
+  --mtp 7 \
+  --spec-adaptive
+```
+
+`tesserax` finds `dense/exlr8-extra-vision.safetensors` in the model folder and serves OpenAI multimodal `image_url` chat requests alongside MTP-7. Native Qwen3.5 vision needs `tesserax` `v0.4.16` or newer ([kindlingai/tessera#1377](https://github.com/kindlingai/tessera/pull/1377)). Note: `--model hf:kindlingai/qwen3.8-27b-exlr8-bit235` (the built-in Hub fetch) skips tower files in `v0.4.16`, so use `hf download` as above to get vision. For text only, leave out the vision file (`--exclude "dense/exlr8-extra-vision.safetensors"`).
+
+## Credits
+
+Quantized, kernel-tuned, and validated by **Albert Lee / BertholomusAI** (`bertholomus`) with **KindlingAI**: Matt Mastracci ([@mmastrac](https://x.com/mmastrac)), Chuck ([@ck2084](https://x.com/ck2084)) and Steve ([@coffeedev](https://x.com/coffeedev)), on the KindlingAI Tessera engine ([kindlingai/tessera](https://github.com/kindlingai/tessera)). Base model: [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) by the Qwen team.

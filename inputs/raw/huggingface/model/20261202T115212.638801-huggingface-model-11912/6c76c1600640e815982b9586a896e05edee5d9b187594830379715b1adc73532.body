@@ -1,0 +1,82 @@
+---
+license: apache-2.0
+base_model:
+- thinkingmachines/Inkling-2-Mini
+- Ex0bit/Inkblot-2-mini
+tags:
+- gguf
+- inkling2
+- moe
+- coding
+- vision
+- llama.cpp
+pipeline_tag: image-text-to-text
+---
+
+![Ember](banner.png)
+
+# Ember-2-Mini (GGUF)
+
+A 14 GB GGUF of Thinking Machines' [Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (26.4B total, 3.4B active), built to fit comfortably on a 16 GB GPU with long context and strong coding + Three.js output.
+
+- **Works anywhere GGUF works:** tested in `llama.cpp` (b12681).
+- **Fast path on NVIDIA:** pair it with the optional [Ember engine](https://huggingface.co/Kryzern/ember-engine) ([GitHub source](https://github.com/Kryzern/ember-engine)) for `113–197 tok/s` on an RTX 5070 Ti (vs `68 tok/s` in `llama.cpp` on the same card), static 128K context on 16 GB Windows, and `0.3s` native vision with `0 MiB` permanent VRAM overhead.
+
+## Files in this repo
+
+| File | Size | What it's for |
+|---|---|---|
+| `Ember-2-Mini.gguf` | 14.0 GB | Main model weights (experts `IQ3_S` / `IQ4_NL` on sensitive layers, attention `Q8_0`, output `Q6_K`) |
+| `mmproj-Inkling-2-Mini-Q8_0.gguf` | 330 MiB | Optional `Q8_0` vision encoder (converted from `ISTA-DASLab`'s BF16 `mmproj`; `0 MiB` permanent VRAM in Ember engine, ~0.3s/image) |
+
+*(The required `dflash2-Inkling-2-Mini-IQ4_NL.gguf` drafter for Ember Engine is hosted in [`Kryzern/ember-engine`](https://huggingface.co/Kryzern/ember-engine).)*
+
+Base weights are decoded losslessly to BF16 from the official `thinkingmachines/Inkling-2-Mini` checkpoint and blended with 40% [`Ex0bit/Inkblot-2-mini`](https://huggingface.co/Ex0bit/Inkblot-2-mini) (both Apache-2.0) before importance-matrix quantization.
+
+## Quality & Benchmarks
+
+![Ember-2-Mini Quality & Fidelity](bench_quality.png)
+
+All numbers below use the **exact same prompts, settings, and harness**: LiveCodeBench v6 (Jan–Apr 2025, 68 medium/hard problems), 10K thinking budget + forced answer, greedy decoding, Python unit tests run locally.
+
+| LiveCodeBench v6 holdout (68 med/hard) | Pass |
+|---|---|
+| Official `Inkling-2-Mini` (unmodified NVFP4 API) | 35 / 68 (51.5%) |
+| **Ember-2-Mini (this 14.0 GB GGUF)** | **43 / 68 (63.2%)** |
+
+| Quantization fidelity vs original `Q8_0` (12K mixed text & code) | KLD | Top-1 agreement |
+|---|---|---|
+| Plain v6 quant (no blend, pure quant error) | 0.0129 | 96.4% |
+| Ember-2-Mini (with 40% Inkblot blend) | 0.0221 | 95.5% |
+| ISTA GSQ-RCO (`IQ3_S`, 11.4 GB) | 0.0249 | 95.1% |
+
+The 40% Inkblot blend moves KLD up slightly on purpose. That blend is what adds +8 problems on LiveCodeBench (`10 won / 2 lost`, sign test `p = 0.04`).
+
+## Visual Showcase (0-shot, no iteration, vision off)
+
+Every scene below is a **single self-contained HTML file** generated 0-shot with **no visual iteration and vision turned off**, rendered in headless Chromium with 0 console errors:
+
+![Ember-2-Mini 3D Showcase](bench_threejs.png)
+
+Side-by-side comparison on the exact same prompt & settings (`0-shot`, no iteration, vision off):
+
+![Ember-2-Mini vs ISTA GSQ-RCO A/B](bench_ab_gsq.png)
+
+## Quick start
+
+### With Ember engine (fastest on NVIDIA, 113–197 tok/s + 0.3s vision)
+Grab `ember-serve.exe`, `ember.bat`, and `dflash2-Inkling-2-Mini-IQ4_NL.gguf` from [`Kryzern/ember-engine`](https://huggingface.co/Kryzern/ember-engine), drop them in the same folder as `Ember-2-Mini.gguf` and `mmproj-Inkling-2-Mini-Q8_0.gguf`, and run `ember.bat`.
+
+### With `llama.cpp`
+```bash
+llama-server -m Ember-2-Mini.gguf -ngl 99 -c 32768 -fa on --jinja
+```
+To enable vision in `llama.cpp` (use `--no-mmproj-offload` if you're tight on 16 GB VRAM):
+```bash
+llama-server -m Ember-2-Mini.gguf --mmproj mmproj-Inkling-2-Mini-Q8_0.gguf --no-mmproj-offload -ngl 99 -c 32768 -fa on --jinja
+```
+
+Recommended sampling: `temperature = 0.65–0.75`, `min_p = 0.05`.
+
+## Credits
+Huge thanks to **Thinking Machines** for `Inkling-2-Mini`, **Ex0bit** for `Inkblot-2-mini`, **incoai** for the DFlash2 drafter, **ISTA-DASLab** for the `mmproj` conversion, and the **llama.cpp** contributors.

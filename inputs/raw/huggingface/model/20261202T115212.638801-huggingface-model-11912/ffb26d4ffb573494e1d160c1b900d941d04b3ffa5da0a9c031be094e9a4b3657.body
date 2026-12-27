@@ -1,0 +1,147 @@
+---
+base_model: thinkingmachines/Inkling-2-Mini
+base_model_relation: quantized
+license: apache-2.0
+tags:
+- gguf
+- llama.cpp
+- inkling2_loop
+- apple-silicon
+---
+
+# Inkling 2 Mini, Metal GGUF (11.5 GB)
+
+![Inkling 2 Mini runs layers 6 to 17 three times on the same expert weights](figures/hero.svg)
+
+Inkling 2 Mini is a mixture-of-experts model with a loop. Layers 6 to 17 run three times on the same expert weights. This 11.5 GB GGUF is built for Macs. Every expert tensor uses a type that stock llama.cpp can run on the Mac GPU, and the bit layout comes from measuring how much each of 5 layer groups, the looped core included, loses when it is shrunk.
+
+Our version is closer to the original while being smaller in size than AtomicChat's AD-IQ2_S version. Unsloth's UD-IQ3_XXS is slower on stock llama.cpp and slightly larger, but it also stays slightly closer to the original model (KL +0.00747 on T1 and +0.00581 on T2, our file minus theirs), so the quality test we registered against it beforehand did not pass.
+
+With stock llama.cpp, this GGUF keeps the whole model on the Mac GPU instead. There it currently reads prompts 3.3× faster and generates 1.75× faster than UD-IQ3_XXS by Unsloth (according to tests from 21st November). Among the all-Metal GGUFs under 11.7 GB we tested (AtomicChat AD-IQ2_S, bartowski IQ2_S, mudler APEX-I-Nano), it stays closest to the original model on both held-out sets.
+
+## Recommended file: Inkling-2-Mini-Metal-refined2.gguf (11.57 GB)
+
+Since 24 Nov 2026 this is the file we recommend. It is the refined file described below with one change: the refiner's calibration text now also holds Python and Rust source from 16 other repositories. Tensor types, size and speed are the same as the other two files.
+
+| KL on new text | Main file | Refined file | Refined2 | UD-IQ3_XXS |
+|---|---|---|---|---|
+| Python source | 0.01944 | 0.01659 | 0.01489 | 0.01409 |
+| Rust source | 0.01144 | 0.01013 | 0.00896 | 0.00840 |
+| Go source (in no calibration text) | 0.01799 | 0.01653 | 0.01417 | 0.01324 |
+| TypeScript source (in no calibration text) | 0.01980 | 0.01697 | 0.01511 | 0.01335 |
+| German parliament speeches | 0.03626 | 0.03073 | 0.03149 | 0.02571 |
+| Tasks right of 300 (maths, tool calls, code and JSON) | 253 | 262 | 264 | not run |
+
+- Against the main file: KL 23% lower on new code in four languages (ratio 0.773 [0.745, 0.803]) and 13% lower on German (0.868 [0.842, 0.895]).
+- Against the refined file: 9% lower on Python and Rust (0.905 [0.862, 0.958]) and 12% lower on Go and TypeScript (0.879 [0.852, 0.904]), but 3% higher on German (1.028 [0.999, 1.055]). Before testing we allowed German to get at most 5% worse, judged by that upper bound, which this narrowly misses. By our registered rule the refined file would have stayed; we decided the German difference does not outweigh the gain on code and say so here.
+- The same new texts chose this file over the refined one and then measured it, so its numbers are a little optimistic. The refined file was not chosen on them: against the main file it is 13% lower on the same code (0.867 [0.834, 0.902]).
+- Unsloth's UD-IQ3_XXS is still 5% to 12% closer to the original on new code, and it does not run fully on the Mac GPU.
+- Tasks: of the 200 maths, code and JSON tasks, this file and the main file disagree on 5, and this file is right on 5 of them.
+- Speed and memory match the main file: in two back-to-back runs, whichever file ran earlier was faster.
+- Not scored on T3, which was opened once, for the refined file.
+
+Run it with the same commands as the main file, with `-m Inkling-2-Mini-Metal-refined2.gguf`.
+
+## How we made and tested it
+
+- Fully on Metal: every expert tensor uses a type stock llama.cpp can run on the Mac GPU. Unsloth's UD-IQ3_XXS has 20 NVFP4 expert tensors that fall back to the CPU on stock llama.cpp.
+- Layout from measurement: we measured the cost of shrinking each of 5 layer groups, including the core that runs three times, and chose the layout from 4 tested candidates.
+- Tested in the open: before release we registered a quality test against Unsloth's file. Our file failed it. We then compared it with the other all-Metal GGUFs of similar size on held-out text.
+
+## Results
+
+Lower KL on held-out text means the file is closer to the original model. We measured prompt and generation speeds on an Apple M5 Pro.
+
+| File | Size | KL | Fully on Metal | Prompt t/s | Generation t/s |
+|---|---|---|---|---|---|
+| **This file** | 11.51 GB | 0.02686 | yes | 224 | 19.0 |
+| AtomicChat AD-IQ2_S | 11.56 GB | 0.03497 | yes | 236 | 18.3 |
+| Unsloth UD-IQ3_XXS | 11.66 GB | 0.01939 | no | 68 | 10.9 |
+
+![Held-out KL of every file we compared](figures/mac-comparison.png)
+
+![Speed against KL on the Mac](figures/speed-vs-kl.png)
+
+![Speed as the context fills up](figures/depth-speed.png)
+
+For all files, both test sets, confidence intervals and stability checks, see [DETAILS.md](DETAILS.md).
+
+## Second file: Inkling-2-Mini-Metal-refined.gguf (11.57 GB)
+
+Same tensor types, size class and speed as the main file, with the expert weights of 22 layers re-encoded. Our code refiner keeps llama-quantize's block scales and picks, for each small group of weights, the grid code that keeps the layer's output closest to the original on calibration text (WikiText, chat conversations and prose). [MACaQ](https://arxiv.org/abs/2611.10649) (Appendix C) published the same idea for dense models.
+
+| Test | Main file | Refined file | UD-IQ3_XXS |
+|---|---|---|---|
+| KL on T3, a sealed WikiText set opened once | 0.02847 | 0.02081 | 0.01987 |
+| KL on new Python source | 0.01668 | 0.01529 | 0.01261 |
+| KL on new Rust source | 0.01703 | 0.01641 | 0.01269 |
+| KL on new German parliament speeches | 0.03626 | 0.03073 | 0.02571 |
+| Tasks right (maths, tool calls, code and JSON) | 253 of 300 | 262 of 300 | not run |
+| Prompt / generation t/s (same run) | 265 / 20.7 | 272 / 20.9 | |
+
+- Closer to the original on every text we tried, though on Rust the difference is within noise (ratio 0.955 [0.910, 1.009]). On T3 its KL is 26% lower than the main file's (-0.00766 [-0.00898, -0.00631]). On new code the gain is smaller: 8% on Python and 5% on Rust (16% on German). The refiner partly fits its calibration text, and that text holds almost no code.
+- Unsloth's UD-IQ3_XXS stays closer to the original: by 6% on T3 (+0.00094 [+0.00029, +0.00155]) and by 20% to 30% on the new texts.
+- No task type got worse: of the 200 maths, code and JSON tasks, the two files disagree on 6, and the refined file is right on 6 of them. 200 tasks can rule out a large drop but can't measure a small gain.
+- Why it was not made the default on 23 Nov: before testing we required KL at least 10% lower than the main file's on new Python, Rust and German together, with 95% confidence. It came out 9% lower (95% CI 7% to 12%), so the rule we registered kept the main file as the default.
+
+Run it with the same commands as the main file, with `-m Inkling-2-Mini-Metal-refined.gguf`.
+
+## Use
+
+Use a llama.cpp build with Inkling 2 support (upstream after 20 Nov 2026).
+
+```sh
+llama-cli -m Inkling-2-Mini-Metal-refined2.gguf -ngl 99 --jinja -c 32768 --temp 1.0 --reasoning-budget 16384
+```
+
+Temperature 1.0 is the release default. The base model card warns about long reasoning loops, so the command caps thinking at 16K tokens. Stock upstream llama.cpp (`c661033`) gives identical scores.
+
+`Inkling-2-Mini-Metal-IQ3_XXS.gguf`, `Inkling-2-Mini-Metal-refined2-IQ3_XXS.gguf` and `Inkling-2-Mini-Metal-8.9G-IQ2_XXS.gguf` are byte-identical copies of the main, refined2 and 8.9G files. They exist only so that the Hugging Face sidebar lists them, since it reads the quant type from the file name. `Inkling-2-Mini-Metal-11.6G-IQ3_XXS.gguf` is a further copy of refined2: it sorts first, so `llama-server -hf Me-Daniel/Inkling-2-Mini-Metal-GGUF` without a tag loads refined2. The label names the main expert type; the files mix several types. Download one name, not both.
+
+## Which Mac
+
+- 24 GB or more: fits comfortably, with room for a 16K context and other apps.
+- 16 GB: use [Inkling-2-Mini-Metal-8.9G.gguf](https://huggingface.co/Me-Daniel/Inkling-2-Mini-Metal-GGUF/blob/main/Inkling-2-Mini-Metal-8.9G.gguf) (see below). The larger files are possible after raising the GPU memory limit, with a short context and little RAM left for other apps. macOS lets the GPU use only about two thirds of RAM by default, which is less than they need:
+
+```sh
+sudo sysctl iogpu.wired_limit_mb=13000   # resets on reboot
+```
+
+Measured on our Mac with the main file, the whole process peaked at 13.9 GB with the context filled to 16K tokens.
+
+### For 16 GB Macs: Inkling-2-Mini-Metal-8.9G.gguf
+
+- The files above need more than the 11.45 GB a 16 GB Mac gives the GPU by default. This one is 8.93 GB and leaves room for 8K context (16K is projected, untested on 16 GB hardware).
+- Use it only if the files above don't fit: its KL on the held-out T3 set is 0.0703, against 0.0285 for Inkling-2-Mini-Metal.gguf.
+- It is the closest to the original among the all-Metal files we tested at or under 9 GB. Unsloth's UD-IQ2_XXS is closer per byte; with llama.cpp as of 21 Nov 2026 it runs 7 expert tensors off the GPU, and this file reads prompts 1.67x and generates 1.51x as fast. Newer llama.cpp versions run those tensors on Metal, and the difference does not hold there.
+- Own encoding with a different recipe from the files above. Method, tests and numbers: [inkling-2-mini-under10](https://github.com/me-daniel/inkling-2-mini-under10).
+- sha256 `a01a915627faad63ffef439fbdaf12cce189dcb864952c00150e073d859bbca9`
+
+```
+llama-server -m Inkling-2-Mini-Metal-8.9G.gguf -ngl 99 --jinja -c 8192 --port 8080
+```
+
+## Research background
+
+We made this file alongside a research pilot on looped models. Inkling 2 Mini runs layers 6 to 17 three times with the same weights. We enabled quantization error on one pass at a time to measure how the errors add up across passes. We chose the file's layout independently of it.
+
+![How the per-pass test is built](figures/loop-diagram.svg)
+
+![The pass split against a layer-split control](figures/pass-vs-layer-split.png)
+
+- Each pass costs about the same, and all three together cost more than the sum of the single passes.
+- Splitting the same block by layer instead of by pass gives a measurably different residual (the intervals don't overlap). Which way that points depends on the statistic, so we don't classify the error yet.
+- Full write-up with every figure and table: [REPORT.md](REPORT.md). Code, data rules and logs: [GitHub](https://github.com/me-daniel/inkling-2-mini-quant).
+
+## Limits
+
+- KL measures how closely a file matches the reference model's outputs. Task quality needs its own test.
+- One machine, one llama.cpp build and one importance matrix.
+- The comparison covers the files we tested that day.
+- Speed was measured with stock llama.cpp on one Mac. Builds that run NVFP4 on Metal don't have the CPU fallback.
+
+## Provenance
+
+- Base model: `thinkingmachines/Inkling-2-Mini` at revision `ed40e7d`, importance matrix from `ggml-org/Inkling-2-Mini-GGUF`.
+- Measurement build: llama.cpp `29b52d3` (b12600) with 7 patches. The file runs without them.
+- Numbers: computed by scripts from the run logs. Full tables, settings and file revisions are in [DETAILS.md](DETAILS.md). Code, the pre-registration and its dated changes are on [GitHub](https://github.com/me-daniel/inkling-2-mini-quant).

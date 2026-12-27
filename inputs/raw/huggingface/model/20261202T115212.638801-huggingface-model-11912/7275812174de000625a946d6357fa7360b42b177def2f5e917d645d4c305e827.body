@@ -1,0 +1,65 @@
+---
+base_model: Qwen/Qwen3-4B
+license: apache-2.0
+language: [en, ur]
+tags: [text-to-sql, duckdb, gguf, llama.cpp, roman-urdu, qwen3]
+---
+# DuckTalk — GGUF (Q6_K / Q8_0 / Q4_K_M) for offline English / Roman-Urdu Text-to-SQL
+
+Merged LoRA ([techietech22/ducktalk-qwen3-4b-lora](https://huggingface.co/techietech22/ducktalk-qwen3-4b-lora)) → GGUF with llama.cpp. **Q6_K is recommended**: same accuracy as fp16 at 3.3 GB.
+
+DuckTalk turns business questions in **English or Roman Urdu** into **DuckDB SQL**, so a shop or distributor can query
+their own CSV / SQLite sales data **fully offline**: the model only sees the table schema, never the rows.
+
+Example: *"Karachi ke kis retailer ka recovery ratio 80% se kam hai?"* → SQL with recovery-ratio CTEs, executed locally.
+
+- **Base model:** [Qwen/Qwen3-4B](https://huggingface.co/Qwen/Qwen3-4B) (Apache-2.0)
+- **Method:** LoRA (r=16, alpha=32, all attention + MLP projections), 1 epoch, lr 1e-4, Unsloth, loss on SQL tokens only, thinking disabled
+- **Data:** ~1.3k synthetic Pakistani retail/distribution questions (FMCG, pharma, electronics schemas; English + Roman Urdu, spelling variants)
+  + 1.2k DuckDB-validated pairs from `b-mc2/sql-create-context` (Spider/WikiSQL). Test DB (textile wholesale) and 4 question types are never seen in training.
+- **Hardware:** Kaggle, 1× Tesla T4 (16 GB) for training; CPU only for the GGUF benchmarks
+- **Code, data generator and demo:** https://github.com/aunraza19/ducktalk
+
+## Results
+| Model | Hand-written (38) | Hand-written, Roman Urdu | Unseen database | Unseen question types |
+|---|---|---|---|---|
+| Qwen3-4B (base, fp16) | 63.2 | 45.0 | 43.3 | 25.0 |
+| **DuckTalk v2 (fp16)** | **73.7** | **60.0** | **80.6** | **30.0** |
+
+Execution accuracy (EX, %): the generated SQL and the gold SQL are both run in DuckDB and the returned rows must match.
+
+| Quantized GGUF | Size | Hand-written EX | CPU prompt tok/s | CPU generation tok/s |
+|---|---|---|---|---|
+| Q8_0 | 4.28 GB | 71.1 | 12.7 | 4.9 |
+| **Q6_K (recommended)** | **3.31 GB** | **73.7** | **18.6** | **6.1** |
+| Q4_K_M | 2.50 GB | 63.2 | 24.9 | 7.0 |
+
+CPU numbers: llama.cpp `llama-bench`, 4 CPU threads, no GPU (Kaggle CPU). The Q8_0 vs Q6_K difference is one question out of 38 (noise).
+
+## Prompt format
+System: `You are DuckTalk, an offline assistant that turns business questions written in English or Roman Urdu into one DuckDB SQL query. Use only the tables and columns in the schema. Reply with the SQL query only, no explanation.`
+
+User:
+```
+### Schema
+CREATE TABLE ... ;
+### Glossary        (optional)
+- outstanding balance (udhaar) = ...
+### Question
+<question in English or Roman Urdu>
+```
+Use Qwen3's chat template with **thinking disabled** (`enable_thinking=False`). Reply = one SQL query.
+
+## Limitations
+Trained on synthetic retail schemas; best on sales / payments / customers / products style tables. Weaker on question types far
+from training (30% EX on unseen question types). Always review SQL before acting on results.
+
+## Run locally
+```bash
+# llama.cpp
+llama-server -hf techietech22/ducktalk-qwen3-4b-GGUF:Q6_K --jinja -c 4096 --temp 0
+# then POST /v1/chat/completions with  "chat_template_kwargs": {"enable_thinking": false}
+
+# Ollama
+ollama run hf.co/techietech22/ducktalk-qwen3-4b-GGUF:Q6_K
+```

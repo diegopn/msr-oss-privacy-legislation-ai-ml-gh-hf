@@ -1,0 +1,470 @@
+---
+license: apache-2.0
+base_model: Qwen/Qwen3.8-27B
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+tags:
+- tenstorrent
+- blackhole
+- p150
+- ttnn
+- tt-metal
+- bfp4
+- bfp8
+- mixed-precision
+- gptq
+- speculative-decoding
+- dflash
+- prefix-caching
+- vision
+- long-context
+- custom-runtime
+---
+
+# Qwen3.8-27B — TT-native mixed BFP4/BFP8 (GPTQ), single P150, native 262K context
+
+A hardware-specific checkpoint (text, image and video input) and custom runtime derived from [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B), revision `1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0`, for one Tenstorrent Blackhole P150.
+
+This is a community experimental release by **Lottolabs**, not an official Qwen or Tenstorrent release. It is not GGUF, AWQ, an AutoGPTQ/GPTQModel int4 checkpoint, bitsandbytes, NVFP4, or an ordinary Transformers checkpoint. `transformers.from_pretrained()` and hosted Inference Providers are not supported launch paths.
+
+## Release `s27v10-20261202` — P150 Blackhole `BFP4_B` GPTQ (GDN `in_proj` + `lm_head`) & DFlash2 `v10_bfp4`
+
+- **P150-accelerated Blackhole `BFP4_B` GPTQ (`clip_search=2`):**
+  - Captured exact activation Hessians directly on the P150 (`65,536` tokens for `lm_head`, `32,768` tokens for all 48 GDN layers) and quantized all 48 GDN `in_proj_{qkv,z,a,b}` matrices + `lm_head` (`248,320 × 5,120`) with Blackhole `BFP4_B` GPTQ (`80–95%` Hessian-weighted error reduction vs RTN). All 48 GDN `out_proj` matrices and all 16 full-attention layers remain in `BFP8`.
+  - **Checkpoint & DRAM savings:** Native checkpoint shrinks from `20.6 GiB → 18.1 GiB`; allocated device DRAM drops by **`2.84 GB`** (`22.26 → 19.42 GB`, `14.76 GB` free on P150).
+  - **34-record P150 quality gate (`48,116` tokens vs CPU BF16 reference):** Code ΔPPL `+5.23%`, Code Top-1 `0.9251`, Code KL `0.0958`, Chat Top-1 `0.7912`, All Top-1 `0.8622`, All KL `0.1935` (vs original RTN `0.2819`). All 4 bit-exact reload proofs (`ctx5-s27v10` & `ctx6-kv4-s27v10`, `mtp=0/1`) pass (`exact_logits_equal=True`, `95/95` tokens).
+- **DFlash2 `v10_bfp4` drafter optimization:**
+  - Fused `qkv_proj` / `kv_proj` + direct-split `retile_heads`, fused SiLU `gate_proj`, `ttnn.experimental.rotary_embedding`, BFP8 1D multicast `NativeDynamicConv`, and BFP4 drafter weight/head defaults (`-0.95 GB` DRAM, `58.16 ms/cycle` traced DFlash2 = `+14.1%` faster vs `s27v9`).
+- **LocalMaxxing matrices (`lmx`, T=1.0):**
+  - **262K `u1` DFlash2 (`ctx6-kv4-s27v10`):** [`cmx5t88q80001p901dpthg0h7`](https://www.localmaxxing.com/en/inference-benchmarks/cmx5t88q80001p901dpthg0h7) — Prefill `4k: 1,388`, `8k: 1,411`, `16k: 1,395`, `32k: 1,280`, `64k: 1,122`, `128k: 879 tok/s`; Decode (`C=1`): `0: 41.4` (`+7.8%`), `4k: 40.1` (`+20.4%`), `16k: 42.5` (`+12.7%`), `32k: 39.4` (`+7.7%`), `64k: 35.9` (`+5.6%`), `128k: 32.2 tok/s` (`+2.9%`).
+  - **128K `u4` DFlash2 (`ctx5-s27v10`):** [`cmx5tu5qg000fp9019iymp7ii`](https://www.localmaxxing.com/en/inference-benchmarks/cmx5tu5qg000fp9019iymp7ii) — Prefill `4k: 1,405`, `8k: 1,412`, `16k: 1,383`, `32k: 1,254`, `64k: 1,079 tok/s`; Aggregate decode (`C=1 / 2 / 4`): `0: 34.3 / 61.0 / 94.3` (`+15.1% / +17.8% / +10.0%`), `4k: 32.6 / 61.0 / 85.7`, `16k: 29.5 / 51.1 / 73.4`, `32k: 28.5 / 50.8` (`+17.8% / +17.6%`), `64k: 25.8 tok/s` (`+17.8%`).
+- **New runtime images** (`runtime-image.tar.gz` holds both):
+
+  | Image | ID | Used by |
+  |---|---|---|
+  | `lottolabs/qwen27b-tt-p150:ctx5-s27v10` | `sha256:92d6bc2594c68added8f58e95492ab98f734d3f54cc3dc509eed08e8926b8cfb` | `8k`, `128k` profiles |
+  | `lottolabs/qwen27b-tt-p150:ctx6-kv4-s27v10` | `sha256:36e2b23cdf45a6b21d09d282280cd084a1bbc528545766b108a555668ff11a03` | `262k` default profile |
+
+## What changed in this release (`s27v9-20261201`)
+
+**Faster prefill (+13–33%), faster decode & DFlash2 drafting, and 128K `--users 4` DFlash2 shared verify rounds.** The checkpoint tensors are unchanged (`47b781ab…`). Both runtime images are updated (`ctx5-s27v9` and `ctx6-kv4-s27v9`) with re-recorded reload equivalence proofs (`checkpoint/` and `proofs-262k/`).
+
+### Key improvements (`s27v8` → `s27v9`)
+- **Prefill (+13–33% faster across 128 → 128K tokens):**
+  - Raised `out_block_h` (up to `7` with `per_core_M` alignment) across GDN and Gated Attention prefill projections, enabled `packer_l1_acc=True` on MLP / GDN / Attention / SDPA compute configs, and expanded MLP prefill matmuls from `80` → `110` cores (`11×10` grid, `out_block_w=4`).
+  - Lowered fused SwiGLU threshold (`T >= 128`), cast GDN `o_proj` FP32 → BF16, skipped 288 dead `new_conv_q/k/v` ops/chunk when fused frontend is active, and tuned SDPA prefill chunking (`q=64, k=128`).
+  - Fixed `prefill_masked_bucket` to read the 1-row first-token logits before enqueuing async feature commit, and fixed partial-chunk vision re-encoding (`skip_after=seq_len`) + lean vision matmul `out_subblock_w` / `packer_l1_acc`.
+- **Decode & DFlash2 drafting:**
+  - Enabled dual-NoC output projection (`QWEN36_PROJ_O_DUAL_NOC=1` by default when `QWEN36_WEIGHT_PREFETCH=none`), freeing **2.14 GB DRAM** at **0.00 ms** decode cost and unlocking **128K `--users 4` DFlash2 shared verify rounds** (`launch.py --max-model-len 131072 --users 4`).
+  - Fused MLP residual add into the next layer's `attention_norm` (63 fewer `ttnn.add` launches and DRAM round-trips per step).
+  - Batched 4-tile FP32 DEST math in `verify_recurrence_compute.cpp` and cached weights in L1 across slots/groups in `native_frontend_kernel.cpp` (bitwise-identical).
+  - Tuned DFlash2 drafter (`11×10` grid, `LoFi` linear + `HiFi2` `packer_l1_acc` attention, `out_block_w<=4`), overlapped `serving.plan()` with device execution in `shared_step`.
+
+### Verified P150 benchmarks (`s27v9`)
+- **Model-level prefill (`s27v8` → `s27v9`, all 4/4 PCC `0.99948–0.99968`, exact top-1):**
+  - `128`: `0.2063 → 0.1825 s` (**+13.1%**) · `2K`: `1.6349 → 1.3212 s` (**+23.8%**, `1,550 tok/s`) · `8K`: `7.3082 → 5.5108 s` (**+32.6%**, `1,487 tok/s`) · `32K`: `32.5799 → 25.3884 s` (**+28.3%**, `1,291 tok/s`)
+- **Model-level decode (`pos=2048`):** `B=1`: `48.83 ms` (+2.14 GB free DRAM) · `B=4`: `53.67 ms` · `B=8`: `59.39 ms` · `B=16`: `77.04 ms` (**+3.5%**)
+- **Live HTTP (`s27v9`):**
+  - 262K `u1` DFlash2 (`ctx6-kv4-s27v9`): `58.2–70.2 tok/s` greedy, `62.0 tok/s` coding (`seeded_identical=True`).
+  - 128K `u4` DFlash2 (`ctx5-s27v9`): lone user `64.9 tok/s` (~3.6× vs `s27v8` plain), 4 concurrent `110.1 tok/s` aggregate (`29.2–39.6 tok/s/user`), sampled `59.6 tok/s` (`seeded_identical=True`).
+- **LocalMaxxing matrices (`lmx`, T=1.0):**
+  - **262K `u1` DFlash2 (`ctx6-kv4-s27v9`):** [`cmx5bz90r006jo901pqbop5ap`](https://www.localmaxxing.com/en/inference-benchmarks/cmx5bz90r006jo901pqbop5ap) — Prefill `4k: 1,373`, `8k: 1,395`, `16k: 1,379`, `32k: 1,269`, `64k: 1,112`, `128k: 873 tok/s`; Decode `0: 38.4`, `4k: 33.3`, `16k: 37.7`, `32k: 36.6`, `64k: 34.0`, `128k: 31.3 tok/s`.
+  - **128K `u4` DFlash2 (`ctx5-s27v9`):** [`cmx5cmmup006xo901jroxp768`](https://www.localmaxxing.com/en/inference-benchmarks/cmx5cmmup006xo901jroxp768) — Prefill `4k: 1,399`, `8k: 1,406`, `16k: 1,379`, `32k: 1,252`, `64k: 1,077 tok/s`; Aggregate decode (`C=1 / 2 / 4`): `0: 29.8 / 51.8 / 85.7`, `4k: 31.6 / 54.8 / 83.2`, `16k: 27.5 / 49.0 / 70.0`, `32k: 24.2 / 43.2`, `64k: 21.9 tok/s`.
+
+- **New runtime images** (`runtime-image.tar.gz` holds both):
+
+  | Image | ID | Used by |
+  |---|---|---|
+  | `lottolabs/qwen27b-tt-p150:ctx5-s27v9` | `sha256:8b5e26911bd545cc24f722b89663700fadfce91a3d82bf0415583076293d4c85` | 8K and 128K profiles (incl. 128K `--users 4` DFlash2) |
+  | `lottolabs/qwen27b-tt-p150:ctx6-kv4-s27v9` | `sha256:4b3dce19b365d872db79b949ce303d41ef63cf252fa30775edaf42e7f114e657` | 262K profile (default) |
+
+### 262K default (`s27v8-262k-default-20261124`, still included)
+
+**`launch.py` now serves the native 262,144-token context by default.** Without `--max-model-len` it selects the 262K profile: runtime image ctx6-kv4-s27v8, DFlash2 block-8 speculative decoding and a KV cache with BFP8 K and Hadamard-rotated 4-bit (BFP4) V, checked against `proofs-262k/`. Before, the default was the 8K profile. The checkpoint tensors, drafter, vision tower, both runtime images, the runtime archive and `runtime-release.json` are the same as in `s27v8-20261112`; only the launcher's default, its help text and this card changed. The 262K profile's verification (below and under "Quality") applies unchanged.
+
+- **The 8K and 128K profiles are still there:** `--max-model-len 8192` or `--max-model-len 131072` (any value up to 8,192 or 131,072 selects them), on image ctx5-s27v8 with a BF16/BFP8 KV cache. `--spec mtp`, `--spec off`, `--users`, `--vision` and every other option work as before.
+- **Cost of the default.** The 4-bit V cache costs about +0.7% perplexity on the long chat (+0.0071 nats per token; book and code within 2 standard errors of the BFP8 KV cache; see "Quality"). Short prompts decode as fast as on the 8K profile (54.0 tok/s greedy at a 2K prompt on the 262K image), long ones slower (30.2 tok/s greedy at 261,632 prompt tokens; see "Speed"). For short-context work without the 4-bit V cache, pass `--max-model-len 8192`.
+- **Several users: use the 8K profile.** DFlash2 shared verify rounds for 4 or 8 users run only in the 8K profile. At 128K and 262K, `--users 4/8/16` serve the non-speculative path (at 262K 66.9 / 115.6 / 168.3 tok/s aggregate for 4 / 8 / 16 users). To serve several users at short context with speculation, pass `--max-model-len 8192 --users 4` (or `--users 8`).
+- **Same default in the tt-cli bundle.** `tt serve Lottolabs/Qwen3.8-27B-TT-Mixed-BFP4-BFP8-P150-tt-model` serves the same 262K profile (this release's `launch.py` with `--max-model-len 262144`) by default.
+
+### Sampled shared verify rounds (`s27v8-20261112`, still included)
+
+The checkpoint tensors are unchanged (manifest sha256 `47b781ab…`). Both runtime images are new and their reload proofs were re-recorded: ctx5-s27v8 for the 8K/128K profiles and ctx6-kv4-s27v8 for the 262K profile. **With `--users 4` or `--users 8` (8K profile), sampled requests now speculate too.** In s27v7 only greedy requests used the shared verify rounds; a decode step holding a request with temperature, top-k / top-p / min-p or presence / frequency / repetition penalties ran the plain multi-user step at about 18 tok/s per user.
+
+- **Sampled shared rounds.** Each row of a shared round draws its token on the device exactly as a non-speculative step would: the same processed distribution and the same seeded Philox draw for that token position. A request accepts its drafts while they equal those draws, and emits the accepted drafts plus the draw at the first mismatch. A seeded request therefore returns the same tokens as with speculation off, alone or next to other users; an unseeded one has the model's distribution. Drafts for sampled requests come from DFlash2's sampled selector walk, drawn with the same per-position randomness ([`evidence/s27v8/NOTES.md`](evidence/s27v8/NOTES.md) C1; model-level check with 1/2/4/8 users and five presets, exact in every case: [`sampled2.json`](evidence/s27v8/model-level/sampled2.json)).
+- **Still on the plain step:** a decode step that holds a request with logprobs, a grammar / JSON mode or another host-sampler feature samples every row on the host, as before and as with speculation off.
+- **Exact on the release images.** Against the spec-off server of the same KV type, over HTTP: 81/81 checks at `--users 4` (the 45 s27v7 greedy checks plus 36 sampled) and 151/151 at `--users 8` (81 + 70). The sampled checks cover seeded thinking / coding / non-thinking requests alone, in waves of 2/4/8 mixed with greedy ones, in all-sampled waves, staggered, and a sampled wave after a step with logprobs and JSON-mode requests. 1,200 unseeded samples at 8 users pass two-sample chi-square tests against the spec-off server (smallest p 0.071 over 54 tests, Bonferroni threshold 1.85e-5) ([`gates.log`](evidence/s27v8/gates-built-images/gates.log), [`u4chk/gate.json`](evidence/s27v8/gates-built-images/u4chk/gate.json), [`u8chk/gate.json`](evidence/s27v8/gates-built-images/u8chk/gate.json), [`u8chk/dist-report.json`](evidence/s27v8/gates-built-images/u8chk/dist-report.json)). In the benchmark below, every seeded sampled request returned the same tokens on s27v8 as on s27v7, where it ran on the plain step (21 of 21 cells, 3 runs each).
+- **The 262K image now carries the s27v7 runtime changes** (`ctx6-kv4-s27v8`): the hang fix (drained final RMSNorm and GDN kernel exits) and the shared-round code. 262K serving is unchanged in kind: single-user DFlash2 and plain multi-user (4 / 8 / 16 users). Multi-user DFlash does not fit beside the 262,144-token pool (about 1.9 GB would be left after the drafter, the same as the 128K case that failed in s27v7; [`NOTES.md`](evidence/s27v8/NOTES.md) C3).
+
+Sampled requests over HTTP, 8K profile, seeded presets (coding = temperature 0.6, top-p 0.95, top-k 20; non-thinking = temperature 0.7, top-p 0.8, top-k 20, presence 1.5, thinking off), 256 tokens per request, all users start together, median of 3 runs; aggregate tok/s including prefill, per-user decode tok/s in parentheses ([`evidence/s27v8/http-bench-sampled/bench.log`](evidence/s27v8/http-bench-sampled/bench.log), one directory per server; s27v7 = ctx5-s27v7 with its proved checkpoint, s27v8 = ctx5-s27v8 with this release's):
+
+| Server | Workload | Users | s27v7 total tok/s | s27v8 total tok/s | Speedup |
+|---|---|---:|---|---|---:|
+| `--users 4` | code_edit, coding preset | 1 / 2 / 4 | 17.9 / 31.9 / 51.9 (18.4 / 18.3 / 15.4) | 51.6 / 69.2 / 76.9 (56.3 / 55.6 / 30.4) | 2.88× / 2.17× / 1.48× |
+| `--users 4` | chat, non-thinking preset | 1 / 2 / 4 | 18.4 / 36.1 / 70.1 (18.6 / 18.5 / 18.6) | 27.7 / 50.4 / 79.6 (28.2 / 28.3 / 25.1) | 1.50× / 1.40× / 1.14× |
+| `--users 4` | gsm8k, non-thinking preset | 1 / 2 / 4 | 18.4 / 36.2 / 69.9 (18.6 / 18.6 / 18.5) | 64.1 / 101.3 / 114.3 (67.6 / 61.9 / 33.4) | 3.49× / 2.80× / 1.64× |
+| `--users 8` | code_edit, coding preset | 1 / 2 / 4 / 8 | 17.8 / 31.9 / 52.0 / 76.2 (18.3 / 18.3 / 15.4 / 11.8) | 55.5 / 72.4 / 78.7 / 76.9 (61.0 / 63.4 / 39.9 / 12.4) | 3.11× / 2.27× / 1.51× / 1.01× |
+| `--users 8` | chat, non-thinking preset | 1 / 2 / 4 / 8 | 18.3 / 35.9 / 69.5 / 120.6 (18.5 / 18.4 / 18.4 / 16.7) | 28.1 / 51.1 / 78.7 / 119.6 (28.7 / 29.5 / 24.3 / 16.6) | 1.53× / 1.42× / 1.13× / 0.99× |
+| `--users 8` | gsm8k, non-thinking preset | 1 / 2 / 4 / 8 | 18.3 / 36.0 / 69.5 / 118.4 (18.5 / 18.5 / 18.4 / 16.5) | 60.3 / 94.5 / 115.3 / 118.5 (63.3 / 58.0 / 32.5 / 16.5) | 3.30× / 2.62× / 1.66× / 1.00× |
+
+Greedy requests are unchanged from s27v7 (0.999–1.03×, same tokens in every cell). The single-user server (`--users 1`) is unchanged: 20/20 exact against the non-speculative reference, 50.3 / 54.7 tok/s greedy at 128 / 2K-token prompts ([`u1/`](evidence/s27v8/gates-built-images/u1/)); `--users 16` gives 48/48 streams equal to their single-user output at 174.9 tok/s ([`u16/`](evidence/s27v8/gates-built-images/u16/)).
+
+**First-token latency** moves in some sampled cells, because prefill grouping changes once the requests run on shared rounds (median time to first token, s27v7 → s27v8): `--users 8` code_edit with the coding preset rises from 3.15 to 5.46 s at 4 users and from 5.06 to 5.80 s at 8 users; `--users 4` code_edit at 4 users 3.08 → 3.18 s. Greedy code_edit at 4 users already measured 5.48 (`--users 4`) / 3.89 s (`--users 8`) on s27v7 and 5.49 / 5.44 s on s27v8. Other cells improve (`--users 4` code_edit at 2 users 2.13 → 1.37 s, gsm8k at 4 users 0.89 → 0.65 s) or stay within 0.04 s, single requests included ([`NOTES.md`](evidence/s27v8/NOTES.md) C6.1).
+
+262K profile, s27v6 image → s27v8 image, same launch otherwise; every stage passed on both ([`evidence/s27v8/gates-262k-s27v6/gates.log`](evidence/s27v8/gates-262k-s27v6/gates.log) vs [`evidence/s27v8/gates-built-images/gates.log`](evidence/s27v8/gates-built-images/gates.log)): images 8/8, a 16,384-token image, multimodal prefix resume 6/6 identical to caching off, and 4 / 8 / 16 plain users with every stream equal to its single-user output.
+
+| 262K | s27v6 | s27v8 |
+|---|---:|---:|
+| single user, 2K prompt, greedy / thinking tok/s | 54.0 / 40.3 | 54.0 / 40.3 |
+| single user, 261,632-token prompt, greedy / thinking tok/s | 30.2 / 28.8 | 30.3 / 28.8 |
+| 4 / 8 / 16 users plain, aggregate tok/s | 66.6 / 115.7 / 166.7 | 66.9 / 115.6 / 168.3 |
+
+Acceptance is identical at 2K and 261K (same accepted-token counts), so the single-user streams are very likely the same; the texts were not stored, so this is inferred, not compared.
+
+- **New runtime images** (`runtime-image.tar.gz` holds both):
+
+  | Image | ID | Used by |
+  |---|---|---|
+  | `lottolabs/qwen27b-tt-p150:ctx5-s27v8` | `sha256:4d857b694fefc12a8cd0829c1de8dd8a729f7298297caa8c2aaa12fdd6b2e4d7` | 8K and 128K profiles |
+  | `lottolabs/qwen27b-tt-p150:ctx6-kv4-s27v8` | `sha256:7e613c7a14251bfb910193a058cdab5a7ebbbe1cfa67b6433dceec653672bf3f` | 262K profile |
+
+#### Limits of shared verify rounds
+
+- **Logprobs, grammars and host-sampler features run plain.** A step in which any request needs logprobs, a grammar / JSON mode or another host-sampler feature runs as the plain multi-user step and samples every row on the host, with output exactly as without speculation; the other requests' drafts of that step are dropped.
+- **Lower gain with the non-thinking preset.** Presence penalty 1.5 at temperature 0.7 accepts fewer drafts: a lone chat request decodes at about 28 tok/s, against about 42 tok/s greedy.
+- **Truncated top-k ties** (several candidates with equal scores at the top-k boundary) end the request's accepted run and are redrawn on the host from the round's logits; none occurred in the model-level check.
+- **8K profile only.** With the 128K profile's 131,072-token KV pool, the drafter, the per-user drafter contexts and the round buffers do not fit beside 4 users (the first prefill ran out of DRAM even with half the candidate rows and a BFP4 draft head; [`evidence/s27v7/NOTES.md`](evidence/s27v7/NOTES.md) B6.3), and at 262K about 1.9 GB would be left after the drafter ([`evidence/s27v8/NOTES.md`](evidence/s27v8/NOTES.md) C3), so `--users 4/8` at 128K, and every multi-user 262K server, stay on the non-speculative path; the runtime refuses DFlash with 4/8 sequences above 8,192 tokens ([`k4-refuse.log`](evidence/s27v7/model-level/k4-refuse.log)).
+- **16 users stay non-speculative** (no DRAM for the drafter beside 16 slots, [`mem16.json`](evidence/s27v7/model-level/mem16.json); no rows left for drafts).
+- **8 users use a BFP8 KV cache** (the drafter needs the DRAM; s27v6 used BF16 for 8 × 8K). Outputs equal the non-speculative `--users 8` server with BFP8 KV, not s27v6's BF16-KV outputs. `--users 8 --spec off` keeps the s27v6 path.
+- **At 8 busy users there is no gain** (0.99–1.01×, greedy or sampled): a 16-row round plus two 4-request drafter passes costs more than the tokens it adds, so the planner runs plain steps.
+- **A lone user on a multi-user server** decodes at 0.88–0.99× of the single-user server (a shared round plus a drafter pass costs ~70 ms vs ~65 ms for the single-user DFlash2 cycle; [`evidence/s27v7/NOTES.md`](evidence/s27v7/NOTES.md) §4, B3). Handing a lone user to the single-user DFlash2 cycle, and a per-user-block shared-KV verify attention for long-context rounds, are not implemented.
+- **First-token latency** rises by up to ~11% for a single ~2K-token prompt (0.38 -> 0.42 s; the drafter context is built during prefill, as on the single-user server), and for some sampled multi-user cells as described above.
+
+### Shared verify rounds and the hang fix (`s27v7-20261112`, still included)
+
+s27v7 added runtime image ctx5-s27v7 for the 8K/128K profiles (the 262K profile kept the s27v6 image). **With `--users 4` or `--users 8` (8K profile), several users now decode with DFlash2 speculation at once.** Before, a multi-user server ran without speculation, so each user got about 18 tok/s, and a lone user on such a server was 2.5–3× slower than on the single-user server.
+
+- **Shared verify rounds.** One decode step verifies every running greedy request at once (since s27v8 also sampled ones): each request's pending token plus the drafts it got after the previous step (0–7 per request, at most 16 rows per step). The GDN layers chain each request's rows from that request's own recurrent state and keep one candidate state per row, so after the step each request rolls back to its own accepted prefix. Attention reads each row's own KV history through its own page table. Each request then emits its accepted drafts plus one token, exactly as single-user DFlash2 does.
+- **Batched drafting.** After the step, one DFlash2 drafter pass drafts for up to 4 requests together (each request keeps its own 2,048-row drafter context), so the drafter weights are read once per pass. A planner picks each request's draft depth (0–7) from its measured acceptance and the step's cost. When no request has drafts and none are planned (typically at 8 busy users) the step is the plain s27v6 multi-user step.
+- **Exact.** Every request's output equals what the same server configuration gives it with speculation off: same token ids for greedy and seeded-sampled requests, same text and finish reason with stop strings, same tool calls. Checked over HTTP on the release image with requests alone, in mixed waves of 2/4/8 (text, code, math, stop strings, a tool call, an image, seeded sampling), staggered arrivals and departures, and aborted requests whose slots are reused: 45/45 checks at 4 users, 81/81 at 8 users ([`evidence/s27v7/gates-built-image/gates.log`](evidence/s27v7/gates-built-image/gates.log), [`u4chk/gate.json`](evidence/s27v7/gates-built-image/u4chk/gate.json), [`u8chk/gate.json`](evidence/s27v7/gates-built-image/u8chk/gate.json); the public check below repeats them on the download). On the model level, every finishing request's 48-layer GDN state equalled the single-user state bit for bit (360 state checks per run with 1/2/4/8 users, [`evidence/s27v7/hang/stress3.json`](evidence/s27v7/hang/stress3.json), [`stress4.json`](evidence/s27v7/hang/stress4.json)).
+- **A rare device hang is addressed; `s27v6` has the same latent hazard.** About once in ~20,000 decode steps (2 hangs in ~14,500 shared rounds plus ~25,000 plain multi-user steps of test runs), the LM head could wait forever in a NoC atomic barrier ([`evidence/s27v7/hang/stress1.triage.txt`](evidence/s27v7/hang/stress1.triage.txt)). The final residual RMSNorm that runs before the LM head is the same in every decode mode, so s27v6 (single-user, speculative and multi-user) carries the same hazard, although no hang was observed in its own serving tests. Most likely cause (inferred from the device triage and the kernel sources, not proven): that norm's multicast readers exit with a semaphore increment still in flight. Those readers, and four custom GDN kernels with the same pattern, now drain their NoC transactions before exiting. Outputs are bitwise unchanged: drained == stock hidden states and logits at 1/4/8/16 rows ([`nlstress_drained.log`](evidence/s27v7/hang/nlstress_drained.log)), and the single-user serving path gives identical tokens, acceptance and GDN state digests on 24 prompts ([`evidence/s27v7/model-level/su_ref3.json`](evidence/s27v7/model-level/su_ref3.json) vs [`su_ref2.json`](evidence/s27v7/model-level/su_ref2.json)). After the fix, ~12,800 shared rounds and ~24,600 plain multi-user steps (two back-to-back stress runs, [`stress3`](evidence/s27v7/hang/stress3.log), [`stress4`](evidence/s27v7/hang/stress4.log)) and 200,000 replays of the norm + LM head ran without a hang. The fix was in the 8K/128K image (ctx5-s27v7); since s27v8 the 262K image (ctx6-kv4-s27v8) carries it too.
+
+Over HTTP, 8K profile, greedy, 256 tokens per request, all requests start together, median of 3 runs (aggregate tok/s includes prefill; `chat` and `gsm8k` with thinking on, `code_edit` = rewrite a Python file with a small edit; [`evidence/s27v7/http-bench/bench.log`](evidence/s27v7/http-bench/bench.log), one directory per server; the s27v7 runs used the ctx5-s27v7 image with a development checkpoint validator mounted, because the s27v7 reload proofs were recorded afterwards; the runtime code is the image's):
+
+| Server | Workload | Users | s27v6 total tok/s | s27v7 total tok/s | Speedup | s27v6 per user | s27v7 per user |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `--users 4` | chat | 1 | 18.0 | 42.2 | 2.35× | 18.2 | 43.5 |
+| `--users 4` | chat | 2 | 35.5 | 61.9 | 1.74× | 18.2 | 35.2 |
+| `--users 4` | chat | 4 | 68.8 | 89.2 | 1.30× | 17.9 | 25.7 |
+| `--users 4` | code_edit | 1 | 17.6 | 55.2 | 3.14× | 18.0 | 60.5 |
+| `--users 4` | code_edit | 2 | 31.5 | 72.2 | 2.29× | 17.9 | 63.4 |
+| `--users 4` | code_edit | 4 | 51.6 | 80.2 | 1.55× | 15.2 | 37.9 |
+| `--users 4` | gsm8k | 1 | 17.8 | 44.0 | 2.47× | 18.2 | 46.8 |
+| `--users 4` | gsm8k | 2 | 35.1 | 53.8 | 1.53× | 18.2 | 33.3 |
+| `--users 4` | gsm8k | 4 | 67.7 | 83.2 | 1.23× | 18.2 | 28.2 |
+| `--users 8` | chat | 1 / 2 / 4 / 8 | 18.0 / 35.4 / 69.1 / 119.8 | 40.7 / 61.0 / 92.9 / 118.2 | 2.26× / 1.72× / 1.34× / 0.99× | 18.2 / 18.1 / 18.2 / 16.1 | 41.9 / 33.2 / 25.4 / 16.3 |
+| `--users 8` | code_edit | 1 / 2 / 4 / 8 | 17.6 / 31.2 / 51.8 / 75.4 | 56.8 / 72.4 / 78.4 / 76.1 | 3.23× / 2.32× / 1.51× / 1.01× | 18.0 / 17.7 / 17.8 / 12.1 | 62.4 / 63.7 / 32.0 / 15.8 |
+| `--users 8` | gsm8k | 1 / 2 / 4 / 8 | 17.8 / 34.9 / 67.3 / 114.1 | 44.6 / 48.1 / 79.8 / 112.5 | 2.51× / 1.38× / 1.18× / 0.99× | 18.2 / 18.0 / 18.1 / 16.4 | 47.4 / 32.3 / 25.8 / 16.2 |
+| `--users 16` | chat / code_edit | 16 | 174.8 / 95.6 | 174.8 / 95.7 | 1.00× | 12.6 / 8.2 | 12.6 / 8.2 |
+| 128K `--users 4` | ~30K-token prompt | 1 / 4 | 14.3 / 39.5 | 14.3 / 39.5 | 1.00× | 16.3 / 12.6 | 16.3 / 12.6 |
+
+On the `--users 4` server, every s27v7 request produced exactly the s27v6 tokens (both BF16 KV); `--users 16` and 128K produced identical tokens too (per-request token-id hashes in each `bench.json`). The single-user server (`--users 1`) is unchanged: 50.3 / 54.7 tok/s greedy at 128 / 2K-token prompts on the release image ([`evidence/s27v7/gates-built-image/u1/`](evidence/s27v7/gates-built-image/u1/)).
+
+In s27v7 the shared rounds were greedy only: a step with a sampled request ran the plain multi-user step (lifted in s27v8, above). The s27v7 image `lottolabs/qwen27b-tt-p150:ctx5-s27v7` was `sha256:523abefdd5597fd4604a06a7ba1b5921762f0cb64a01b908408607182fcd9266`.
+
+### 16 users and interleaved prefill (`s27v6-20261024`, still included)
+
+**One P150 serves up to 16 users at once** (`launch.py --users 16`), and **a long prompt no longer stalls the other users**.
+
+- **16 users per decode step.** Up to 32 rows fit one tile row, so a 16-user step still reads every weight once. The attention kernels that place each row's RoPE, K/V and SDPA queries take at most 8 rows; a 16-user step runs them on two 8-row blocks, while the QKV and output projections run once over all 16 rows. Every user's full logit row equals its single-user decode at every step (16 users, 16 steps, [`evidence/s27v6/kernel-and-model/exact16.log`](evidence/s27v6/kernel-and-model/exact16.log)).
+- **Long prompts prefill between the other users' decode steps.** Before, a new request's whole prefill ran before the next decode step, so a 16,384-token image prompt (about 15 s of prefill) froze every other user for 15 s. Now, while users decode, a prompt prefills in 2,048-token chunks with one decode step of the others after each chunk. Each chunk ends on the model's 2,048-token chunk boundary and the next one resumes there through the exact prefix-resume path, so a chunked prompt runs the same chunks as a whole one. An image may span chunks; it is re-encoded on resume. A prompt that arrives while nobody is decoding still prefills in one step.
+- **Measured** ([`evidence/s27v6/`](evidence/s27v6/)): on a 16K-context, 8-user server, a 9,692-token text prompt and a 3,711-token image prompt that arrived while 4 users were decoding were prefilled in 5 and 2 chunks, and their answers equal the same prompts alone. The decoding users' largest gap between tokens during those prefills was 1.9 s, where previously they would have waited for the whole ~9 s prefill. Their own outputs were unchanged.
+
+| Users per step | Context per user | Step | Total tok/s | Per user tok/s |
+|---:|---|---:|---:|---:|
+| 1 (single-user server) | 2K | 49.1 ms | 20.4 | 20.4 |
+| 8 | 0.7K–1.6K | 59.9 ms | 133.6 | 16.7 |
+| 16 | 0.7K–1.6K | 78.6 ms | 203.7 | 12.7 |
+
+Over HTTP on the 8K profile with `--users 16`, 16 concurrent 256-token requests finished at 175 tok/s in total, prefill included (12.6 tok/s per request), and all 48 checks of the multi-user probe passed against each request alone on the same server.
+
+- **Why each user costs ~1.8 ms per step** (profiled by removing one component at a time, 8 users at 2K): the GDN recurrence ~0.83 ms (the delta-rule update of one user's 48 head states, compute-bound on one core per head; double-buffering the state loads gained nothing), attention SDPA ~0.5 ms (each user reads its own KV history) and the GDN convolution front end ~0.4 ms ([`evidence/s27v6/kernel-and-model/ablate.log`](evidence/s27v6/kernel-and-model/ablate.log)).
+- **KV precision.** The pool policy is unchanged (`users × max-model-len` tokens up to 131,072; BF16 up to 65,536, BFP8 above), so 16 users at 8K use a BFP8 KV cache, unlike one user at 8K. (Since s27v7, `--users 8` at 8K with shared verify rounds also uses BFP8.)
+
+### Multi-user decode (`s27v5-20261023`, still included)
+
+**One P150 serves several users at once** (`launch.py --users 4`, `8` or, since `s27v6`, `16`), on the non-speculative path, and each user gets exactly the output it would get alone.
+
+- **One decode step runs every user.** Users are the rows of one tile-row pass, so each weight matrix is streamed from DRAM once per step for all of them, instead of once per user. A step for 8 users costs about 20% more than a step for one.
+- **Each user's output is bitwise its single-user output.** Every row uses the arithmetic of the speculative verification path, which already rounds like single-row decode. The GDN layers read and update that user's own recurrent and convolution state in DRAM (the single-user state stays in L1 as the prefill scratch). Attention writes each user's K/V row at that user's position through that user's page table, and each SDPA group reads every row's own history. Measured on the device ([`evidence/s27v5/`](evidence/s27v5/)): the batched GDN kernels equal the single-user kernels bit for bit for 2–16 rows; with 4, 5 and 8 users at 0.7K–1.6K tokens (BF16 KV; 4 users also with the 262K profile's 4-bit V cache) and 4 users at ~10K tokens (BF16 KV), every user's greedy tokens equal its single-user decode; with 8 users at ~10K tokens (BFP8 KV), every user's full logit row equals its single-user decode at every step.
+- **Everything else is the single-user path.** Requests are prefilled one at a time through the unchanged single-user prefill (text, images, videos, exact prefix resume), then join the decode batch. vLLM schedules, condenses and samples as usual; greedy requests sample on device, and seeded sampled requests give the same tokens alone or concurrently.
+- **Multimodal and prefix resume are exact with several users.** Five multimodal conversations (11 answers, 4,142–4,900 tokens, six follow-ups resumed at 4,096) gave the same 11 answers on an 8-user server as on a single-user server with prefix caching off, both with the served BFP8 vision tower (public check below) and with a BF16 tower against a single-user non-speculative server ([`evidence/s27v5/mu-http8-mm/`](evidence/s27v5/mu-http8-mm/), [`ns1-rs/`](evidence/s27v5/ns1-rs/), [`resume-8k-nocache-nospec-v5/`](evidence/s27v5/resume-8k-nocache-nospec-v5/)); 8 of 8 image questions and the multi-image, multi-turn and video checks passed.
+- **Speculation stayed single-user in s27v5/s27v6.** `--users 4/8` served the non-speculative path; a lone user on an 8-slot server decoded at about 18 tok/s, versus about 50 tok/s with DFlash2 on the default single-user server. Since s27v7, `--users 4/8` at 8K speculate with shared verify rounds (see "What changed").
+
+Decode step on the P150 (traced, all users of the step; [`evidence/s27v5/`](evidence/s27v5/)):
+
+| Users per step | Context per user | Step | Total tok/s | Per user tok/s |
+|---:|---|---:|---:|---:|
+| 1 (single-user server) | 2K | 49.1 ms | 20.4 | 20.4 |
+| 4 | 0.7K–1.6K | 53.4 ms | 74.9 | 18.7 |
+| 8 | 0.7K–1.6K | 59.9 ms | 133.6 | 16.7 |
+| 4 | ~10K | 59.4 ms | 67.4 | 16.8 |
+| 8 | ~10K (BFP8 KV) | 66.5 ms | 120.3 | 15.0 |
+
+Over HTTP on the 8K profile with `--users 8`, 8 concurrent 256-token requests finished at 120.2 tok/s in total, prefill included (15.3–16.5 tok/s per request); all 24 checks of the multi-user probe passed (concurrent and staggered greedy streams identical to the single-user reference, seeded sampling identical alone and concurrent).
+
+- **KV pool.** With several users the paged KV pool holds `users × max-model-len` tokens, at most 131,072 (and at least `max-model-len`): BF16 up to 65,536 pool tokens, BFP8 above, the 4-bit V cache in the 262K profile. vLLM allocates blocks as requests grow and preempts when the shared pool is full.
+
+### Faster vision tower (`s27v4-20261023`, still included)
+
+**The vision tower is about 2× faster** than in `s27v3`.
+
+- **Its matmuls span the full width of the core grid** (11 × 8 on the P150, one row tile per core, 256 rows per batch, instead of 8 × 4), and its attention runs on the whole grid (11 × 10 instead of 8 × 8). The blocks stay small enough to fit beside the resident GDN state in L1.
+- **Matmuls and attention run in HiFi2 with FP32 accumulation** instead of HiFi4. Against an FP32 reference tower the output matches as before (Pearson correlation 0.989 at 1,024 image tokens and 0.985 at 4,096), and 120 synthetic image questions scored 110/120 with both settings; the differing answers are capitalization, spacing or misreads in both directions.
+- **The tower's kernels are compiled during server warmup**, on a small image, instead of on the first image request.
+
+Warm vision-tower time on the P150 with the serving runtime's L1 footprint ([`evidence/s27v4/`](evidence/s27v4/)):
+
+| Input | Image tokens | `s27v3` | `s27v4` |
+|---|---:|---:|---:|
+| 1024 × 1024 image | 1,024 | 0.46 s | 0.24 s |
+| 2048 × 2048 image | 4,096 | 2.87 s | 1.47 s |
+| 4096 × 4096 image | 16,384 | 27.4 s | 13.7 s |
+| 8 frame pairs at 448 × 448 (video) | 1,568 | 0.73 s | 0.46 s |
+
+End to end on the 128K profile, a cold 4096 × 4096 image is answered in 28.7 s instead of 42.4 s, and a 2048 × 2048 image in 5.5 s instead of 7.3 s; asking again about the same image resumes from the prefix cache and skips the tower (14.0 s for the 4096 × 4096 image, most of it the prefill after the image).
+
+### Multimodal prefix caching (`s27v3-20261022`, still included)
+
+Exact prefix caching covers prompts with images and videos, as vLLM's prefix cache does on a GPU.
+
+- **The resume key covers the images and videos.** A prompt resumes from a saved 2,048-token boundary only if its tokens and every image or video that starts before that boundary match: each item is keyed by vLLM's content hash of the item and its placeholder position (the role the multimodal hashes play in vLLM's block hashes). A different image of the same size never matches; text-only keys are unchanged.
+- **Images and videos that end before the resume point are not re-encoded**; an item that crosses it is encoded and spliced from the boundary on.
+- **Measured on the 128K profile** with five multimodal conversations of 4,142–4,900 tokens (an image first, an image after 1,500 tokens of text, a video, a same-size different image, and a new image added in the follow-up turn): the six follow-up turns resumed at 4,096 tokens and took 0.36–1.67 s instead of 3.8–5.2 s, the different image did not reuse the first image's state, and all 11 answers are token-identical to a caching-off server ([`evidence/s27v3/`](evidence/s27v3/)).
+
+### Images and videos (`s27v2-20261022`, still included)
+
+Image and video input follows the upstream model's processor and vLLM's defaults, as on a GPU vLLM server.
+
+- **Any number of images and videos per request**, mixed, in any turn of the conversation (vLLM's default per-prompt limit). Images go in `image_url` parts and videos in `video_url` parts (data URLs or links); videos are decoded with OpenCV and sampled at 2 frames per second, as vLLM does for Qwen3-VL.
+- **The checkpoint processor's size limits**: images up to 16,777,216 pixels (16,384 image tokens) and videos up to 25,165,824 pixels over all frames. Below a 16,384-token context (the 8K profile) both are capped at max-model-len × 1,024 pixels (8,388,608 at 8K, 8,192 tokens), so one item fits the context. `--max-pixels` sets another cap.
+- **The tower runs per image and per video frame.** Patches attend only within their own frame upstream, so this is exact. Padding is masked through an otherwise zero head-dimension column instead of an S × S mask, and frames longer than 8,192 patch rows run their projections, attention query blocks and MLP in row chunks. A 16,384-token image (65,536 patches) fits beside the 128K and 262K KV pools; at the time the tower took 25.6 s for it (13.7 s in `s27v4`) and matched the BF16 reference tower with a Pearson correlation of 0.975.
+- **Fixed: vision rows could be overwritten during prefill.** The packed vision rows lived in a device buffer allocated after the prefill trace was captured, and the chunked prefill replays that trace between splices, so the replays could overwrite it. A 16,384-token image produced garbage. The rows now stay on the host, where the splice reads them anyway. In `s27v` (images of at most 1,024 tokens) this never showed in the checks, but the hazard was the same.
+- **Text and single images are unchanged.** The 24-image set (8K), the 8-image set (262K) and their long descriptions are token-identical to `s27v`, and 5 greedy text prompts are token-identical to `s27` at the same speed.
+
+**Image and video checks** (single P150, greedy, thinking off; [`evidence/s27v2/`](evidence/s27v2/)):
+
+| Check | Result |
+|---|---|
+| Three images in one message, word and color of each | all words and colors right in the 8K, 128K and 262K profiles ("LANTERN 73" was read as "LANTERN 42") |
+| An image in turn 1, a new image in turn 2, a question about both | right in every profile |
+| A 4 s video: a square moving right, red for the first half, blue for the second | "red, blue, right" in every profile |
+| An image and a video in one message | right in every profile |
+| A 4096 × 4096 image (16,384 tokens), 128K and 262K profiles | "SUMMIT 96, yellow", 42 s end to end |
+| The same card at 1,024–4,096 px, 128K profile | right at every size, except "SUMMT" for "SUMMIT" at 1,024 px |
+| DFlash2 on vs off, the multi-image, multi-turn, video and mixed requests (8K) | token-identical |
+| The same probe on an RTX 3090 (vLLM, W4A16 target, same limits) | all pass; the answers differ only in the digits read or left out |
+
+### Vision layer (`s27v-20261021`, still included)
+
+- **The upstream vision tower** is shipped as [`vision/model.safetensors`](vision/model.safetensors): the base revision's 333 `model.visual.*` tensors (460.7M parameters, BF16, 0.92 GB), byte-identical values. It runs on the same P150 next to the text model, with BFP8 weights (0.46 GB) and FP32 accumulation (HiFi2 since `s27v4`). Its matmuls, attention and norms use small blocks so their L1 buffers fit beside the resident GDN state.
+- **Fixed: the tower attended to padding.** Image patches are padded to a fixed length, and the upstream TT tower did not mask the padding out of its attention: its output matched an FP32 reference of the tower with a Pearson correlation of only 0.936. With the mask, it is 0.989 with BFP8 weights and 0.996 with BF16 weights and HiFi4.
+- **Speculative greedy output on image prompts equals non-speculative output.** Image tokens shift the M-RoPE positions of the text after them; the captured verification step applies the request's offset, as decode already did.
+
+Its checks ([`evidence/s27v/vision/`](evidence/s27v/vision/)): 23/24 synthetic images at 8K (the miss answered "ROCKET 91" for the word "ROCKET"; an RTX 3090 with vLLM gave the same answers up to capitalization and got that one), 8/8 at 128K and 262K, one image plus a 231,203-token prompt answered correctly at 262K (395 s), and image descriptions decode at about 44 tok/s (2.9 accepted tokens per DFlash2 step vs 3.9 on text).
+
+### Changes in `s27-20261005` (still included)
+
+- **Exact prefix caching** (on by default). A prompt that extends an earlier prompt resumes at the last 2,048-token prefill chunk boundary the earlier prompt crossed, and then runs the same chunks a full prefill would run.
+- **Speculative greedy output is token-identical to non-speculative output.** The verification path rounds like single-row decode.
+- **DFlash2 at 262K.** The 262K profile runs DFlash2 block-8 speculative decoding with a KV cache that stores K in BFP8 and V in 4-bit BFP4 after a Hadamard rotation (`bfp8_v4r`, 26,624 instead of 34,816 bytes per token). That frees the 2.15 GB the BFP8 drafter needs at 262,144 tokens. At 261,632 prompt tokens it decodes about 28% faster than MTP-3 on the same image.
+- **On-device exact sampling and lossless speculative sampling.** Temperature, top-k (1–64), top-p, min-p and presence/frequency/repetition penalties run on device with a seeded Philox RNG and reproduce vLLM's sampler. Sampled requests are speculated too: DFlash2 draws its draft by the probabilistic selector walk and MTP by sampled chains, and the target accepts or resamples them by speculative rejection sampling, so the output distribution is the target model's.
+
+## Quality
+
+**Checkpoint.** These are teacher-forced device runs on the P150 (unchanged from the previous release; the tensors are identical). The eval set has 34 records: 14 multi-turn chats, 12 Python files and 8 instructions, with 42,129 scored positions. Chat and instruction records are scored on the assistant tokens only.
+
+Against the TT all-BFP8 build (same runtime, every matrix in BFP8), mean KL divergence and top-1 agreement:
+
+| Corpus | Round-to-nearest BFP4 (release dual-noc) KL / top-1 | GPTQ BFP4 (this checkpoint) KL / top-1 |
+|---|---:|---:|
+| Chat | 0.180 / 0.838 | **0.070** / **0.897** |
+| Code | 0.053 / 0.940 | **0.047** / **0.943** |
+| Instruct | 0.013 / 0.960 | **0.011** / **0.967** |
+| All | 0.103 / 0.899 | **0.055** / **0.925** |
+
+Against a CPU BF16 reference (Δ perplexity, top-1 agreement, KL):
+
+| Corpus | TT all-BFP8 | Round-to-nearest | GPTQ (this checkpoint) |
+|---|---:|---:|---:|
+| Code | +0.59% / 0.952 / 0.037 | +4.94% / 0.925 / 0.091 | **+4.25%** / **0.931** / **0.086** |
+| Instruct | −0.45% / 0.968 / 0.010 | +0.24% / 0.957 / 0.019 | **−0.09%** / **0.960** / **0.019** |
+
+**The 4-bit V cache of the 262K profile.** Long-context teacher forcing of the 4-bit V cache against the BFP8 KV cache on the same runtime (ctx6-kv4, the base of the 262K image), 4,096 scored positions per record ([`evidence/s27/kv4/quality/tables.md`](evidence/s27/kv4/quality/tables.md)):
+
+| Corpus (contexts) | ΔNLL ± SE vs BFP8 KV | top-1 agreement | mean KL |
+|---|---:|---:|---:|
+| Book (32K, 64K, 128K) | +0.0018 ± 0.0012 | 0.957 | 0.0074 |
+| Book (262K) | +0.0042 ± 0.0023 | 0.937 | 0.0093 |
+| Code (32K–262K) | +0.0010 ± 0.0008 | 0.981 | 0.0045 |
+| Long chat (61K) | **+0.0071 ± 0.0010** | 0.966 | 0.0062 |
+
+Book and code stay within 2 standard errors of the BFP8 KV cache. Needle retrieval (answer-token top-1) was 100% at 32K, 128K and 262K with both caches, and GSM8K-100 (greedy, DFlash2) scored 95 with the 4-bit V cache vs 94 with BFP8 KV. **The long chat costs +0.0071 nats per token, about 0.7% perplexity.** This is a known cost of the 262K profile only; the 8K and 128K profiles do not use the 4-bit V cache.
+
+**Sampling.** GSM8K-100 with sampling on the 8K DFlash2 profile, one 100-question run each: coding preset 95, non-thinking preset 92 ([`evidence/s27/sampling/gsm-spec/`](evidence/s27/sampling/gsm-spec/)).
+
+## Speed
+
+Single P150, one sequence, 512 streamed output tokens, chat prompts. Decode tok/s is the p50 over 3 requests (distinct seeds for the sampled presets) and counts client-observed tokens after the first one ([`evidence/s27/sampling/`](evidence/s27/sampling/), `sb8k`, `sb128k`, `sb262k`, `mtp262kb`, `ns8k`, `base8k`). Presets: thinking = temperature 1.0, top-p 0.95, top-k 20, presence 1.5; coding = temperature 0.6, top-p 0.95, top-k 20; non-thinking = temperature 0.7, top-p 0.8, top-k 20, presence 1.5.
+
+| Profile | Prompt tokens | Greedy | Thinking | Coding | Non-thinking |
+|---|---:|---:|---:|---:|---:|
+| 8K, DFlash2 (`--max-model-len 8192`) | 128 | 50.1 | 48.6 | 52.5 | 46.3 |
+| 8K, DFlash2 (`--max-model-len 8192`) | 2,048 | 54.5 | 48.4 | 50.0 | 49.0 |
+| 128K, DFlash2 | 128 | 49.0 | 49.0 | 50.3 | 46.7 |
+| 128K, DFlash2 | 2,048 | 49.8 | 44.3 | 51.2 | 45.5 |
+| 128K, DFlash2 | 32,768 | 47.2 | 43.8 | 43.2 | 42.2 |
+| 262K, DFlash2 + 4-bit V (default) | 65,024 | 44.9 | 38.5 | 42.1 | 41.8 |
+| 262K, DFlash2 + 4-bit V (default) | 261,632 | **30.2** | **28.6** | **31.4** | 29.2 |
+| 262K, MTP-3 + 4-bit V (`--spec mtp`) | 65,024 | 35.5 | 32.9 | 36.5 | 33.3 |
+| 262K, MTP-3 + 4-bit V (`--spec mtp`) | 261,632 | 23.7 | 23.4 | 24.6 | 23.7 |
+| 8K, non-speculative (`--spec off`) | 128 / 2,048 | 20.2 / 20.0 | 20.2 / 20.0 | 20.2 / 20.1 | 20.2 / 20.0 |
+
+Without the sampling layer (runtime ctx5, the same 8K launch otherwise), sampled requests ran on the host sampler at **14.2 tok/s** (thinking preset, 128 and 2,048 tokens) while greedy ran at 50.1 / 54.5 tok/s ([`evidence/s27/sampling/base8k/`](evidence/s27/sampling/base8k/)). A request that leaves every sampling field at its default (the checkpoint's `generation_config.json`) decoded at 52.8 / 46.9 tok/s at 128 / 2,048 tokens on the 8K profile.
+
+In the previous release (`gptq-ctx2`), greedy decode was 49.1 / 48.1 tok/s at 128 / 2,048 tokens (8K DFlash2) and 24.5 tok/s at 261,632 tokens (262K MTP-3).
+
+**Prefix caching**, measured on runtime ctx5, the base of the 8K/128K image ([`evidence/s27/spec-exact/ctx5-verify/`](evidence/s27/spec-exact/ctx5-verify/) `df128k/mt.json`; the caching-off times are from runtime ctx4, [`evidence/s27/prefix-cache/ctx4-verify/dfoff128k/`](evidence/s27/prefix-cache/ctx4-verify/dfoff128k/)): a second turn that extends a 32K, 64K or 127K conversation on the 128K profile started its answer in 3.0 / 3.8 / 5.3 s instead of 31.2 / 71.4 / 172.3 s without caching, and repeating that turn took 0.8 / 1.0 / 1.3 s. All texts equal the non-speculative, caching-off reference.
+
+TTFT on a cold prompt is about 0.2 s at 128 tokens, 1.7 s at 2,048, 31 s at 32K, 71 s at 64K, 171 s at 127K and about 8 min at 258K.
+
+## Download and serve
+
+Prerequisites:
+
+- Linux with a supported P150 driver and hugepage mounts at `/dev/hugepages` and `/dev/hugepages-1G`.
+- Docker and Python 3.11 or newer.
+- Exclusive ownership of one P150.
+- Disk space for:
+  - the ~22.1 GB checkpoint;
+  - the 3.8 GB drafter and the 0.92 GB vision tower;
+  - the 5.6 GB compressed runtime archive (both images) and the loaded images;
+  - writable tensor/device caches (~23 GB per decoding mode and image).
+
+```bash
+curl --fail --location --output launch.py \
+  https://huggingface.co/Lottolabs/Qwen3.8-27B-TT-Mixed-BFP4-BFP8-P150/resolve/main/launch.py
+
+# Default: native 262,144-token context, DFlash2 with the 4-bit V cache (BFP8 K, Hadamard BFP4 V)
+python3 launch.py --cache-root /large-disk/qwen27b --device-ownership-confirmed
+
+# Native 262K context: MTP-3 with the 4-bit V cache
+python3 launch.py --cache-root /large-disk/qwen27b --spec mtp --device-ownership-confirmed
+
+# 128K context, DFlash2
+python3 launch.py --cache-root /large-disk/qwen27b --max-model-len 131072 --device-ownership-confirmed
+
+# 8K context, DFlash2 (BF16 KV cache)
+python3 launch.py --cache-root /large-disk/qwen27b --max-model-len 8192 --device-ownership-confirmed
+
+# Verified non-speculative target path; prefix caching off
+python3 launch.py --cache-root /large-disk/qwen27b --spec off --device-ownership-confirmed
+python3 launch.py --cache-root /large-disk/qwen27b --prefix-caching off --device-ownership-confirmed
+
+# 4 or 8 concurrent users per decode step with DFlash2 shared verify rounds, greedy and sampled
+# (8K profile only, so pass --max-model-len 8192; --spec off for the plain path)
+python3 launch.py --cache-root /large-disk/qwen27b --max-model-len 8192 --users 4 --device-ownership-confirmed
+
+# 16 concurrent users per decode step (non-speculative; e.g. --max-model-len 8192 or 32768;
+# --users 4/8 above 8,192 tokens are non-speculative too)
+python3 launch.py --cache-root /large-disk/qwen27b --max-model-len 8192 --users 16 --device-ownership-confirmed
+
+# Download and verify only (no Docker, no device) / print the serving command
+python3 launch.py --cache-root /large-disk/qwen27b --download-only
+python3 launch.py --cache-root /large-disk/qwen27b --print-command
+```
+
+Images and videos go into chat messages as in the OpenAI API, any number per request, as data URLs (here) or links the container can fetch:
+
+```bash
+curl http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' -d @- <<EOF
+{"model": "Qwen/Qwen3.8-27B", "max_tokens": 256,
+ "messages": [{"role": "user", "content": [
+   {"type": "image_url", "image_url": {"url": "data:image/png;base64,$(base64 -w0 photo.png)"}},
+   {"type": "video_url", "video_url": {"url": "data:video/mp4;base64,$(base64 -w0 clip.mp4)"}},
+   {"type": "text", "text": "Describe the photo, then what happens in the video."}]}]}
+EOF
+```
+
+`--max-model-len` picks the profile: by default (262,144) and above 131,072 tokens the native 262K profile, up to 131,072 the 128K profile, up to 8,192 the 8K profile. `--spec auto` (the default) is DFlash2 in every profile. Serving several users with speculation needs the 8K profile (`--max-model-len 8192 --users 4` or `8`). `--vision off` serves text only; `--max-pixels` caps the resized size of images and videos (default: the checkpoint processor's limits, capped to max-model-len × 1,024 below a 16,384-token context).
+
+The launcher is standard-library Python. Before it serves, it:
+
+1. resolves the requested revision to an immutable commit;
+2. downloads the native package anonymously;
+3. verifies every byte against `runtime-release.json`, whose image IDs, profiles and checkpoint manifest must match the values pinned in `launch.py`;
+4. loads the checksum-pinned `runtime-image.tar.gz` and checks the Docker image ID of the profile's image.
+
+`serve_native.py` then checks the manifest, every checkpoint file and the reload proof recorded on that image (`checkpoint/` for ctx5-s27v8, `proofs-262k/` for ctx6-kv4-s27v8, mounted over the checkpoint's proofs inside the container). The default tensor cache is `CACHE_ROOT/tensor-cache/<manifest sha256[:16]>-<image id[:12]>`, and it carries an identity file that also records the vision tower's checksum: a cache built for another checkpoint, image or vision tower is refused, because the runtime's tensor cache is keyed by tensor shape only.
+
+The OpenAI-compatible API (model `Qwen/Qwen3.8-27B`) binds to `127.0.0.1:8000` and serves one sequence at a time, or 4, 8 or 16 with `--users` (4 and 8 with DFlash2 shared verify rounds in the 8K profile). The first start of each decoding mode converts weights into the tensor cache and takes several minutes. Keep the printed revision and pass it with `--revision` for exact replay.
+
+## Verification
+
+- **Native reload proofs.** Four proofs are bound to the manifest, two per image: [`checkpoint/equivalence.json`](checkpoint/equivalence.json) and [`checkpoint/equivalence-mtp.json`](checkpoint/equivalence-mtp.json) (ctx5-s27v8, MTP off / on) and [`proofs-262k/equivalence.json`](proofs-262k/equivalence.json) and [`proofs-262k/equivalence-mtp.json`](proofs-262k/equivalence-mtp.json) (ctx6-kv4-s27v8, MTP off / on), all four recorded for this release ([`evidence/s27v8/proofs/`](evidence/s27v8/proofs/)). Each compares full-vocabulary logits on 95 teacher-forced positions between the original BF16 checkpoint with the same GPTQ weights substituted (quantized at load) and the native reload, and requires them to be exactly equal. Each proof binds the hashes of its image's runtime sources, including the device sampler, the vision runtime, the multi-user decoder and the shared-round code; in s27v7 the ctx5-s27v7 runtime refused the s27v6 proofs ([`evidence/s27v7/gates-built-image-s27v6-checkpoint-refused/`](evidence/s27v7/gates-built-image-s27v6-checkpoint-refused/)).
+- **Multi-user decode is exact.** See "What changed", [`evidence/s27v8/`](evidence/s27v8/) (sampled shared rounds: HTTP gates and a distribution check against the spec-off server, model-level check), [`evidence/s27v7/`](evidence/s27v7/) (shared verify rounds: HTTP gates against the spec-off server, model-level state checks), [`evidence/s27v6/`](evidence/s27v6/) (16 users, chunked prefill between decode steps) and [`evidence/s27v5/`](evidence/s27v5/) (kernel tests, model-level logit comparisons for 4–8 users at short and ~10K-token contexts, and the HTTP probes).
+- **Vision.** See the image and video checks under "What changed". On the s27v2 images, text output is identical to the s27 images ([`evidence/s27v/vision/text-stock/`](evidence/s27v/vision/text-stock/text.json) vs [`evidence/s27v2/mm-8k/`](evidence/s27v2/mm-8k/text.json) at 8K; [`text-stock262/`](evidence/s27v/vision/text-stock262/text.json) vs [`evidence/s27v2/mm-262k/`](evidence/s27v2/mm-262k/text.json) at 262K).
+- **Greedy HTTP output equals non-speculative decoding** (s27 runtime), 20 of 20 checks in each profile: 8K DFlash2, 128K DFlash2, 262K DFlash2 with the 4-bit V cache and 262K MTP-3 with the 4-bit V cache ([`evidence/s27/sampling/ex8k/`](evidence/s27/sampling/ex8k/exact.json), [`ex128k/`](evidence/s27/sampling/ex128k/exact.json), [`ex262k/`](evidence/s27/sampling/ex262k/exact.json), [`mtp262k/`](evidence/s27/sampling/mtp262k/exact.json)). The references are non-speculative streams of the same profile. The checks cover 6 chat prompts, completions with the chat prompt's token IDs, request isolation, a greedy request after a sampled one, cancellation mid-decode and mid-prefill, image rejection (the s27 runtime was text-only; the public check below answers an image instead) and health.
+- **Sampled output has the model's distribution.** 250 samples per preset (thinking, coding, non-thinking) and prompt, with independent seeds, from DFlash2 speculative sampling and from non-speculative device sampling were compared by two-sample chi-square tests on the first four tokens and the length: smallest p-value 0.056 over 30 tests, above the Bonferroni threshold 0.0017 ([`evidence/s27/sampling/dist-dist8k-vs-ns8k.json`](evidence/s27/sampling/dist-dist8k-vs-ns8k.json)). The device sampler matches a float64 vLLM reference within 3.8e-8 in probability, and the sampled speculative cycles checked (300 per configuration) replayed bit-exactly on the host ([`kernel-tests.log`](evidence/s27/sampling/kernel-tests.log), [`host_chain.log`](evidence/s27/sampling/host_chain.log)).
+- **Request parameters** (37 cases, [`param_matrix.json`](evidence/s27/sampling/ex8k/param_matrix.json)): with speculation on, upstream vLLM's speculative-decoding validation rejects `min_p`, `logit_bias` and `min_tokens` with HTTP 400; they work with `--spec off`. Requests that need logprobs, `allowed_token_ids`, `bad_words`, structured outputs or a top-k outside 1–64 are served exactly by vLLM's host sampler, one token per step.
+- **Prefix caching is exact.** Model-level resume checks (extend, exact, chain, diverge) passed, and multi-turn texts with caching on equal the caching-off reference in every profile ([`evidence/s27/spec-exact/`](evidence/s27/spec-exact/), [`evidence/s27/prefix-cache/`](evidence/s27/prefix-cache/)); for multimodal conversations, see "What changed" and [`evidence/s27v3/`](evidence/s27v3/).
+- **Long context.** Measured on runtime ctx5: the 128K profile retrieved all passkeys (beginning, middle and end) at 65,400 and 130,944 prompt tokens, and the 262K MTP-3 profile at 65,400, 130,944 and 262,016 tokens; a 262,145-token request was rejected with HTTP 400 before generation. With the 4-bit V cache, needles were retrieved at 32K, 128K and 262K (see Quality).
+- **The public package was verified end to end.** Revision `e98db7f8` was downloaded anonymously into an empty directory with its own `launch.py --download-only` (996 files, 32.5 GB, every file re-hashed against `SHA256SUMS`, 0 disagreements). With the local image tags removed, the launcher loaded the downloaded archive and got both pinned image IDs. Served from the download with fresh tensor caches, the 8K profile matched the non-speculative reference (20 of 20 checks, including an image request), decoded greedy at 50.2 / 54.7 tok/s and the thinking preset at 48.7 / 48.6 tok/s at 128 / 2,048 tokens, reproduced seeded requests, answered 8 of 8 image questions and passed the multi-image, multi-turn, video and image-plus-video checks. With `--users 4` (DFlash2 shared verify rounds, greedy and sampled) every request matched the same server configuration with speculation off (81 of 81 checks: greedy requests alone, in mixed waves with stop strings, a tool call and an image, staggered arrivals, aborts with slot reuse; seeded thinking, coding and non-thinking requests alone, mixed with greedy ones, in all-sampled waves, staggered and after a logprobs / JSON-mode step; 1,842 sampled shared rounds ran), and concurrent and staggered greedy streams were token-identical to the single-user non-speculative reference (12 of 12 checks; 4 concurrent 256-token requests at 96.1 tok/s in total, one request alone at 43.6 tok/s). With `--users 8` (shared verify rounds, BFP8 KV) the same gate passed 151 of 151 checks (2,108 sampled shared rounds), concurrent and staggered streams equalled each request alone on that server (24 of 24 checks; 8 concurrent 256-token requests at 118.1 tok/s in total, one request alone at 42.0 tok/s), and it answered 8 of 8 image questions. With `--users 16` (non-speculative, BFP8 KV) 16 concurrent and 16 staggered streams and seeded sampled requests were identical to each request alone on that server (48 of 48 checks), 16 concurrent 256-token requests decoded at 175.0 tok/s in total, and a long text prompt and a long image prompt that arrived while 4 users decoded were prefilled in 2,048-token chunks between their decode steps with answers identical to the prompts alone, while the decoding users' largest gap between tokens was 1.84 s. The 262K profile started on the ctx6-kv4-s27v8 image with the 4-bit V cache, DFlash2 and the vision tower, decoded greedy / thinking requests at 2,048 tokens at 54.1 / 40.4 tok/s, answered 8 of 8 image questions and passed the same checks plus a 16,384-token (4096 x 4096) image; with `--users 8` (non-speculative, one 262,144-token pool) concurrent and staggered streams equalled each request alone on that server (24 of 24 checks, 8 concurrent 256-token requests at 115.4 tok/s in total). In both profiles the six follow-up turns of multimodal conversations (images first or late, a video, a new image in the turn) resumed from the prefix cache at 4,096 tokens, and every answer equals a caching-off server's ([`evidence/public-download-verification.json`](evidence/public-download-verification.json), [`evidence/public-serving-smoke.json`](evidence/public-serving-smoke.json)).
+
+These checks establish native/runtime equivalence and serving behaviour. They do not certify quality against the upstream BF16 model; the quality tables above are measured, not certified. The vision checks are small synthetic sets, not a benchmark.
+
+## Limits
+
+- One P150. Up to 16 users per decode step (`--users`); speculation with one user, or with 4 or 8 users in the 8K profile (greedy and device-sampled requests; see "Limits of shared verify rounds"). While users decode, a new prompt prefills one 2,048-token chunk per decode step of the others, so its time to first token grows by one decode step per chunk; a burst of new short prompts still prefills one after another. A 16,384-token image takes about 14 s in the vision tower; video frames are encoded one after another.
+- The 262K profile always uses the 4-bit V cache (+0.0071 nats per token on a long chat, see Quality). To serve 262K with MTP-3 and a BFP8 KV cache instead, use the previous release (below).
+- Non-speculative decode (`--spec off`, and sampled requests that fall back to the host sampler) is slower at long context than in `gptq-ctx2`, because single-row decode uses the verification numerics: +5.6 ms per token at 130,560 tokens and +10.2 ms per token at 261,632 tokens (runtime ctx5).
+- With speculation on, `min_p`, `logit_bias` and `min_tokens` are rejected with HTTP 400 (upstream vLLM); serve with `--spec off` to use them.
+- Prefix caching resumes only at 2,048-token chunk boundaries.
+- Long prompts have a long time to first token on a cold prompt (about 3 min at 128K, 8 min at 258K).
+
+## Previous releases
+
+- **`s27v8-20261112`** (identical files except `launch.py`, this card and the manifests; the launcher defaulted to the 8K profile) is tag [`s27v8-20261112`](https://huggingface.co/Lottolabs/Qwen3.8-27B-TT-Mixed-BFP4-BFP8-P150/tree/s27v8-20261112), commit `dd18ba3d25e5df0992ea52f3efcbf7d7a73b5d9b`. Serve it with that revision's launcher, passing `--revision dd18ba3d25e5df0992ea52f3efcbf7d7a73b5d9b`.
+- **`s27v7-20261112`** (same checkpoint tensors; DFlash2 shared verify rounds for greedy requests with `--users 4/8`, sampled requests on the plain step, the 262K image without the hang fix; images `lottolabs/qwen27b-tt-p150:ctx5-s27v7` `sha256:523abefdd559…` and `:ctx6-kv4-s27v6` `sha256:95d859eab54b…`) is tag [`s27v7-20261112`](https://huggingface.co/Lottolabs/Qwen3.8-27B-TT-Mixed-BFP4-BFP8-P150/tree/s27v7-20261112), commit `85a6858a7245c44a6e52a40256e12d512cd3c2ea`. Its public-download verification is under [`evidence/previous-s27v7/`](evidence/previous-s27v7/). Serve it with that revision's launcher, passing `--revision 85a6858a7245c44a6e52a40256e12d512cd3c2ea`.
+- **`s27v6-20261024`** (same checkpoint tensors and text runtime; up to 16 users per decode step, all non-speculative, interleaved prefill; images `lottolabs/qwen27b-tt-p150:ctx5-s27v6` `sha256:bcae36b81ed0…` and `:ctx6-kv4-s27v6` `sha256:95d859eab54b…`) is tag [`s27v6-20261024`](https://huggingface.co/Lottolabs/Qwen3.8-27B-TT-Mixed-BFP4-BFP8-P150/tree/s27v6-20261024), commit `3e952b264a34bf251c511e32f07fbf0e7f88676a`. Its public-download verification is under [`evidence/previous-s27v6/`](evidence/previous-s27v6/). Serve it with that revision's launcher, passing `--revision 3e952b264a34bf251c511e32f07fbf0e7f88676a`.
+- **`s27v5-20261023`** (same checkpoint tensors and text runtime; 4 or 8 users per decode step, a long prefill paused the other users; images `lottolabs/qwen27b-tt-p150:ctx5-s27v5` `sha256:41dc6bb8cb09…` and `:ctx6-kv4-s27v5` `sha256:3c596505e530…`) is tag [`s27v5-20261023`](https://huggingface.co/Lottolabs/Qwen3.8-27B-TT-Mixed-BFP4-BFP8-P150/tree/s27v5-20261023), commit `ae5061fab3a04fe002cd56d90d6c19f5d1174f30`. Its public-download verification is under [`evidence/previous-s27v5/`](evidence/previous-s27v5/). Serve it with that revision's launcher, passing `--revision ae5061fab3a04fe002cd56d90d6c19f5d1174f30`.
+- **`s27v4-20261023`** (same checkpoint tensors and text runtime; one sequence at a time; images `lottolabs/qwen27b-tt-p150:ctx5-s27v4` `sha256:2ee615e79784…` and `:ctx6-kv4-s27v4` `sha256:a04a324abc9c…`) is tag [`s27v4-20261023`](https://huggingface.co/Lottolabs/Qwen3.8-27B-TT-Mixed-BFP4-BFP8-P150/tree/s27v4-20261023), commit `30b3ad13600bfef75b2c826fa68d22ebcfaf05fd`. Its public-download verification is under [`evidence/previous-s27v4/`](evidence/previous-s27v4/). Serve it with that revision's launcher, passing `--revision 30b3ad13600bfef75b2c826fa68d22ebcfaf05fd`.
+- **`s27v3-20261022`** (same checkpoint tensors and text runtime; images and videos with multimodal prefix caching, the vision tower in HiFi4 and about half as fast; images `lottolabs/qwen27b-tt-p150:ctx5-s27v3` `sha256:59f32023c9f3…` and `:ctx6-kv4-s27v3` `sha256:8fdadce02519…`) is tag [`s27v3-20261022`](https://huggingface.co/Lottolabs/Qwen3.8-27B-TT-Mixed-BFP4-BFP8-P150/tree/s27v3-20261022), commit `f351e7f5d08b73b84fea140a922b5218b03654e9`. Its public-download verification is under [`evidence/previous-s27v3/`](evidence/previous-s27v3/). Serve it with that revision's launcher, passing `--revision f351e7f5d08b73b84fea140a922b5218b03654e9`.
+- **`s27v2-20261022`** (same checkpoint tensors and text runtime; any number of images and videos, but prompts with images or videos were not resumed by prefix caching; images `lottolabs/qwen27b-tt-p150:ctx5-s27v2` `sha256:6480be4297d2…` and `:ctx6-kv4-s27v2` `sha256:bbfdf84ce63b…`) is tag [`s27v2-20261022`](https://huggingface.co/Lottolabs/Qwen3.8-27B-TT-Mixed-BFP4-BFP8-P150/tree/s27v2-20261022), commit `b31a43e44dd4c503a3628dfc6a71f2621dd0aac7`. Its public-download verification is under [`evidence/previous-s27v2/`](evidence/previous-s27v2/). Serve it with that revision's launcher, passing `--revision b31a43e44dd4c503a3628dfc6a71f2621dd0aac7`.
+- **`s27v-20261021`** (same checkpoint tensors and text runtime; one image of at most 1,024 tokens per request, no video; images `lottolabs/qwen27b-tt-p150:ctx5-s27v` `sha256:1f4788591d2c…` and `:ctx6-kv4-s27v` `sha256:547810997a35…`) is tag [`s27v-20261021`](https://huggingface.co/Lottolabs/Qwen3.8-27B-TT-Mixed-BFP4-BFP8-P150/tree/s27v-20261021), commit `030816b05ac65bea02b3fb9e4f074c99d0995bdc`. Its public-download verification is under [`evidence/previous-s27v/`](evidence/previous-s27v/). Serve it with that revision's launcher, passing `--revision 030816b05ac65bea02b3fb9e4f074c99d0995bdc`.
+- **`s27-20261005`** (same checkpoint tensors and text runtime, without image input; images `lottolabs/qwen27b-tt-p150:ctx5-s27` `sha256:9c8aaa786f4a…` and `:ctx6-kv4-s27` `sha256:da748d2298e8…`) is tag [`s27-20261005`](https://huggingface.co/Lottolabs/Qwen3.8-27B-TT-Mixed-BFP4-BFP8-P150/tree/s27-20261005), commit `98478ceea1474d8176de6cf1bc242a66d3609700`. Its public-download verification is under [`evidence/previous-s27/`](evidence/previous-s27/). Serve it with that revision's launcher: `curl --fail --location --output launch-s27.py https://huggingface.co/Lottolabs/Qwen3.8-27B-TT-Mixed-BFP4-BFP8-P150/resolve/98478ceea1474d8176de6cf1bc242a66d3609700/launch.py`, then `python3 launch-s27.py --revision 98478ceea1474d8176de6cf1bc242a66d3609700 ...`.
+- **`gptq-ctx2-20261002`** (same checkpoint tensors; runtime `lottolabs/qwen27b-tt-p150:ctx2`, ID `sha256:53a2ae1582b3…`; DFlash2 up to 128K, MTP-3 with BFP8 KV at 262K, host sampler, no prefix caching) is tag [`gptq-ctx2`](https://huggingface.co/Lottolabs/Qwen3.8-27B-TT-Mixed-BFP4-BFP8-P150/tree/gptq-ctx2), commit `e7439ca85e11f5fc5f8dfea3046cde21cefc1c93`. Its evidence is under [`evidence/previous-gptq-ctx2/`](evidence/previous-gptq-ctx2/). Each launcher only accepts its own pinned runtime, so fetch that revision's launcher and pass the revision:
+
+  ```bash
+  curl --fail --location --output launch-ctx2.py \
+    https://huggingface.co/Lottolabs/Qwen3.8-27B-TT-Mixed-BFP4-BFP8-P150/resolve/e7439ca85e11f5fc5f8dfea3046cde21cefc1c93/launch.py
+  python3 launch-ctx2.py --revision e7439ca85e11f5fc5f8dfea3046cde21cefc1c93 --cache-root /large-disk/qwen27b \
+    --max-model-len 262144 --device-ownership-confirmed   # 262K MTP-3, BFP8 KV
+  ```
+- **`dual-noc-mtp1-20260920`** (round-to-nearest BFP4, MTP-1, 8,192-token context) stays available at revision `50becf020f24ac03d6b2b69434a3d4e2655e0865`; its evidence is under [`evidence/previous-dual-noc-mtp1-20260920/`](evidence/previous-dual-noc-mtp1-20260920/). The LocalMaxxing submission (23.8 tok/s, MTP-1) was measured on that release.
+
+## Integrity and provenance
+
+- [`runtime-release.json`](runtime-release.json): the downloadable serving inventory, the runtime-archive checksum, both image IDs, the serving profiles and the upstream drafter identity.
+- [`release-manifest.json`](release-manifest.json) and [`SHA256SUMS`](SHA256SUMS): the complete repository inventory and checksums.
+- [`checkpoint/native_manifest.json`](checkpoint/native_manifest.json): the per-tensor format, precision, hashes and the `ttquant` section.
+- [`checkpoint/provenance/`](checkpoint/provenance/): the builder, the evaluator and the BFP unpacker used for the GPTQ weights.
+- [`precision-summary.json`](precision-summary.json): the precision map (128 BFP4 and 113 BFP8 layer-family assignments, LM head BFP8).
+- [`runtime/`](runtime/): for each image, every runtime source file listed in its `qwen-runtime-support.json` (copied from the image and checked against those hashes, which the proofs bind), the Dockerfile of its newest layer (s27v8 for both) and the list of changed files; the sampling, vision, multimodal, multi-user, shared-round and sampled-round patches; and [`runtime/source.json`](runtime/source.json) with the build chain (ctx2 → ctx4 prefix caching → ctx5 exact speculation → ctx6-kv4 4-bit V; s27 sampling layers on ctx5 and ctx6-kv4; s27v6 vision and multi-user layers on the s27 images; the s27v7 shared-round and s27v8 sampled-round layer on ctx5-s27v6, and its 262K port on ctx6-kv4-s27v6). It is provenance: rebuilding needs the local parent images. Serving uses the checksum-pinned archive.
+
+## License and attribution
+
+- The model is derived from [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B), Apache-2.0; see [`LICENSE`](LICENSE).
+- The DFlash2 drafter in `dflash-draft/` is redistributed byte-identical from [z-lab/Qwen3.8-27B-DFlash2](https://huggingface.co/z-lab/Qwen3.8-27B-DFlash2), revision `50307d4c4cde6860d4eee73e2547cd786fe8e8a4`, Apache-2.0. Its model card is kept as `dflash-draft/README.md`.
+- The vision tower in `vision/` holds the `model.visual.*` tensors of [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) at the same revision, unchanged values, Apache-2.0.
+- Runtime sources keep their upstream notices and bundled licenses.

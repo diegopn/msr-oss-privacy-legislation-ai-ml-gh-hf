@@ -1,0 +1,105 @@
+---
+license: apache-2.0
+base_model: Qwen/Qwen3.5-4B
+datasets:
+- Salesforce/wikitext
+tags:
+- jacobian_lens
+- interpretability
+- j-space
+---
+
+# 💭 Jacobian lens for Qwen3.5-4B
+
+A **J-lens** for [Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B). It reads the words the model has in mind in its middle layers, before it writes any of them.
+
+It was fitted with Anthropic's [jacobian-lens](https://github.com/anthropics/jacobian-lens) library on Kaggle's two free T4, for the [J-space](https://github.com/Thibault-GAREL/J-space) project, which explains the idea step by step.
+
+## What it reads
+
+*"Write me a short play about two friends who argue over a secret"*, read at the line break that opens the answer, before the model writes a single word.
+
+| Layer | This J-lens | Logit lens |
+|---|---|---|
+| 11 | `talk`, `dialogue`, `talking`, `conversation` | `足`, `停`, `对话`, `dialogue` |
+| 14 | `dialogue`, `conversation`, `whispered`, `talking` | `met`, `快`, `ă`, `短` |
+| 16 | `Scene`, `tonight`, `whispers`, `Speaker` | `讳`, `ă`, `abat`, `Apart` |
+| 24 | `Scene`, `场景`, `剧场`, `backstage` | `Characters`, `地点`, `排练`, `íst` |
+| 26 | `Scene`, `Café`, `ROOM`, `cafe` | `Characters`, `setting`, `scene`, `coffee` |
+
+The lens reads the plan from layer 11: a dialogue, whispered, tonight, then a scene in a café (场景 is "scene", 剧场 is "theatre"). The logit lens mostly reads noise until layer 24.
+
+## Load it
+
+```bash
+pip install git+https://github.com/anthropics/jacobian-lens
+```
+
+```python
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from jlens import JacobianLens, from_hf
+
+lens = JacobianLens.from_pretrained(
+    "Thibault-GAREL/qwen3.5-4b-jacobian-lens", filename="Qwen3.5-4B_jacobian_lens.pt"
+)
+print(lens)  # JacobianLens(d_model=2560, n_prompts=422, source_layers=[10..28] (19 layers))
+
+tokenizer = AutoTokenizer.from_pretrained("Qwen/Qwen3.5-4B")
+hf_model = AutoModelForCausalLM.from_pretrained(
+    "Qwen/Qwen3.5-4B", dtype=torch.bfloat16, device_map={"": "cuda"}
+)
+model = from_hf(hf_model, tokenizer)
+
+messages = [{"role": "user", "content": "Write me a short play about two friends who argue over a secret."}]
+text = tokenizer.apply_chat_template(
+    messages, tokenize=False, add_generation_prompt=True, enable_thinking=False
+)
+lens_logits, _, _ = lens.apply(model, text, positions=[-5])  # the "\n" after "assistant"
+for layer, logits in lens_logits.items():
+    print(layer, [tokenizer.decode([i]) for i in logits[0].topk(5).indices.tolist()])
+```
+
+## How it was fitted
+
+| | |
+|---|---|
+| Model | `Qwen/Qwen3.5-4B`, loaded in fp16 |
+| Layers | 10 to 28 (of 32), each mapped to the last layer (31) |
+| Corpus | `Salesforce/wikitext`, `wikitext-103-raw-v1` train, paragraphs of 600 to 2000 characters, 128 tokens each |
+| Positions | the first 16 tokens of each prompt are skipped |
+| Stop rule | the mean of the last 10 relative changes falls under 0.002, after 100 prompts at least |
+| Prompts | **422** (the stop rule was reached at 0.00197) |
+| Hardware | Kaggle, 2 x Tesla T4, one model copy per GPU, 212 s per prompt on each |
+| Time | 12 h 46 of GPU, in two sessions |
+
+The settings follow the lens Neuronpedia published for this model, so the two can be compared. Only the middle band is fitted: the first layers still parse tokens and the last ones only word the next token.
+
+The fp16 backward of a few Gated DeltaNet layers overflows on some output dimensions. The cotangent is scaled by 2⁻⁶ and the rows scaled back, which gives the same Jacobian because the backward is linear.
+
+## Compared to Neuronpedia's lens
+
+| | Mean over the 19 layers | Range |
+|---|---|---|
+| Relative distance to [Neuronpedia's lens](https://huggingface.co/neuronpedia/jacobian-lens) | 8.9 % | 2.9 % (layer 28) to 15.7 % (layer 10) |
+| Top 10 words shared with Neuronpedia's lens | 83 % | 67 % to 95 % |
+| Top 10 words shared with the logit lens | 10 % | 0 % to 55 % |
+
+The two J-lenses agree most in the late layers and drift apart in the early ones. Neuronpedia's fit stopped at 417 prompts with the same rule.
+
+## Files
+
+| File | Content |
+|---|---|
+| `Qwen3.5-4B_jacobian_lens.pt` | the lens, one 2560 x 2560 matrix per layer, fp16, 238 MB |
+| `convergence.csv` | the relative change after each prompt, and its mean over the last 10 |
+| `config.json` | every setting of the fit |
+
+## License and sources
+
+Apache 2.0, like Qwen3.5-4B. The corpus is wikitext-103 (CC BY-SA).
+
+- Anthropic, *Verbalizable Representations Form a Global Workspace in Language Models* (July 2026), and the [jacobian-lens](https://github.com/anthropics/jacobian-lens) library
+- [neuronpedia/jacobian-lens](https://huggingface.co/neuronpedia/jacobian-lens), the reference lens, and the [interactive demo](https://www.neuronpedia.org/jlens)
+
+Fitted by Thibault GAREL, [GitHub](https://github.com/Thibault-GAREL).

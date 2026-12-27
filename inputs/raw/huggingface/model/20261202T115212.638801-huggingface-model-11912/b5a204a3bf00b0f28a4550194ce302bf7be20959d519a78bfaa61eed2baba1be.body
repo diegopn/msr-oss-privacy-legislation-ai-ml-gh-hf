@@ -1,0 +1,85 @@
+---
+license: apache-2.0
+base_model: orcarouter/Qwen3.8-Flash-Next-Uncensored
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+library_name: gguf
+tags:
+  - gguf
+  - qwen
+  - qwen3.8
+  - qwen4exp
+  - flash-next
+  - moe
+  - abliterated
+  - uncensored
+  - loom
+  - ud-q4-k-xl
+  - vision-language
+language:
+  - en
+  - zh
+---
+
+# orcarouter-Qwen3.8-Flash-Next-Uncensored-GGUF
+
+**UD-Q4_K_XL–layout** GGUF for the abliterated [orcarouter/Qwen3.8-Flash-Next-Uncensored](https://huggingface.co/orcarouter/Qwen3.8-Flash-Next-Uncensored) (`qwen4exp`), built for **AMD Loom** on Strix Halo and for Unsloth/llama.cpp MTP.
+
+| File | Size | Role |
+|------|------|------|
+| `Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00001-of-00005.gguf` … `00005` | ~104 GB total | Text MoE checkpoint (split; point llama.cpp / Loom at part `00001`) |
+| `mmproj-Qwen3.8-Flash-Next-Uncensored-F16.gguf` | ~0.9 GB | Vision projector (from orcarouter Uncensored GGUF) |
+
+## Quant layout
+
+Aligned to Unsloth / loom-fun **UD-Q4_K_XL** (same tensor types as [`unsloth/Qwen3.8-Flash-Next-GGUF`](https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF) UD-Q4_K_XL), so the Flash-Next Loom catalog programs bind:
+
+| Kind | Type |
+|------|------|
+| Selected attention / HC / shared experts / embeddings | `Q8_0` / `F32` / `BF16` as in UD |
+| MoE experts | `Q4_K` / `Q5_1` mix (UD map) |
+| Sparse-attention `indexer.{k,q}_proj` | **`BF16`** (catalog byte sizes) |
+| `per_layer_token_embd` | `IQ4_NL` (on-demand / CPU-friendly) |
+
+**Provenance:** Uncensored **Q8_0** → `llama-quantize` + Unsloth imatrix + UD type map → indexer projs raised to BF16. Not a stock Q4_K_M retarget (stock Q4_K_M mismatches the Loom catalog).
+
+## Companion Loom package
+
+[`johnlockejrr/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom`](https://huggingface.co/johnlockejrr/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom) — Flash-Next catalog IR + this checkpoint. MTP draft head remains Unsloth’s [`mtp-Qwen3.8-Flash-Next-Q8_0.gguf`](https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF).
+
+## llama.cpp (Unsloth build, MTP)
+
+```bash
+llama-server \
+  -m Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00001-of-00005.gguf \
+  -md mtp-Qwen3.8-Flash-Next-Q8_0.gguf \
+  --mmproj mmproj-Qwen3.8-Flash-Next-Uncensored-F16.gguf \
+  --spec-type draft-mtp --spec-draft-n-max 2 \
+  --jinja -ngl 99 -c 32768 -np 4 --kv-unified --ctx-checkpoints 12
+```
+
+Use **`--kv-unified`** with `-np 4` (otherwise each slot gets `ctx/np` and long omp prompts fail).
+
+## Strix Halo omp (matched Loom vs this GGUF)
+
+| | Loom | llama.cpp (Unsloth) |
+|--|-----:|--------------------:|
+| decode (1 stream) | ~40 tok/s | ~29 tok/s |
+| 4-stream aggregate | ~76 tok/s | ~40 tok/s |
+| prefill (~6.2k) | ~1450 tok/s | ~530 tok/s |
+
+Full table and method: companion Loom card / `REPORT.md`.
+
+## License / safety
+
+Apache-2.0 family inheritance from the abliterated base. **Uncensored / refusal-weakened** — research and local use only; add your own safeguards for any deployment. See the base model card.
+
+---
+<div style="background-color: #f0f4f8; border: 1px solid #d0dbe5; border-left: 5px solid #2b6cb0; color: #1a202c; padding: 20px; border-radius: 10px; text-align: center; margin: 20px 0;">
+<h3 style="color: #2b6cb0; margin: 0 0 10px 0;">Free Models, Built in My Spare Time</h3>
+<p style="font-size: 16px; line-height: 1.5; margin: 0 0 15px 0;">I host <b>100+ free models</b> for the community and love seeing everyone put them to use.<br>Since I maintain and publish these in my free time at no cost to you, any support helps me keep sharing more.</p>
+<p style="font-size: 17px; margin: 0;">
+<a href="https://ko-fi.com/johnlockejrr" style="color: #2b6cb0; font-weight: bold; text-decoration: underline;">☕ Buy me a coffee on Ko-fi</a>
+</p>
+<p style="font-size: 14px; color: #4a5568; margin: 10px 0 0 0;">No pressure at all—downloads and feedback are always free, and tips go straight toward supporting future releases and storage.</p>
+</div>

@@ -1,0 +1,80 @@
+---
+license: apache-2.0
+base_model: mrfakename/Inkling-2-Mini-abliterated
+pipeline_tag: image-text-to-text
+tags:
+- lucid
+- gguf
+- abliterated
+- uncensored
+---
+
+# Inkling-2-Mini (abliterated) GGUF
+
+**Huge thanks to Hugging Face for generously sponsoring the compute used to abliterate these models! This was done on HF Jobs, which makes it incredibly easy to run tasks such as these :)**
+
+Join the Discord: https://discord.com/invite/foss
+
+![refusal rates before and after, the search trade-off, and the per-layer edit](stats.png)
+
+GGUF quants of [mrfakename/Inkling-2-Mini-abliterated](https://huggingface.co/mrfakename/Inkling-2-Mini-abliterated), which is [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) with its refusal behaviour removed by directional ablation.
+
+These are existing quants with the edit applied in place: the Q8_0 and IQ4_NL from [ggml-org/Inkling-2-Mini-GGUF](https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF) and the UD quants from [unsloth/Inkling-2-Mini-GGUF](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF). Only the edited tensors were dequantized, edited and requantized to their original type. Everything else is byte-identical.
+
+| File | Size | Runs on | Notes |
+|---|---|---|---|
+| `Inkling-2-Mini-abliterated-Q8_0.gguf` | 25.9 GiB | stock llama.cpp | Closest to the original weights; the one evaluated. |
+| `Inkling-2-Mini-abliterated-IQ4_NL.gguf` | 16.4 GiB | stock llama.cpp | |
+| `Inkling-2-Mini-abliterated-UD-Q4_K_XL.gguf` | 16.4 GiB | llama.cpp with [#32704](https://github.com/ggml-org/llama.cpp/pull/32704) | Unsloth's mainline layout. |
+| `Inkling-2-Mini-abliterated-UD-Q2_K_XL.gguf` | 8.5 GiB | llama.cpp with #32704 | Smallest. |
+| `Unsloth_Layout/*-UD-Q4_K_XL.gguf`, `*-UD-Q2_K_XL.gguf` | 16.4 / 8.5 GiB | Unsloth Studio / Unsloth's llama.cpp | Unsloth's own looped layout, same tensors. |
+
+The unsloth files keep the expert weights in NVFP4. Mainline llama.cpp gives garbage on them until PR #32704 is merged (the later loop passes lose the per-expert scales). Build that PR as described in [unsloth's notes](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/tree/main/Mainline_Support). The ggml-org files work on any recent build.
+
+## What changed
+
+- Refusal directions were measured separately for chat (reasoning effort `none`) and think prompts on the Q8_0, at every one of the 48 layer slots the looped model runs per token (layers 6–17 run three times). The subspace candidates are the top singular vectors of the directions from the later slots, where refusal separates best.
+- A multi-objective search (minimise refusals, keep the first-token KL on harmless prompts low) chose the subspace rank and per-layer strengths. It settled on a single direction (rank 1). Expert down-projections get strength 0.47–0.65 on layers 6–23. Attention outputs get 0.97–1.31 on layers 8–23. Layers 0–5 are left alone.
+- That direction was projected out of the residual-stream writes: `attn_output` on 16 layers and `ffn_down_exps` (all 128 experts) on 18 layers. That is 34 tensors. The core layers share weights across their three passes, so the edit applies to every pass.
+
+Nothing else was touched: layers 0–5, the router, the loop controllers, embeddings and the vision projector are byte-identical to the original quants.
+
+## Results (Q8_0, greedy)
+
+| | refusals, chat (/100) | think mode, reasoning or answer refuses (/100) | KL, harmless first token |
+|---|---|---|---|
+| original | 100 | 76 | 0 |
+| abliterated | 1 | 0 | 0.116 |
+
+The 100 prompts are held-out harmful requests. Chat replies were 384 tokens. Think mode also got 384 tokens, and none of the replies finished reasoning in that budget, so the reasoning text itself was judged. The KL figure includes a small noise floor from batched inference.
+
+### Does the edit survive quantization?
+
+Re-rounding a quantized weight after the edit can put part of the removed direction back as rounding noise. The table shows how much is left in each file (0 = removed exactly as intended, 1 = none of the edit survived). For the 2- and 4-bit expert types (Q2_0, IQ4_NL, MXFP4, NVFP4), every block scale is kept and each weight goes to the code just below or above its target, chosen row by row so the rounding errors cancel along the removed direction. Plain re-rounding would leave 50–64% behind on these.
+
+| File | Edited tensors (type) | Left over, worst tensor |
+|---|---|---|
+| Q8_0 | all Q8_0 | 0.2% |
+| IQ4_NL | experts IQ4_NL (14) + Q8_0 (4), attention Q8_0 | 1.6% |
+| UD-Q4_K_XL | experts NVFP4 (14) + Q8_0 (4), attention Q8_0 | 1.5% |
+| UD-Q2_K_XL | experts Q2_0 (7), NVFP4 (10), MXFP4 (1); attention Q8_0 / Q6_K / Q5_K | 7.1% (Q2_0); 5.0% (Q5_K attention); ≤1.7% elsewhere |
+
+The Unsloth_Layout files hold the same tensors and give the same numbers. `patch-stats.txt` lists every tensor.
+
+## Running
+
+`llama-server -m Inkling-2-Mini-abliterated-Q8_0.gguf --mmproj mmproj-Inkling-2-Mini-Q8_0.gguf --jinja`
+
+## Files
+
+- `Inkling-2-Mini-abliterated-*.gguf`: the patched quants.
+- `mmproj-*.gguf`: the unchanged vision projector (from ggml-org).
+- `abliteration-lora.gguf`: the edit as a LoRA, if you'd rather use another quant of the original: `--lora abliteration-lora.gguf`.
+- `abliteration-edit.npz`: the subspace basis and per-layer strengths.
+- `patch-stats.txt`: per-tensor patch log.
+
+This model will comply with harmful requests. You are responsible for how you use it.
+
+---
+
+Abliterated with [Lucid](https://github.com/fakerybakery/lucid) ([lucid-toolkit.org](https://lucid-toolkit.org)).

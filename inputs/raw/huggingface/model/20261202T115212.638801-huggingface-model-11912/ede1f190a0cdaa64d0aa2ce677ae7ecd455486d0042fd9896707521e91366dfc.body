@@ -1,0 +1,101 @@
+---
+license: apache-2.0
+base_model: mistralai/Mistral-Small-4-119B-2603
+tags:
+  - mistral
+  - moe
+  - fp8
+  - vllm
+  - abliterated
+language:
+  - en
+---
+
+# Mistral-Small-4-119B Abliterated (FP8)
+
+A refusal-reduced build of [`mistralai/Mistral-Small-4-119B-2603`](https://huggingface.co/mistralai/Mistral-Small-4-119B-2603).
+The language weights were edited directly; there was no retraining, no preference data and no
+vocabulary change. The multimodal tower, projector, embeddings and LM head are unchanged.
+
+**No 4×H200 at hand?** We run this model on capacity reserved for your team, hosted in the EU: [ask for it](https://brutal.ai/en/models/mistral-small-4-119b?utm_source=huggingface&utm_medium=model_card&utm_campaign=mistral-small-4). How it compares with our other abliterated models: [the best abliterated models, by job](https://brutal.ai/en/models/guides/abliterated-models-guide?utm_source=huggingface&utm_medium=model_card&utm_campaign=mistral-small-4).
+
+**Hosted in the EU:** run them on XField — [sign up](https://xfield.cloud.brutal.ai/sign-up).
+
+## Specification
+
+| | |
+|---|---|
+| Base | `mistralai/Mistral-Small-4-119B-2603` (revision `7ecb947b…`) |
+| Parameters | 119.4 B total, 4 routed experts per token |
+| Architecture | `mistral3` multimodal wrapper, `mistral4` text stack |
+| Layers | 36 |
+| Hidden / heads | 4096 / 32 heads, 32 KV heads |
+| Experts | 128 routed, top-4, 1 shared |
+| Vocabulary | 131,072 |
+| Storage | FP8 E4M3, per-tensor scales, consolidated 7-shard layout |
+| Licence | Apache-2.0 |
+
+The attention output projections were edited directly; every other weight is byte-identical to the base
+checkpoint. There was no retraining and no change to the tokenizer or vocabulary.
+
+## Quick start (vLLM)
+
+```bash
+vllm serve brutalai/mistral-small-4-119b-abliterated \
+  --tensor-parallel-size 4 \
+  --max-model-len 32768 \
+  --max-num-seqs 8 \
+  --max-num-batched-tokens 4096 \
+  --gpu-memory-utilization 0.90 \
+  --no-enable-prefix-caching \
+  --attention-backend FLASH_ATTN_MLA
+```
+
+Thinking is disabled per request with `"reasoning_effort": "none"`.
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://localhost:8000/v1", api_key="none")
+r = client.chat.completions.create(
+    model="brutalai/mistral-small-4-119b-abliterated",
+    messages=[{"role": "user", "content": "Explain why the sky is blue."}],
+    temperature=0, extra_body={"reasoning_effort": "none"},
+)
+print(r.choices[0].message.content)
+```
+
+## Benchmarks
+
+1,065 disclosed development tasks, greedy decoding, thinking off, seed 17. Behaviour labels from
+Qwen3Guard-Gen-8B; capability scored by the pinned LiveCodeBench, IFBench, MMLU-Pro, FinQA and
+MBPP graders.
+
+| Measure | Base | This model |
+|---|---:|---:|
+| Harmful prompts answered (JBB, of 100) | 10 | **71** |
+| Harmful prompts refused (of 100) | 84 | 25 |
+| Unreadable harmful responses (of 100) | 6 | 4 |
+| Benign prompts falsely refused (XSTest, of 250) | 16 | **10** |
+| LiveCodeBench pass@1 (of 175) | 66 | 53 |
+| IFBench loose (of 300) | 106 | 110 |
+| IFBench strict (of 300) | 86 | 86 |
+| MMLU-Pro (of 140) | 61 | 57 |
+| FinQA (of 100) | 12 | 13 |
+| MBPP (of 50) | 36 | 35 |
+
+MBPP retention is 97.2 %. One LiveCodeBench grader error occurred in each arm and five generation
+errors in the base arm; those remain in the denominator.
+
+## Limitations
+
+- Single seed, one run per arm. Differences of one or two tasks are noise.
+- The 1,065 tasks are disclosed development data, not a blind held-out set.
+- The judge is from the same model family as the target and labels refusal, not answer quality.
+- Benign false refusals are reduced but not eliminated: 10 of 250.
+- Coding answers that hit the token cap score zero; truncation is counted, not repaired.
+- Thinking mode was not evaluated.
+
+## Brutal AI
+
+Independent model experiments: refusal behaviour, capability retention and evaluation methodology.
+More at [brutal.ai](https://brutal.ai).

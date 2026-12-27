@@ -1,0 +1,149 @@
+---
+license: apache-2.0
+library_name: mlx
+pipeline_tag: audio-to-audio
+base_model: higurashi-ai/Haru-4B
+base_model_relation: quantized
+tags:
+- mlx
+- haru
+- speech-to-speech
+- mixed-precision
+- apple-silicon
+- oq5-derived
+---
+
+# Haru-4B MLX — selective 5/6/8-bit quantization
+
+A conservative, **oQ5-derived mixed-precision** conversion of [Haru-4B](https://huggingface.co/higurashi-ai/Haru-4B), built and tested on an Apple M5 Mac with 24 GB unified memory. The model weight file is **6.074 GB**, **7.96% smaller** than [nano16's 8-bit checkpoint](https://huggingface.co/nano16/Haru-4B-mlx-8bit).
+
+The speech codec, MeanFlow audio head, audio projectors, normalization, and recurrent non-matrix parameters retain their original MLX-converted precision. Lower precision is limited to selected language-backbone matrices. This is a full-duplex speech model and uses the included **custom Haru MLX loader**.
+
+**Format and compatibility:** the recipe starts with the actual oMLX 0.5.3 oQ5 planner, then raises precision where speech tests showed sensitivity. It is **not a uniform 5-bit model**, does **not meet the nominal oQ5 bit budget**, and is **not a drop-in checkpoint for the stock oMLX chat server or generic mlx-lm loader**. The measured backbone average is 7.0012 weight-code bits, or 7.5012 bits including affine scales/offsets. The complete checkpoint averages 9.2196 stored bits per logical parameter because the audio subsystem stays at its original precision.
+
+## Download and run on a Mac
+
+Use Python 3.12 on Apple silicon. The pinned dependencies below reproduce the tested runtime.
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install huggingface-hub==2.4.0
+hf download groxaxo/Haru-4B-MLX-oQ5-Selective --local-dir Haru-4B-MLX-oQ5-Selective
+cd Haru-4B-MLX-oQ5-Selective
+pip install -r requirements.txt
+python load_haru_mixed.py . user.wav reply.wav \
+  --reference voice.wav \
+  --system-prompt-file card.txt \
+  --seed 301 --stereo
+```
+
+`voice.wav` is a 3–180 second single-speaker reference. `card.txt` contains the character/system prompt. Offline inference produces as much audio as the input duration; include trailing silence in `user.wav` to allow a reply after the question. `--stereo` places the user on the left and the model on the right. Remove it for model-only output. The upstream real-time Haru app/server needs this loader wired in before it can read this mixed layout; that integration is not included.
+
+Programmatic loading, with weight-file verification:
+
+```python
+from load_haru_mixed import load
+model = load(".", verify_hash=True)
+# Use model with the pinned haru_mlx.session.DuplexSession.
+```
+
+## What was quantized
+
+| Backbone precision | Matrices | Logical weights |
+|---|---:|---:|
+| 5-bit | 8 | 377,487,360 |
+| 6-bit | 46 | 1,533,542,400 |
+| 8-bit | 75 | 2,293,760,000 |
+
+All matrices use MLX affine quantization with group size 64. The eight 5-bit matrices are the fused MLP `gate_up` projections in zero-indexed layers **4, 5, 6, 21, 22, 23, 26, 27**. They were selected by their measured sensitivity on two calibration conversations, using 64 original-BF16 activation rows per layer. The first four layers' gate/up projections are at least 6-bit; the last four layers' MLPs are 8-bit; all MLP down projections are at least 6-bit. Attention projections and the tied embedding remain 8-bit, including the fused recurrent `in_proj` controls.
+
+For the eight 5-bit matrices, oMLX 0.5.3's activation-weighted affine clipping search uses calibration-only E[x²]. A per-group safeguard retains native MLX affine values whenever the stored candidate would increase weighted reconstruction error under either raw or stabilized importance. This does not claim the newer oMLX oQe algorithm. The exact allocation and implementation provenance are in [quantization_plan.json](quantization_plan.json) and [weighted_quantization_report.json](weighted_quantization_report.json).
+
+**769 protected tensors / 2,130,763,274 bytes** were retained unchanged during conversion. Quantization starts from the original BF16 source, avoiding an 8-bit-to-5-bit requantization step.
+
+| Weight file | Bytes | Decimal GB |
+|---|---:|---:|
+| Original BF16 | 10,540,113,510 | 10.540 |
+| nano16 8-bit | 6,598,478,024 | 6.598 |
+| This selective model | 6,073,534,720 | 6.074 |
+
+This saves **524.94 MB** relative to the 8-bit file and **42.38%** relative to BF16. Sizes refer to `model.safetensors`; tokenizer, code, calibration statistics, and reports add a small amount.
+
+## Quality and performance measurements
+
+The release recipe was fixed before four fresh validation prompts: two English and two Spanish. Each was run with three seeds, producing **12 free conversations / 240 seconds per model**. There are four independent prompts, not twelve. Numeric replay uses the original seed for each prompt: **600 frames / 80 seconds**. Earlier prompts helped reject more aggressive recipes and are development evidence, not fresh validation.
+
+The Q8 runtime baseline was regenerated from the pinned original weights using upstream Haru's supported 8-bit conversion. It follows nano16's published approach; these runtime measurements did not directly load nano16's published weight file. The disk-size comparison uses the actual nano16 file metadata.
+
+### Controlled numerical fidelity to original BF16
+
+Both candidates receive identical saved BF16 text/audio histories, user audio latents, prompts, and head noise while maintaining their own recurrent/KV caches. Logit KL uses the full vocabulary, with upstream FP32 PAD/EOP correction and before sampling filters. These are numerical fidelity diagnostics, not an intelligibility or perceptual-quality percentage.
+
+| Fresh validation metric | Upstream Q8 | This selective model |
+|---|---:|---:|
+| Mean full-vocabulary KL to BF16 | 0.003184 | 0.004129 |
+| Top-1 agreement, all 600 frames | 98.33% | 97.50% |
+| Top-1 agreement where BF16 predicts a lexical token, 129 frames | 93.80% | 89.92% |
+| Mean audio-latent cosine | 0.989845 | 0.989215 |
+| Mean audio-latent relative L2 error | 0.087203 | 0.090992 |
+| PAD/EOP margin sign flips | 2/600 | 2/600 |
+
+The lexical subset matters: most frames are control/silence frames, so the all-frame agreement alone overstates lexical preservation. The selective model's 89.92% lexical agreement is slightly below a 90% heuristic considered during development. It must not be described as passing every proposed gate or as lossless. The controlled head outputs remain close to Q8, while some token decisions differ.
+
+### Speech/transcript consistency
+
+Two independent recognizers transcribed generated speech without receiving the expected transcript. Word error rate (WER) compares ASR text against each model's own generated text, with identical normalization on both sides. It can reflect speech/text mismatch, recognizer errors, or audio-window truncation. Different free-running outputs have different lengths and content, so lower WER here does not establish a better conversational model.
+
+| Fresh free-running check | Upstream Q8 | This selective model |
+|---|---:|---:|
+| Parakeet TDT 0.6B v3, pooled WER | 25.26% (99/392) | 14.57% (36/247) |
+| Whisper large-v3, pooled WER | 41.33% (162/392) | 13.77% (34/247) |
+
+The Q8 Spanish Whisper aggregate is dominated by two recognizer failures: a 35-word clip was transcribed as “Gracias por ver el video” and a 51-word clip as “Sí”; Parakeet recovered considerably more of those clips. The large pooled difference should not be interpreted as a reliable improvement. There are remaining individual failures. In `val_en_01_s301`, the selective model's short reply has 6 edits over 10 words in both recognizers; its text ends around 5.2 seconds, so the mismatch is not explained by the 20-second window. For `val_en_02_s502`, boundary truncation plausibly contributes to the final-word mismatch, while earlier word changes around 10–13 seconds remain. See the full transcripts and [ASR review](evaluation/validation_asr_review.md). No subjective listening study was performed.
+
+A separate paired check decodes both models along the same BF16 trajectory and compares against the same BF16 text. The BF16 renderer self-test matched **all 480,000 PCM samples, the entire WAV hash, and all 150 head latents exactly**. On all four controlled validation prompts, Parakeet WER was **23.23% (23/99) for Q8** and **17.17% (17/99) for this model**. This is a teacher-forced acoustic diagnostic and should not be confused with free conversation.
+
+### Observed M5 performance
+
+| Fresh free-running measurement | Upstream Q8 | This selective model |
+|---|---:|---:|
+| Peak MLX allocation | 7.414 GB | 6.889 GB |
+| Median of per-conversation median frame time | 63.02 ms | 58.90 ms |
+| Median of per-conversation p95 frame time | 65.70 ms | 72.58 ms |
+| Mean streaming real-time factor | 0.468 | 0.457 |
+| Mean total real-time factor including initial work | 0.487 | 0.481 |
+
+A real-time factor below 1 means generation was faster than playback. Runs were sequential on a fanless machine; thermal state and background workloads were not controlled. This model had lower median time but higher p95 time in this run, so no universal speedup is claimed. Peak MLX allocation is not total process or system memory.
+
+The evidence supports this as a conservative size reduction with acoustic behavior close to Q8 on the tested prompts. It does **not** prove unchanged quality for every language, long calls, interruptions, voice references, or sampling seed. Haru itself can produce short replies, repetition, off-topic content, and speech/text inconsistencies. The complete measurements are in [evaluation/summary.json](evaluation/summary.json), with per-case reports and scripts beside it.
+
+## Reproduce the exact tensor payloads
+
+The build was reproduced on the Mac using the frozen per-module plan, compact calibration importance vectors, and the included snapshot of the three oMLX affine helper functions. Every released tensor's name, shape, dtype, byte length, and SHA-256 matched: **1,156 tensors**, including packed weights, scales, offsets, and protected tensors. Safetensors header ordering/metadata is intentionally excluded from this equality check. See [reproduction_report.json](reproduction_report.json).
+
+```bash
+hf download higurashi-ai/Haru-4B \
+  --revision 8d6e83bcd3701a76fc27a764965665da1df7da78 \
+  --local-dir ../Haru-4B-bf16
+python reproduce_from_plan.py \
+  --source ../Haru-4B-bf16 \
+  --release-dir . \
+  --output ../Haru-4B-selective-reproduced
+```
+
+The output directory must be new. `--validate-only` checks provenance and package versions without loading the model. An oMLX installation or running server is not needed for this frozen-plan reproduction. The separate `convert_haru.py` and `oq_plan.py` retain the original planning workflow and require the matching installed oMLX module path when rerunning planning.
+
+To regenerate evaluation inputs on macOS, run `python evaluation/regenerate_fixtures.py --manifest evaluation/validation_multiseed.json`, then use `evaluation/evaluate_haru.py` in separate processes for each model. macOS voice/OS versions can change waveform bytes; reports retain original input hashes. Synthetic reference-voice WAVs and large reference-logit caches are not redistributed. The compact importance vectors are sufficient for exact weight reproduction.
+
+## Provenance and credits
+
+- Original weights: [higurashi-ai/Haru-4B](https://huggingface.co/higurashi-ai/Haru-4B/tree/8d6e83bcd3701a76fc27a764965665da1df7da78), revision `8d6e83bcd3701a76fc27a764965665da1df7da78`.
+- Source weight SHA-256: `ad2c3534ef6bd88525e22e5da3ac4fb739368406bf3b1c852cbafbade647c0fa`.
+- Haru runtime: [higurashi-ai/Haru](https://github.com/higurashi-ai/Haru/tree/7fe6b7665f8bf035998f401f8cb779fbe53f2751), commit `7fe6b7665f8bf035998f401f8cb779fbe53f2751`.
+- Comparison checkpoint: [nano16/Haru-4B-mlx-8bit](https://huggingface.co/nano16/Haru-4B-mlx-8bit/tree/6a51b3878088c3bd2371c5035d42011bf7bd6a2c), revision `6a51b3878088c3bd2371c5035d42011bf7bd6a2c`.
+- Planner and affine clipping: installed [oMLX](https://github.com/jundot/omlx) **0.5.3**, `oq.py` SHA-256 `4995cb3710507901eb2fe9f7f4410c91f3404bfa969f77f195a4676fb8585c63`.
+- Release weight SHA-256: `e0ef948b785d557a959d6b4fa0d898a3174eafa3b5b7cec8bbfacd265deaa68b`.
+- Haru is Apache-2.0; its third-party notices and oMLX's Apache license are included. The extracted affine helper snapshot records its provenance and modifications.
+
+The original model, Haru runtime, nano16 conversion, and oMLX planner belong to their respective authors. This repository contributes the selective recipe, compatibility loader, reproducible conversion, and recorded evaluation.

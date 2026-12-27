@@ -1,0 +1,56 @@
+---
+license: apache-2.0
+tags:
+  - onnx
+  - speech
+  - target-speaker-extraction
+  - speech-separation
+---
+
+# Terutalk models
+
+ONNX files used by the Terutalk app (iOS / Android) to take one speaker's voice out of overlapped speech, on the
+device with ONNX Runtime. They are conversions of other people's published models; the weights are theirs.
+
+Terutalk のアプリ（iOS・Android）が、重なった声から一人の声を取り出すために端末で使う ONNX のファイルです。
+公開されている模型を ONNX に書き出した物で、重みは元の作者の物です。
+
+## realtse_causal/ — REAL-TSE (causal, `tfmap_context_causal_100`)
+
+Target-speaker extraction that runs as the sound comes in (about 16 ms look-ahead). Two graphs, in the layout of
+VoxLock 1.1.1: `enroll.onnx` runs once on about 3 s of the target speaker's voice; `chunk_int8.onnx` runs on each
+chunk of the mix.
+
+| File | Bytes | SHA-256 |
+|---|---:|---|
+| `realtse_causal/enroll.onnx` | 12,476,165 | `3ebd852ad6bfc2dd6011c2db5f2d521bce09b79ac63dfc3925ed1cdd0fcb452c` |
+| `realtse_causal/chunk_int8.onnx` | 66,609,156 | `ae1caa8c4c0285e88b052ebf5ca4832e6b6d9e18b8aaba9d37c3b5b6e473db17` |
+
+- Model: REAL-TSE baseline by Ke Zhang — https://github.com/REAL-TSE/wesep-real-tse (Apache-2.0)
+- Its speaker encoder is WeSpeaker's ECAPA-TDNN trained on VoxCeleb — https://github.com/wenet-e2e/wespeaker
+  (the VoxCeleb-trained model is licensed CC BY 4.0)
+- Export code: VoxLock v1.1.1 `export_onnx.py` by Arbaz Siddiqui — https://github.com/arbazsiddiqui/voxlock (Apache-2.0)
+- Changes: converted from PyTorch to ONNX (opset 17), the chunk graph's MatMul weights quantized to int8 (dynamic);
+  the metadata `output_gain` is −1.0 (the model returns the target voice at about −1 times).
+
+## mossformer2_ss_16k/ — MossFormer2_SS_16K
+
+Two-speaker speech separation at 16 kHz. `mix` (1, T) float32 → `s1`, `s2` (1, T): the two separated voices. The
+app keeps the one whose voiceprint is closer to the target speaker's 3 s sample. Memory grows with the length of
+the clip (ONNX Runtime CPU: about 1.4 GB at 10 s), so the app runs it on pieces of 10 s or less.
+
+| File | Bytes | SHA-256 |
+|---|---:|---|
+| `mossformer2_ss_16k/mossformer2_int8.onnx` | 95,635,208 | `19f52116d837dc485d0aac5b19204b08078780b0cf7b2e9a8308195e801b9d90` |
+
+- Model: MossFormer2_SS_16K by Alibaba Speech Lab — https://huggingface.co/alibabasglab/MossFormer2_SS_16K (Apache-2.0)
+- Code: ClearerVoice-Studio — https://github.com/modelscope/ClearerVoice-Studio (`clearvoice/models/mossformer2_ss`, Apache-2.0)
+- Changes: exported to ONNX with the TorchScript tracer (opset 17, IR 8, any length), MatMul weights quantized to
+  int8 (dynamic). Checked against PyTorch on clips of 3.2 to 60 s.
+
+## License
+
+These files are distributed under the Apache License 2.0, as the models they come from
+(https://www.apache.org/licenses/LICENSE-2.0). The ECAPA-TDNN speaker encoder inside the REAL-TSE files is
+CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/): © its authors (WeSpeaker), trained on VoxCeleb.
+No affiliation with the original authors.

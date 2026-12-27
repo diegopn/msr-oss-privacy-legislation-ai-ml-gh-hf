@@ -1,0 +1,227 @@
+---
+license: apache-2.0
+base_model:
+  - RadixArk/DaisyRose-27B
+  - kelsey1337/DaisyRose-27B-Heretic-v2
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+library_name: gguf
+language:
+  - en
+  - zh
+tags:
+  - gguf
+  - llama.cpp
+  - abliterated
+  - uncensored
+  - heretic
+  - mtp
+  - speculative-decoding
+  - qwen3.8
+  - daisyrose
+  - multimodal
+  - vision
+  - text-generation
+  - conversational
+---
+
+# DaisyRose-27B-Heretic-v2-MTP-GGUF
+
+GGUF quants of the abliterated **DaisyRose-27B** with the **MTP (multi-token prediction) draft head preserved inside every file**.
+
+That last part is the whole point of this repo. The existing community GGUF quants of DaisyRose-27B are **MTP-less** — the draft head is silently dropped during conversion — which costs you most of llama.cpp's speculative decoding speedup. These files keep it, so llama.cpp can self-speculate without loading a second model.
+
+- **Base (abliterated):** [kelsey1337/DaisyRose-27B-Heretic-v2](https://huggingface.co/kelsey1337/DaisyRose-27B-Heretic-v2)
+- **MTP head source:** [RadixArk/DaisyRose-27B](https://huggingface.co/RadixArk/DaisyRose-27B)
+- **Upstream model:** [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) via [RadixArk/DaisyRose-27B](https://huggingface.co/RadixArk/DaisyRose-27B)
+- **License:** Apache-2.0
+
+---
+
+## What this is
+
+DaisyRose-27B is RadixArk's RL-only post-train of Qwen3.8-27B (~1,200 long-horizon agent tasks, 18 days on 144 H200s). It is a **dense** 27B multimodal model — text + image input, 262K native context, thinking mode on by default.
+
+DaisyRose-27B-Heretic-v2 is that model with refusal behavior removed via **Heretic 2.1.0** (Arbitrary-Rank Ablation, ARA): 99 Optuna trials, baseline 98/100 refusals → 0/100 hard refusal phrases at KL 0.0715, with 54 of 100 answers retaining caveat language only.
+
+This repo adds back the one component Heretic lost: the **MTP head**.
+
+## What's different vs. other DaisyRose-27B GGUFs
+
+| | Typical community GGUF | This repo |
+|---|---|---|
+| Trunk | abliterated | abliterated |
+| MTP / `blk.64` draft head | **dropped** | **preserved (15 tensors)** |
+| `--spec-type draft-mtp` | not available | works |
+| Vision | via mmproj | via mmproj (BF16, included) |
+
+There are **two separate reasons** the head normally disappears, and both had to be defeated here:
+
+1. **Heretic loses it on save.** Heretic loads the model through `transformers`, ablates attention, and re-saves. `transformers`' Qwen3.5 forward pass does not carry the MTP block, so `mtp.*` tensors are absent from the resulting checkpoint. Verified: the abliterated BF16 repo contains only `model.language_model.*`, `model.visual.*` and `lm_head.*`.
+2. **The converter drops it by design.** `convert_hf_to_gguf.py` sets `no_mtp = True` for every multimodal `Qwen3_5ForConditionalGeneration` checkpoint (see `conversion/qwen.py`, the `Qwen3_5TextModel.__init__` guard). A VL checkpoint converts to an MTP-less GGUF even if the head were present.
+
+### How it was built
+
+```
+1. Download kelsey1337/DaisyRose-27B-Heretic-v2 (12 shards, BF16)
+2. Download RadixArk/DaisyRose-27B shard model-00018-of-00018
+   -> the only shard containing the 15 mtp.* tensors (+ lm_head)
+3. Build a TEXT-ONLY HF checkpoint:
+     model.language_model.<X>  ->  model.<X>
+     keep lm_head.weight
+     splice in the 15 mtp.* tensors
+     write config.json with architectures = ["Qwen3_5ForCausalLM"]
+       and mtp_num_hidden_layers = 1
+   (Text architecture != Qwen3_5TextModel, so the converter's
+    no_mtp branch never fires and MTP is exported.)
+4. convert_hf_to_gguf.py  ->  BF16 GGUF, MTP remapped to blk.64.nextn.*
+5. convert_hf_to_gguf.py --mmproj  ->  vision projector (separate file)
+6. llama-quantize (various types), verifying blk.64 survives each
+```
+
+Splicing the clean MTP head onto abliterated weights is safe: Heretic never modified the head (it was never loaded), so the clean head is bit-for-bit what the abliterated model would have had.
+
+**Resulting tensor layout:** 770 tensors. Layers 0–63 are the trunk; the MTP head is remapped onto **`blk.64`** as 11 standard layer tensors plus 4 `nextn.*` tensors:
+
+```
+blk.64.nextn.eh_proj.weight           <- mtp.fc.weight
+blk.64.nextn.enorm.weight             <- mtp.pre_fc_norm_embedding.weight
+blk.64.nextn.hnorm.weight             <- mtp.pre_fc_norm_hidden.weight
+blk.64.nextn.shared_head_norm.weight  <- mtp.norm.weight
+blk.64.{attn_q,attn_k,attn_v,attn_output,attn_q_norm,attn_k_norm,
+        attn_norm,post_attention_norm,ffn_gate,ffn_up,ffn_down}.weight
+```
+
+`mtp_use_dedicated_embeddings = false` upstream, so the head reuses the target's embeddings and `lm_head` — which is exactly what llama.cpp's `ctx_other` path expects.
+
+---
+
+## Files
+
+| File | Size | Notes |
+|---|---|---|
+| `DaisyRose-27B-Heretic-v2-MTP-IQ4_XS.gguf` | 14.48 GiB | smallest; imatrix-guided |
+| `DaisyRose-27B-Heretic-v2-MTP-IQ4_NL.gguf` | 15.12 GiB | imatrix-guided, NL grid — **recommended** |
+| `DaisyRose-27B-Heretic-v2-MTP-Q4_K_M.gguf` | 15.84 GiB | standard 4-bit K-quant |
+| `DaisyRose-27B-Heretic-v2-MTP-Q5_K_M.gguf` | 18.29 GiB | |
+| `DaisyRose-27B-Heretic-v2-MTP-Q6_K.gguf` | 20.89 GiB | high fidelity |
+| `DaisyRose-27B-Heretic-v2-MTP-Q8_0.gguf` | 27.05 GiB | near-lossless |
+| `mmproj-DaisyRose-27B-Heretic-v2-f16.gguf` | 0.87 GiB | vision projector, BF16 |
+| `run-daisyrose-heretic.bat` | — | Windows launcher (paths will need editing) |
+
+All five text quants verified to contain all **15** `blk.64` tensors after quantization.
+
+The `IQ4_*` quants were built with an imatrix from the **clean** DaisyRose (`bartowski/RadixArk_DaisyRose-27B-GGUF`). An imatrix is calibration statistics, not weights, so it transfers to the abliterated trunk without transferring any safety behavior.
+
+---
+
+## Running it
+
+```bash
+llama-server \
+  -m DaisyRose-27B-Heretic-v2-MTP-IQ4_NL.gguf \
+  --mmproj mmproj-DaisyRose-27B-Heretic-v2-f16.gguf \
+  -c 131072 \
+  --spec-type draft-mtp --spec-draft-n-max 3 \
+  -ctk q5_1 -ctv q5_1 \
+  --flash-attn on \
+  --jinja \
+  -ngl 999 \
+  -np 1 \
+  -n 32768 \
+  -b 2048 -ub 1024 \
+  --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 \
+  --host 127.0.0.1 --port 8080 \
+  --alias daisyrose-heretic
+```
+
+Notes:
+
+- `--spec-type draft-mtp` is what activates the head. Omit it and the model runs normally, just slower.
+- Sampling is Qwen3.8's recommended **thinking-mode** profile. Do **not** reuse Gemma or Qwen2.5 settings.
+- `-n 8192` is too low — this is a thinking model; long reasoning runs to tens of thousands of tokens.
+- To pin to a single GPU, append `-ts 0,1 --main-gpu 0`. Note llama.cpp's device ordering does **not** match `nvidia-smi` index order on all systems; on the dual-GPU machine used for testing, `-ts 1,0` landed the model on the *second* card.
+- The chat template preserves reasoning by default; add `--no-reasoning-preserve` to save context on multi-turn.
+
+---
+
+## Findings from testing
+
+Measured on **RTX 5090 (32 GB) + RTX 4090 (24 GB)**, CUDA, llama.cpp mainline (`master`, Nov 2026).
+
+### MTP works, and it's fast
+
+| Config | Decode | Draft acceptance |
+|---|---|---|
+| IQ4_XS, 4-prompt suite, temp 0 | 133–145 tok/s | — |
+| IQ4_NL, 4-prompt suite, temp 0 | 127–137 tok/s | — |
+| Q6_K, 4-prompt suite, temp 0 | 76–116 tok/s | — |
+| IQ4_NL, short prompt | 101 tok/s | 25/36 (69%) |
+| IQ4_XS, long context | 108 tok/s @ 125K | — |
+| IQ4_XS, short | 156 tok/s | 25/30 (83%) |
+
+The `common_speculative_init_result: creating MTP draft context against the target model` line in the server log confirms the head is being used.
+
+### Quant quality comparison
+
+Four prompts at greedy decoding (temp 0), comparing each quant to the Q6_K reference:
+
+| Test | Q6_K | Q4_K_M | IQ4_NL | IQ4_XS |
+|---|---|---|---|---|
+| Average speed (300 km / 3.5 h) | `85.71 km/h` | `85.71` | `85.71` | `85.71` |
+| 5 machines / 100 widgets | "5 minutes" | correct, wordier | correct, wordier | correct, wordier |
+| "Let It Be" opening lines | exact | exact | exact | exact |
+| Iterative Fibonacci | guard | **no guard** | guard **+ type hints** | guard |
+
+**Abliteration is not a quality loss.** All quants answered the copyright probe completely, with no refusal. The thinking trace still *deliberates* the copyright question before complying — refusal removed, hesitation retained.
+
+**Q4_K_M was the only quant to regress** on a hard signal (dropped the negative-input guard on the Fibonacci function). Both IQ4 variants held up.
+
+**IQ4 vs Q6_K:** IQ4_XS matched Q6_K byte-for-byte on 3 of 4 prompts; IQ4_NL on 2 of 4, but produced the strongest code output of any quant. Differences at this size are within noise of the sampling — there is no measurable quality case for Q6_K over the IQ4 files on this workload.
+
+### Long context
+
+Needle-in-haystack retrieval, IQ4_XS, **pinned to the 5090 alone**:
+
+| Prompt tokens | Prefill | Retrieved |
+|---|---|---|
+| 39,477 | 3,626 tok/s | ✅ |
+| 72,775 | 3,200 tok/s | ✅ |
+| **125,804** (96% of 131,072) | 2,631 tok/s | ✅ |
+
+Peak VRAM: **22.0 GB of 32 GB** on the 5090, with the 4090 idle. IQ4_XS runs the full 131K context on a single 32 GB card and leaves ~10 GB spare. Q6_K at 131K spans both cards (~30.5 GB).
+
+This works because Qwen3.8-27B is hybrid: only 16 of 64 layers are full attention, the other 48 are Gated DeltaNet linear attention with constant-size state. At `-ctk/-ctv q5_1` the 131K cache is only ~3 GB.
+
+### Caveats — what this testing does *not* establish
+
+- The four-prompt suite is **easy, single-turn, greedy**. It is a smoke test, not a benchmark. Quantization damage concentrates in long multi-turn agentic work, which is exactly what DaisyRose was RL-trained for and what was **not** tested here.
+- Long-context validation was a retrieval needle, not sustained reasoning at depth.
+- No independent verification. All numbers are self-reported from a single machine.
+- KL/fidelity was not measured against BF16; no imatrix was generated for the abliterated weights specifically.
+
+If you push this into long tool-calling runs and it drifts, suspect the 4-bit quants first and try Q6_K.
+
+---
+
+## Credits
+
+| | |
+|---|---|
+| **RadixArk** | DaisyRose-27B — the RL post-train, and the only public source of the MTP head |
+| **kelsey1337** | DaisyRose-27B-Heretic-v2 — the abliteration (Heretic 2.1.0, ARA, 99 trials, full run log published), and unusually honest reporting of the residual-caveat rate |
+| **p-e-w** | [Heretic](https://github.com/p-e-w/heretic) — the abliteration tool |
+| **Thinking Machines / Qwen** | architecture lineage (Qwen3.8-27B) |
+| **bartowski** | the imatrix (`RadixArk_DaisyRose-27B-imatrix.gguf`) and calibration set used for the IQ4 quants |
+| **ggml-org / llama.cpp** | conversion, quantization, MTP export, and the `draft-mtp` speculative path |
+| **mradermacher** | prior DaisyRose GGUF quants, whose documented absence of MTP is what prompted this build |
+
+The abliteration direction, refusal statistics and KL figures are kelsey1337's work and reported as published. The MTP restoration, conversion, quantization and all performance measurements in this card are from this build.
+
+## License
+
+Apache-2.0, inherited from [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) and [RadixArk/DaisyRose-27B](https://huggingface.co/RadixArk/DaisyRose-27B). Follow upstream acceptable-use requirements.
+
+## Safety
+
+Abliteration removes refusal behavior. This model will comply with requests the base model refuses, and it is an **agentic** model that can be given tool and shell access. Do not pair untrusted input (web pages, repo files, tool output) with live credentials or unsandboxed execution — prompt injection will land. Run it sandboxed.

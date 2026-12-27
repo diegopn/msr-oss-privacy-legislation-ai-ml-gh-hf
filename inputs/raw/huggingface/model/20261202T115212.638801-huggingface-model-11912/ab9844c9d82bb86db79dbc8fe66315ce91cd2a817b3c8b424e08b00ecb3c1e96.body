@@ -1,0 +1,83 @@
+---
+language: [uz]
+license: apache-2.0
+tags: [tokenizer, uzbek, bpe, cyrillic, latin]
+datasets: [Digitaluz/uzbek-language-corpus]
+---
+
+# uzbek-bpe-v2-128k
+
+A byte-level BPE tokenizer for Uzbek in **Latin, Cyrillic, the reformed Latin alphabet (ö ğ ş ç, in force from 22 April 2027) and mixed text**.
+Vocabulary: 128,000 learned tokens + 40 placeholder tokens. One of three sizes cut from the same training run:
+`uzbek-bpe-v2-32k` (small models), `uzbek-bpe-v2-64k` (~1B), `uzbek-bpe-v2-128k` (7B+).
+
+```python
+from transformers import AutoTokenizer
+tok = AutoTokenizer.from_pretrained("IslombekT/uzbek-bpe-v2-128k")
+print(tok.tokenize("Oʻzbekiston Respublikasi"))
+```
+
+## Results: tokens per word (lower is better)
+
+Every number comes from one script, on fixed eval sets that were frozen before training and excluded from it.
+(a) 474 FineWeb-2 web documents, raw spelling (the eval set of uzbek-bpe-16k); (e) 1,000 Latin docs, up to 100 per source;
+(c) set (a) converted to the reformed alphabet; (b) 803 Cyrillic docs; (d) 500 mixed-script docs.
+Cyr/Lat = tokens for set (b) divided by tokens for the same documents transliterated to Latin (1.00 = no Cyrillic penalty).
+
+| Tokenizer | Vocab | Web Latin (a) | Latin (e) | Reformed (c) | Cyrillic (b) | Mixed (d) | Cyr/Lat |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| v2-128k | 128,040 | 1.430 | 1.440 | 1.454 | 1.479 | 1.568 | 1.017 |
+| v1 uzbek-bpe-16k | 16,384 | 1.749 | 1.819 | 2.353 | 4.578 | 3.458 | 2.479 |
+| tahrirchi-bert (uz) | 30,528 | 1.878 | 1.907 | 2.296 | 3.952 | 3.161 | 2.060 |
+| XLM-RoBERTa | 250,002 | 2.218 | 2.313 | 2.268 | 3.304 | 2.840 | 1.432 |
+| GPT-4o o200k | 200,019 | 2.578 | 2.836 | 2.605 | 3.078 | 2.846 | 1.066 |
+| NeuronAI-Uzbek (uz) | 180,000 | 2.659 | 2.822 | 2.689 | 4.678 | 3.771 | 1.646 |
+| Gemma 3 | 262,145 | 2.817 | 3.068 | 2.775 | 3.351 | 3.063 | 1.076 |
+| Llama 3.2 | 128,256 | 3.110 | 3.537 | 3.016 | 4.333 | 3.760 | 1.204 |
+| mGPT | 100,000 | 3.159 | 3.442 | 3.072 | 4.410 | 3.752 | 1.258 |
+| Qwen3 | 151,669 | 3.199 | 3.518 | 3.103 | 4.509 | 3.838 | 1.259 |
+
+## Results: model quality
+
+Fewer tokens only matters if a model trained on them is better. Two identical small GPTs (8 layers, 25.3M parameters without embeddings) were trained on the same 1 GB of Uzbek text, one with uzbek-bpe-16k (v1) and one with uzbek-bpe-v2-32k, then evaluated the same way. These tests used the 32k size; the 64k and 128k sizes come from the same training run but were not trained in this test.
+
+**Bits per byte of raw text** (lower is better; it does not depend on how the text was split):
+
+| Eval set | v1-16k | v2-32k | Change |
+| --- | --- | --- | --- |
+| Web Latin (a) | 1.3005 | 1.2471 | -4.1% |
+| Latin (e) | 0.9560 | 0.9322 | -2.5% |
+| Reformed (c) | 1.2929 | 1.2645 | -2.2% |
+| Cyrillic (b) | 0.5609 | 0.5327 | -5.0% |
+| Mixed (d) | 0.8902 | 0.8577 | -3.6% |
+
+Training time on the same text: 116 min (v1) vs 87 min (v2), because v2 turns it into 38% fewer tokens.
+
+**Downstream tasks** (same two models):
+
+| Task | v1-16k | v2-32k |
+| --- | --- | --- |
+| [UzLiB](https://huggingface.co/datasets/tahrirchi/uzlib), all 1,861 questions, most probable option (random = 0.250) | 0.585 | 0.630 |
+| UzLiB, correct spelling (1,501 questions) | 0.640 | 0.692 |
+| [News topic classification](https://huggingface.co/datasets/murodbek/uz-text-classification), 15 classes, accuracy after fine-tuning on 40,000 articles, mean of 3 seeds (range) | 0.879 (0.877-0.880) | 0.868 (0.866-0.872) |
+
+UzLiB here is scored by likelihood (the model picks the option it finds most probable), not by generating an answer, so these numbers can't be compared with the UzLiB leaderboard. These are small models (42M parameters) trained on 1 GB; the comparison is the point, not the absolute scores.
+
+## How it was built
+
+- **Normalizer (inside tokenizer.json):** NFC; every oʻ/gʻ mark (‘ ’ ' ` ´) becomes ʻ U+02BB; a mark between other letters becomes the tutuq ʼ U+02BC. Cyrillic is never converted to Latin.
+- **Pre-tokenizer:** the GPT-4o split pattern (ʻ and ʼ are Unicode letters, so oʻzbek stays whole), then byte-level.
+- **Training data:** 192,024,300 words sampled from Digitaluz/uzbek-language-corpus:
+  45% current Latin, 30% Cyrillic, 20% current Latin converted to the reformed alphabet, 5% mixed; square-root weighting across sources.
+  Docs sharing any 24-word span with an eval doc were never sampled, and 106 sampled docs containing runs of Chinese/Japanese/Korean text (OCR leftovers) were left out of training.
+- **Special tokens:** `<|endoftext|>`; the 20 personal-data placeholders of the corpus (`[NAME]`, `[PHONE]`, ...) are single tokens, with and without a leading space.
+
+## Limitations
+
+- Reformed-alphabet training text is synthetic (converted by rule), because almost no real text exists yet. Foreign names written with sh/ch (e.g. Chrome) are converted too.
+- Numbers are split into groups of up to 3 digits; number-heavy text (news, lists) costs more tokens per word.
+
+## Data attribution
+
+Trained on the Uzbek Language Corpus by the Ministry of Digital Technologies of the Republic of Uzbekistan
+(Digitaluz/uzbek-language-corpus), licensed under ODC-By v1.0.

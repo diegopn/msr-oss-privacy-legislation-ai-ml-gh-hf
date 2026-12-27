@@ -1,0 +1,156 @@
+---
+license: apache-2.0
+library_name: alkove
+pipeline_tag: voice-activity-detection
+tags:
+  - voice-activity-detection
+  - vad
+  - turn-detection
+  - end-of-turn
+  - real-time
+  - webassembly
+  - int8
+  - alkove
+model-index:
+  - name: alkove-cue-1-preview
+    results:
+      - task:
+          type: voice-activity-detection
+          name: Voice activity detection
+        dataset:
+          type: alkove_vad_streams
+          name: 24 one-minute streams behind alkove-focus (Common Voice, LibriTTS-R, MUSAN)
+        metrics:
+          - type: missed_speech
+            name: Missed speech (%)
+            value: 2.93
+          - type: false_starts
+            name: False starts in 24 minutes
+            value: 4
+      - task:
+          type: turn-detection
+          name: End of turn detection
+        dataset:
+          type: livekit/eot-bench-data
+          name: LiveKit eot-bench, validation, 7 languages
+        metrics:
+          - type: false_cutoff_300ms
+            name: Pauses wrongly ended at 300 ms of latency (%)
+            value: 35.4
+          - type: latency_at_10pct
+            name: Latency at 10 % of pauses wrongly ended (ms)
+            value: 661
+---
+
+# alkove-cue-1-preview
+
+Replaced by **[alkove-cue-1](https://huggingface.co/alkove-ai/alkove-cue-1)** from Alkove 0.6. This version stays here for Alkove 0.5 and earlier, which download it at a fixed revision.
+
+Voice activity detection: the probability that someone is speaking, every 30 ms, from 16 kHz audio. A second head on the same layers hears the end of a turn: the probability that the user has finished, and that they stopped on a hesitation. Small and real-time, made to run behind [alkove-focus-1](https://huggingface.co/alkove-ai/alkove-focus-1).
+
+Part of **[Alkove](https://alkove.ai)**, an on-device voice SDK: isolation, wake word, voiceprint, voice activity and pronunciation, all in the browser or on the phone, nothing sent to a server. This is a preview: the weights and the interface may still change before version 1.
+
+## Files
+
+| File | |
+|---|---|
+| `alkove-cue-1-preview.alk` | the model, int8 weights, for the Alkove engine, 1.2 MB |
+| `alkove-cue-1-preview.json` | manifest: sha256, sizes, inputs and outputs |
+| `LICENSE` | Apache-2.0 |
+| `NOTICE` | copyright |
+
+## Inputs and outputs
+
+One call per 480 samples (30 ms).
+
+| Name | Type | |
+|---|---|---|
+| `audio` (in) | float32 `[1, 480]` | 16 kHz mono, -1..1 |
+| `speech` (out) | float32 `[1, 1]` | probability that someone is speaking, 1 step (30 ms) late |
+| `turn` (out) | float32 `[1, 1]` | probability that the turn ends here, 1 step late; read it in pauses |
+| `hesitation` (out) | float32 `[1, 1]` | probability that it ends on a hesitation, 1 step late |
+
+Suggested decision: speech starts when `speech` reaches 0.5, and ends once it has stayed under 0.1 for 600 ms. The turn ends on the first read of `turn` over 0.6, every 0.1 s of a pause, once the pause reaches 0.3 s, or after 1.5 s of pause anyway.
+
+The engine keeps the state from one call to the next (5976 floats, zeros at the start). The end of turn head's state is its last 128 floats: set them back to zero at each turn's end.
+
+```rust
+// alkove-engine = { git = "https://github.com/alkove-ai/alkove" }
+use std::sync::Arc;
+use alkove_engine::{Model, Session};
+
+let cue = Arc::new(Model::load(&std::fs::read("alkove-cue-1-preview.alk")?)?);
+let mut s = Session::new(cue)?;
+for chunk in audio.chunks_exact(480) {
+    s.input_mut("audio").unwrap().copy_from_slice(chunk);
+    s.run();
+    let speech = s.output("speech").unwrap()[0];
+}
+```
+
+Runs on the [Alkove engine](https://github.com/alkove-ai/alkove/tree/main/crates/engine) (Rust, Apache-2.0), natively or in WebAssembly, on one thread; the [Alkove SDK](https://www.npmjs.com/package/alkove) runs it for you in the browser, the [`alkove` Python package](https://pypi.org/project/alkove/) natively, the [Android SDK](https://github.com/alkove-ai/alkove/tree/main/android) and the [Swift package](https://github.com/alkove-ai/alkove/tree/main/ios) on the phone. The [`.alk` format](https://github.com/alkove-ai/alkove/blob/main/crates/engine/FORMAT.md) is documented. [alkove-spot-1-preview](https://huggingface.co/alkove-ai/alkove-spot-1-preview) gives the same `speech` output, so you do not need Cue if you already run Spot.
+
+In a voice agent, [`livekit-plugins-alkove`](https://pypi.org/project/livekit-plugins-alkove/) gives it to LiveKit Agents as the VAD and the turn detector, [`pipecat-alkove`](https://pypi.org/project/pipecat-alkove/) to Pipecat as the VAD analyzer and the turn analyzer, and [`wyoming-alkove`](https://pypi.org/project/wyoming-alkove/) to Home Assistant's Assist in front of its speech-to-text.
+
+## Performance
+
+| | |
+|---|---|
+| Size | 1.2 MB |
+| CPU, native, 1 thread, Galaxy Z Fold8 (Android 17) | 1.9 ms per second of audio |
+| CPU, native, 1 thread, Apple M1 Max (macOS) | 3.0 ms per second of audio |
+
+## Benchmarks
+
+24 test streams of one minute, run behind alkove-focus. In each one, a voice between -45 and -25 dBFS speaks over noise or music, and another voice speaks alone in 40 % of the gaps. Cue uses the decision above. Silero VAD v6 (MIT) uses 0.65 / 0.5, measured by me on the same streams.
+
+| | Cue | Silero VAD v6 |
+|---|---|---|
+| Missed speech | 2.93 % | 2.96 % |
+| False starts (24 min) | 4 | 4 |
+| Open during the speaker's silences | 6.4 % | 5.9 % |
+| Speech onset | 10 ms after Silero | |
+
+Alone behind alkove-focus: no false start on noise for either; 0.1 false start per minute on music (Silero 0.4); open 50 % of the time on TV voices (Silero 81 %).
+
+Speech from Common Voice French dev (CC0) and LibriTTS-R dev-clean (CC BY 4.0); noise and music from MUSAN (CC BY 4.0).
+
+### End of turn
+
+[LiveKit's eot-bench](https://huggingface.co/datasets/livekit/eot-bench-data) (CC BY 4.0): real user turns to voice agents in English, French, Spanish, Italian, Portuguese, German and Dutch, scored by its own harness; every pause read every 0.1 s, the first read over the threshold ending it. Mean of the 7 languages, measured by me.
+
+| | Pauses wrongly ended at 300 ms | at 600 ms | Latency at 10 % wrongly ended |
+|---|---|---|---|
+| Cue | 35.4 % | 12.4 % | 661 ms |
+| Smart Turn v3.2 (BSD-2-Clause), read every 0.1 s | 35.3 % | 13.2 % | 687 ms |
+| LiveKit turn detector v1-mini | 29.2 % | 12.0 % | 661 ms |
+| LiveKit turn detector v1 (LiveKit Cloud) | 14.2 % | 6.0 % | 400 ms |
+| Silence alone | 55.6 % | 20.2 % | 871 ms |
+
+The same turns through the SDK's chain, Focus then Cue, with the decision above; a turn is cut off when the user still had words to say:
+
+| | Turns cut off | Median latency | 90th percentile |
+|---|---|---|---|
+| Cue, decision above | 26.1 % | 587 ms | 1392 ms |
+| Silence alone, 0.7 s | 25.8 % | 833 ms | 1047 ms |
+| Cue, threshold 0.4 | 42.6 % | 305 ms | 1141 ms |
+| Smart Turn v3.2 as Pipecat runs it (0.5, else 3 s) | 43.0 % | 341 ms | 2843 ms |
+
+## Intended use
+
+Knowing when someone starts and stops talking, in real time and on the device: opening and closing the turn of a voice agent, gating speech-to-text, saving bandwidth or battery when nobody speaks. Made to run behind alkove-focus, so the voices and noise Focus removed do not open it.
+
+Out of scope:
+
+- telling who is speaking (it reacts to any voice; use alkove-focus with a print first);
+- the end of a turn from the meaning of the words: the end of turn head hears the voice;
+- detecting sounds other than speech.
+
+## Limitations
+
+- 16 kHz only.
+- It reacts to any voice: behind alkove-focus with a print, the other voices are already gone.
+
+## License
+
+Copyright 2026 Eddy Bordi, under the Apache License 2.0, for the weights and this card.

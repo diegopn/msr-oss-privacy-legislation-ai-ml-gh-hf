@@ -1,0 +1,350 @@
+---
+base_model: Qwen/Qwen3-VL-8B-Instruct
+pipeline_tag: image-text-to-text
+license: apache-2.0
+language:
+  - en
+  - sux
+tags:
+  - cuneiform
+  - sumerian
+  - assyriology
+  - ocr
+  - translation
+  - qwen3_vl
+  - lora
+  - unsloth
+  - gguf
+  - vision-language
+datasets:
+  - TRACCERR/Sumtables-Cuneiform-Full-Fable5-Remaster
+---
+
+![Ancient writing. Modern AI. Helping researchers read what time has hidden.](assets/ancient-writing-modern-ai.png)
+
+# Qwen3-VL-8B Cuneiform v4 — Reading and Translating Ancient Sumerian with AI
+
+**TRACCERR Research Project | November 2026 | v4**
+
+### Unlocking thousands of years of human history through artificial intelligence
+
+For more than 5,000 years, clay tablets have preserved the writings of ancient civilizations. They document everything from everyday business transactions and agricultural records to laws, religious practices, and historical events.
+
+Yet many of these records remain difficult to interpret, and large collections have never received comprehensive scholarly translations.
+
+**Qwen3-VL-8B Cuneiform v4** is an experimental artificial intelligence model developed by TRACCERR to help researchers read, interpret, and translate ancient Sumerian cuneiform. It examines photographs of real clay tablets, recognizes cuneiform writing, and produces a readable transcription or a preliminary English translation.
+
+This is **v4**, the improved release of our v3 model. It continues from [v3](https://huggingface.co/TRACCERR/Qwen3-VL-8B-Instruct-Cuneiform-v3) with additional vision training and a new dataset of over 4,000 translated literary sets (not yet public). Everything in this card compares v4 with v3 directly, so you can see exactly what improved and what did not.
+
+> **What is new in this release**
+>
+> - **Literary translation** is a new capability. A new dataset of translated Sumerian literary compositions was added to training. It is **not yet part of** the public dataset [TRACCERR/Sumtables-Cuneiform-Full-Fable5-Remaster](https://huggingface.co/datasets/TRACCERR/Sumtables-Cuneiform-Full-Fable5-Remaster). The previous release was never trained on literary text. On held-out literary compositions, translation similarity rose from about 24% to about 34%.
+> - **Better reading** of close-up photographs, line drawings and combined photo and drawing images.
+> - **Better direct photo-to-English translation.** Period identification moved from 78.3% to 81.7% (2 more items of 60), which is within the margin of error; see [Recognizing historical periods](#recognizing-historical-periods).
+> - **No measured regressions:** no task fell below the previous release by more than the test's margin of error. One task, whole-tablet reading, did not improve.
+>
+> **To read images with the GGUF files you need TWO files together:** the main model file (for example `Qwen3-VL-8B-Instruct-Cuneiform-v4-Q4_K_M.gguf`) **and** the vision projector `mmproj-Qwen3-VL-8B-Instruct-Cuneiform-v4-BF16.gguf`. Without the vision projector the model cannot see images. Details are in [Getting started](#getting-started).
+
+## What can this AI do?
+
+- **Read photographs of clay tablets:** Examine visible cuneiform markings and attempt to identify the written signs.
+- **Understand archaeological drawings:** Interpret line-art illustrations traditionally used by researchers to document tablets.
+- **Convert cuneiform into readable text:** Transform ancient written signs into scholarly Latin-letter transliterations.
+- **Reconstruct cuneiform signs:** Convert supplied Sumerian transliterations back into their corresponding cuneiform characters.
+- **Translate Sumerian into English:** Produce preliminary English translations from transliterated Sumerian, now including **literary compositions** as well as administrative records.
+- **Attempt direct image translation:** Interpret tablet photographs and produce English text without requiring a separate manual transcription.
+- **Identify historical context:** Recognize certain historical periods and document categories.
+- **Recognize unreadable material:** Identify when an image cannot be reliably interpreted rather than always attempting an answer.
+
+These capabilities are intended to help archaeologists, historians, linguists, students, and independent researchers explore ancient records.
+
+**Important:** This is a research prototype, not a replacement for trained Assyriologists. Its readings and translations must be independently verified before being treated as historical evidence.
+
+## How well does it perform?
+
+The main evaluation uses test examples drawn from tablets excluded from all training material. The identical examples were scored for every model in the table. The photo-translation and literary tests below use their own held-out sets.
+
+How to read the numbers:
+
+- **Sign matching (sign-F1)** is how closely the signs the model produces match the correct signs, in percent. 100% would be a perfect reading, and it does not check sign order.
+- **Translation similarity (chrF)** is how close the model's English is to a human translation, in percent. It is an automated measure and **not** the percentage of translations that are correct. Partial translations typically score about 25–40%, good machine translation about 50–60%.
+- **Change** shows the difference in percentage points against the previous release. ▲ is an improvement, ▼ a decline and = no change. Small changes (about 2 points or less) are within the test's margin of error, so they should not be read as real; the confidence ranges in the detailed tables show how much each figure can vary.
+
+### Full side-by-side summary
+
+| Capability | Original Qwen3-VL-8B | v3 (previous release) | **v4 (this release)** | Change vs previous |
+|---|---:|---:|---:|---:|
+| Close-up photograph reading | 0.0% | 46.1% | **52.1%** | ▲ +6.0 |
+| Whole-tablet reading | 0.0% | 49.1% | **48.2%** | ▼ -1.0 |
+| Line drawing reading | 0.0% | 57.1% | **61.2%** | ▲ +4.1 |
+| Combined photo and drawing | 0.0% | 30.5% | **33.9%** | ▲ +3.4 |
+| Signs to transliteration | 7.1% | 73.3% | **74.2%** | ▲ +0.9 |
+| Transliteration to signs | 2.3% | 86.2% | **86.4%** | ▲ +0.3 |
+| English translation similarity (administrative texts) | 16.8% | 50.6% | **53.0%** | ▲ +2.5 |
+| Historical period identification | 3.3% | 78.3% | **81.7%** | ▲ +3.3 |
+| Photo translation (T12 test set) | not measured | 29.6% | **35.5%** | ▲ +5.9 |
+| **Literary translation (new, test set)** | not measured | 24.1% (not trained on literary text) | **34.1%** | ▲ +10.0 |
+| Refusal of unreadable images: precision / recall | 27.3% / 93.8% | 100.0% / 93.8% | **100.0% / 93.8%** | = 0.0 / 0.0 |
+
+*Original-model figures are re-measured from the saved test files. The earlier v3 model card listed 10.8% (translation) and 3.0% (period) for the original model and 78.0% period for v3; the re-measured values are 16.8%, 3.3% and 78.3%. Period identification and refusal rows are classification accuracy and recall.*
+
+### Reading ancient tablets
+
+Close-up photographs (46.1% → **52.1%**), line drawings (57.1% → **61.2%**) and combined photo and drawing inputs (30.5% → **33.9%**) all improved. The sign-to-transliteration and transliteration-to-sign tasks were already strong and are essentially unchanged. **Whole-tablet reading did not improve** (49.1% → 48.2%, within the margin of error).
+
+For photographic material, identifying roughly half of the expected signs is meaningful progress, but still leaves substantial errors that require expert correction.
+
+### Translating ancient Sumerian
+
+**Administrative records:** translation similarity is 53.0% for this release, against 50.6% for the previous release and 16.8% for the original Qwen3-VL-8B.
+
+**Literary compositions (new):** the previous release was trained only on administrative texts. This release was also trained on translated literary compositions, and the gain is large and statistically clear on every literary test set (the confidence ranges do not overlap):
+
+| Literary evaluation set | v3 (previous release; **never trained on literary text**) [95% CI] | **v4 (this release; trained on the new literary dataset)** [95% CI] | Change |
+|---|---:|---:|---:|
+| Test | 24.1% [22.9–25.4] | **34.1% [32.2–36.3]** | ▲ +10.0 |
+| Validation | 23.8% [22.4–25.2] | **32.3% [30.7–33.9]** | ▲ +8.5 |
+| Held-out compositions | 18.4% [18.3–22.3] | **24.4% [24.3–26.7]** | ▲ +6.0 |
+
+*The v3 column shows how v3 handles literary text it was never trained on (it saw administrative records only); it is a baseline, not a claim that v3 learned literary translation. The v4 gain comes from the new literary dataset.*
+
+*Literary similarity scores are lower than administrative scores because literary Sumerian is harder to translate and has many valid renderings.*
+
+**Direct photo translation (T12):** on a held-out set of tablet photographs, translation similarity rose from 29.6% [24.5–35.3] to **35.5% [29.5–41.9]**, and sign-F1 from 28.2% [24.2–32.2] to **36.0% [31.0–41.1]**.
+
+### Recognizing when a tablet cannot be read
+
+| | Original Qwen3-VL-8B | Previous 4B fine-tune | v3 (previous release) | **v4 (this release)** |
+|---|---:|---:|---:|---:|
+| Refusal precision | 27.3% | 100.0% | 100.0% | **100.0%** |
+| Refusal recall | 93.8% | 31.2% | 93.8% | **93.8%** |
+| Refusal F1 | 42.3% | 47.6% | 96.8% | **96.8%** |
+
+The refusal behavior is unchanged from the previous release: the model declined nearly all unreadable images and never refused a readable one. These results are promising, but they do not mean the model always recognizes an incorrect interpretation. It can still produce convincing-looking readings that are wrong.
+
+### Recognizing historical periods
+
+Period identification on the 60-item test sample went from 78.3% (47 of 60, v3) to **81.7%** (49 of 60, v4), a gain of 3.3 percentage points, which is 2 more correct items. The 95% intervals overlap, so this is not a statistically established improvement.
+
+How to read these numbers correctly: most test tablets are Ur III. On this 60-item sample, always answering "Ur III" scores **78.3%**, so v3 equals that trivial baseline and v4 is only slightly above it. On the full test split, Ur III is **86.5%** of tablets, so a trivial guess would score higher there than either model's sample accuracy; accuracy alone is therefore a weak measure here. Averaged per period, which does not reward the majority guess, v4 scores better than v3: macro-F1 **28.2% vs 18.1%**, balanced accuracy **30.0% vs 20.0%** (5 periods present in the sample). That points to v4 recognizing some non-Ur III periods that v3 did not, but the sample is small and these periods have only a handful of items each. Genre accuracy is 96.7%, but the test material is dominated by one document category, which limits what can be concluded about distinguishing genres.
+
+## Why this model matters
+
+Ancient writing presents challenges that ordinary image-recognition systems are not designed to solve.
+
+Cuneiform characters were pressed into wet clay thousands of years ago. Over time, physical damage, erosion, imperfect preservation, and variations in handwriting made many tablets increasingly difficult to interpret.
+
+A single sign can have different meanings depending on its context, and accurately translating a tablet requires more than visually recognizing its symbols.
+
+This project explores whether modern vision-language AI can learn the relationship between photographs of ancient clay tablets, archaeological drawings of their markings, the written cuneiform signs, scholarly transliterations, and English translations and historical context. By connecting these forms of information, researchers may eventually develop tools that make large historical collections easier to examine and study.
+
+## Getting started
+
+### Files in this repository
+
+| Files | What they are |
+|---|---|
+| `safetensors/` folder (`model-0000X-of-00004.safetensors`, `config.json`, tokenizer and processor files) | The full **merged model** in bf16 safetensors (the LoRA adapter merged into Qwen3-VL-8B-Instruct). Load it with a vision-capable Transformers loader. |
+| `adapter/` | The v4 LoRA adapter on its own (for use with the 4-bit base) |
+| GGUF files (below) | Quantized versions for LM Studio and llama.cpp |
+
+### Recommended: GGUF models for local AI applications
+
+| Version | File | Size | Recommendation |
+|---|---|---:|---|
+| Q3_K_M | `Qwen3-VL-8B-Instruct-Cuneiform-v4-Q3_K_M.gguf` | 4.1 GB | Smallest download; greatest potential loss in quality |
+| **Q4_K_M** | `Qwen3-VL-8B-Instruct-Cuneiform-v4-Q4_K_M.gguf` | **5.0 GB** | **Recommended starting point** |
+| Q5_K_M | `Qwen3-VL-8B-Instruct-Cuneiform-v4-Q5_K_M.gguf` | 5.9 GB | Higher precision |
+| Q6_K | `Qwen3-VL-8B-Instruct-Cuneiform-v4-Q6_K.gguf` | 6.7 GB | Higher precision with a larger file |
+| Q8_0 | `Qwen3-VL-8B-Instruct-Cuneiform-v4-Q8_0.gguf` | 8.7 GB | Closest available quantized version to the original model |
+| **Vision projector (BF16)** | `mmproj-Qwen3-VL-8B-Instruct-Cuneiform-v4-BF16.gguf` | 1.2 GB | **Required to interpret images — download it together with any model file above** |
+| Importance matrix | `imatrix-Qwen3-VL-8B-Instruct-Cuneiform-v4.dat` | 11 MB | Calibration data used for the quantizations (not needed to run the model) |
+
+**Important for image recognition:** You need both the main GGUF model and the matching vision projector `mmproj-Qwen3-VL-8B-Instruct-Cuneiform-v4-BF16.gguf`. The model file performs language processing, while the vision projector enables the model to interpret visual information. GGUF vision models are distributed as these two files, and the main model file on its own can only handle text.
+
+- **LM Studio:** keep both files in the same folder so the vision projector is picked up with the model.
+- **llama.cpp:** pass the projector with `--mmproj`, for example `llama-server -m Qwen3-VL-8B-Instruct-Cuneiform-v4-Q4_K_M.gguf --mmproj mmproj-Qwen3-VL-8B-Instruct-Cuneiform-v4-BF16.gguf`
+
+All five GGUF files were checked with a live vision probe (the served model, with its vision projector, correctly identified a test image). They were not re-scored on the accuracy tests, so results may differ slightly between quantization versions. The quantizations were produced using an importance matrix derived from project training conversations; the matrix file is included.
+
+For tested inference settings, use a repetition penalty of approximately `1.15`.
+
+## About the research dataset
+
+The model was developed using the TRACCERR Sumtablets Full research dataset plus a new literary dataset.
+
+**Dataset:** [TRACCERR/Sumtables-Cuneiform-Full-Fable5-Remaster](https://huggingface.co/datasets/TRACCERR/Sumtables-Cuneiform-Full-Fable5-Remaster)
+
+The dataset connects visual evidence and scholarly records to support AI research into ancient writing. It contains more than **450,000 organized records**, divided into separate training, validation, and testing collections, and includes tablet photographs, archaeological line drawings, cuneiform signs, scholarly Sumerian transliterations, English translations, and historical and document metadata.
+
+### New in this release: translated literary compositions
+
+A new dataset of translated Sumerian **literary compositions** was added for this release. **It is not part of the published Sumtablets Full dataset** (it is currently being withheld because of misuse of site mirroring, and confirm licensing usage) and the previous release never saw it. Its aim is to teach the model to translate hymns, myths and other literature, which differ greatly from the administrative records that make up most of the main dataset.
+
+- **Size used in training:** 3,525 literary passages, each presented in two different prompt styles (7,050 training rows, about 13% of the training mix). Literary prompts were written differently from the administrative translation prompts on purpose, so the model can tell the two kinds of text apart.
+- **Evaluation is held out:** the literary test, validation and held-out sets use compositions that were kept out of training. An audit found zero training rows from any held-out tablet or composition, and no literary reference translation appears in the training targets.
+
+### How this release was trained
+
+The model went through five development stages. The first four are the previous release, and the fifth is new.
+
+| Stage | Learning objective |
+|---|---|
+| A1 | Recognize cuneiform writing in photographs and drawings |
+| A2 | Improve reading using additional tablets not introduced in A1 |
+| B1 | Introduce translation, historical context, and recognition of unreadable images |
+| B2 | Refine those combined abilities while retaining previously learned reading skills (the previous release) |
+| **D (this release)** | **A balanced pass over all tasks at once: new tablets, the new literary dataset, and reinforcement of the scarcest skills using re-processed images** |
+
+Stage D used 55,343 training rows covering 33,832 distinct tablets: translation (22.6%, of which 7,050 rows are literary), whole-tablet reading (15.5%), line drawings (14.5%), combined photo and drawing (13.8%), close-up photographs (12.8%), photo translation (6.7%), signs to transliteration (4.5%), period and genre (4.0%), unreadable-image refusal (3.4%) and transliteration to signs (2.3%). Where a skill had few unused examples left, existing images were re-used with light, label-preserving changes (brightness, contrast, sharpness and resolution only, with no cropping, flipping or rotation). No training example was used more than three times, and no example appears twice verbatim. Training stopped on its own schedule after one pass over this data.
+
+## Research results in greater detail
+
+The full technical report, with confidence intervals, character error rates and the complete training and data description, is in [`TECHNICAL_REPORT.md`](TECHNICAL_REPORT.md) in this repository. The raw result files (JSON and Markdown) for every table in this card are in the [`evaluation/`](evaluation) folder.
+
+### Complete side-by-side results (95% confidence ranges in brackets)
+
+| Task | Measure | Original Qwen3-VL-8B | v3 (previous release) [95% CI] | **v4 (this release)** [95% CI] | Change |
+|---|---|---:|---:|---:|---:|
+| T1 close-up photo reading | Sign-F1 (higher is better) | 0.0% | 46.1% [38.7–53.4] | **52.1% [44.6–59.3]** | ▲ +6.0 |
+| T1 close-up photo reading | Character error rate (lower is better) | 99.6% | 47.1% [40.1–54.1] | **42.3% [34.9–50.0]** | ▲ -4.8 |
+| T2 whole-tablet reading | Sign-F1 (higher is better) | 0.0% | 49.1% [43.1–55.2] | **48.2% [42.5–54.0]** | ▼ -1.0 |
+| T2 whole-tablet reading | Character error rate (lower is better) | 100.0% | 49.7% [42.9–56.8] | **49.2% [42.9–55.4]** | ▲ -0.5 |
+| T3 line-drawing reading | Sign-F1 (higher is better) | 0.0% | 57.1% [51.2–62.9] | **61.2% [55.5–66.7]** | ▲ +4.1 |
+| T3 line-drawing reading | Character error rate (lower is better) | 100.0% | 39.1% [33.1–45.0] | **35.3% [29.6–41.1]** | ▲ -3.8 |
+| T4 photo + drawing | Sign-F1 (higher is better) | 0.0% | 30.5% [25.8–35.3] | **33.9% [29.5–38.3]** | ▲ +3.4 |
+| T4 photo + drawing | Character error rate (lower is better) | 99.8% | 68.7% [63.8–73.7] | **67.4% [62.3–72.9]** | ▲ -1.3 |
+| T4 photo + drawing | Refusal accuracy | 0.0% | 0.0% [0.0–0.0] | **0.0% [0.0–0.0]** | = +0.0 |
+| T6 signs → transliteration | Sign-F1 (higher is better) | 7.1% | 73.3% [67.6–78.7] | **74.2% [68.9–79.2]** | ▲ +0.9 |
+| T7 transliteration → signs | Sign-F1 (higher is better) | 2.3% | 86.2% [83.1–89.1] | **86.4% [83.0–89.5]** | ▲ +0.3 |
+| T8 translation (administrative) | chrF translation similarity | 16.8% | 50.6% [43.0–58.2] | **53.0% [45.7–60.3]** | ▲ +2.5 |
+| T10 refusal of unreadable images | Sign-F1 (higher is better) | 0.0% | 26.0% [20.4–32.1] | **26.7% [21.2–32.6]** | ▲ +0.6 |
+| T10 refusal of unreadable images | Character error rate (lower is better) | 100.0% | 73.0% [66.5–79.1] | **70.2% [64.4–75.6]** | ▲ -2.8 |
+| T10 refusal of unreadable images | Refusal accuracy | 26.8% | 93.8% [81.2–100.0] | **93.8% [81.2–100.0]** | = +0.0 |
+| T11 period / genre | Period accuracy | 3.3% | 78.3% [66.7–88.3] | **81.7% [71.7–90.0]** | ▲ +3.3 |
+| T11 period / genre | Genre accuracy | 96.7% | 95.0% [88.3–100.0] | **96.7% [91.7–100.0]** | ▲ +1.7 |
+| T12 photo translation | Sign-F1 (higher is better) | not measured | 28.2% [24.2–32.2] | **36.0% [31.0–41.1]** | ▲ +7.8 |
+| T12 photo translation | chrF translation similarity | not measured | 29.6% [24.5–35.3] | **35.5% [29.5–41.9]** | ▲ +5.9 |
+| **Literary translation (new), test set** | chrF translation similarity | not measured (never trained on literary text) | 24.1% [22.9–25.4] (never trained on literary text) | **34.1% [32.2–36.3]** (trained on the new literary dataset) | ▲ +10.0 |
+| **Literary translation (new), validation set** | chrF translation similarity | not measured (never trained on literary text) | 23.8% [22.4–25.2] (never trained on literary text) | **32.3% [30.7–33.9]** (trained on the new literary dataset) | ▲ +8.5 |
+| **Literary translation (new), held-out compositions** | chrF translation similarity | not measured (never trained on literary text) | 18.4% [18.3–22.3] (never trained on literary text) | **24.4% [24.3–26.7]** (trained on the new literary dataset) | ▲ +6.0 |
+
+*The literary rows are new in v4: neither the original model nor v3 was trained on literary text, so the change shown is v4's total gain from the new literary dataset.*
+
+*Sign-F1 and chrF are in percent, higher is better. The character error rate (CER) is the share of characters that are wrong, so lower is better. Ranges are bootstrap resamples by tablet. Where the previous and new ranges overlap, the difference may be due to chance.*
+
+The unmodified model's near-zero results on image-reading tasks indicate that general-purpose visual understanding alone did not translate into successful cuneiform recognition under this evaluation.
+
+## Current limitations
+
+**Whole-tablet reading did not improve.** It is level with the previous release. Photographic interpretation remains difficult: surface damage, lighting, shadows, and visually similar markings can cause incorrect sign identification.
+
+**Most photo and drawing gains are modest.** The reading improvements are consistent in direction, but each individual confidence range overlaps the previous release's, so treat them as likely rather than proven. The literary translation gain is the clearest measured improvement.
+
+**Invented readings:** The model may generate plausible but inaccurate cuneiform signs or translations. Fluent language does not guarantee correctness.
+
+**Literary translation is still early.** Scores of about 24–34% show a real improvement but a partial translation quality. Literary Sumerian has many valid translations, and the automated score undervalues good paraphrases. The training literary set is small (3,525 passages).
+
+**Coverage:** The training material is still concentrated in administrative records, particularly those associated with the Ur III period. Royal inscriptions, lexical texts and less common writing traditions remain insufficiently evaluated.
+
+**Translation uncertainty:** English translations are preliminary interpretations. The model does not consistently preserve every linguistic or historical nuance.
+
+**Reading order:** Sign-matching benchmarks do not measure whether all signs appear in the correct sequence or preserve the original tablet's line structure.
+
+**GGUF accuracy:** Quantized versions passed image-processing checks, but their full reading and translation accuracy was not re-scored on the test set. The accuracy tables apply to the model before quantization.
+
+The model should be treated as an assistant for historical research rather than an authoritative translator.
+
+## Technical information for developers
+
+**Base architecture:** Qwen3-VL-8B-Instruct
+
+**Training framework:** Unsloth, PEFT, QLoRA
+
+**Adaptation method:** LoRA applied to both the visual processing components and the language model
+
+**LoRA configuration:**
+- Rank: 16
+- Alpha: 32
+- Approximately 51.3 million trainable parameters
+- Original 4-bit NF4 base model during training
+- BF16 computation
+- Maximum training sequence: 8,192 tokens
+
+**Stage D optimization:**
+- AdamW optimizer, betas (0.9, 0.95)
+- Language learning rate: 4e-5 (warm-up over the first 3%, then cosine decay to 5% of that value)
+- Vision learning rate: 1e-5
+- Weight decay: 0.01
+- Effective batch size 8, 6,918 optimizer steps (one pass over the 55,343 rows)
+- Gradient clipping: 1.0
+- Evaluation loss was monitored every 500 steps. It fell at every evaluation (0.645 to 0.554), and training showed no overfitting signal.
+
+**Context:** The configured context length is 262,144 tokens, unchanged from the base model (verified in the merged configuration, together with the position-encoding settings). In live needle-in-a-haystack checks, the model retrieved a hidden code word placed in the middle of a long prompt: at about 15,000 tokens on the merged weights, and at about 67,600 tokens on the Q4_K_M GGUF file served with llama.cpp. **Full-length 262,144-token operation was not validated in this release.**
+
+**Reproducibility:** Evaluation samples were selected deterministically, with uncertainty intervals estimated by resampling at the tablet level. Evaluation seeds, data hashes, configuration settings, and development metrics were recorded.
+
+### Loading the merged model
+
+```python
+from transformers import AutoModelForImageTextToText, AutoProcessor
+
+repo = "TRACCERR/Qwen3-VL-8B-Instruct-Cuneiform-v4"
+model = AutoModelForImageTextToText.from_pretrained(repo, subfolder="safetensors", torch_dtype="bfloat16", device_map="auto")
+processor = AutoProcessor.from_pretrained(repo, subfolder="safetensors")
+```
+
+A vision-capable loader is required. Generate with a repetition penalty of about 1.15.
+
+### Using the LoRA adapter
+
+The `adapter/` folder holds the Stage D LoRA adapter. For the evaluation configuration, load it on Unsloth's 4-bit base:
+
+```python
+from unsloth import FastVisionModel
+
+model, tokenizer = FastVisionModel.from_pretrained(
+    "TRACCERR/Qwen3-VL-8B-Instruct-Cuneiform-v4", subfolder="adapter", load_in_4bit=True, max_seq_length=8192,
+)
+FastVisionModel.for_inference(model)
+```
+
+The reported benchmark results apply to the adapter on its 4-bit base. Loading the adapter on a different-precision base, or using the merged model, may change behavior slightly.
+
+### GGUF conversion
+
+The LoRA adapter was merged into the full-precision Qwen3-VL-8B-Instruct base model and exported to GGUF (F16 reference), then quantized with llama.cpp tooling. **All five quantizations were made with the same importance matrix**, derived from project training conversations (the matrix file is included). The vision projector is kept at BF16 and is not quantized.
+
+## Responsible research and cultural heritage
+
+Cuneiform tablets represent irreplaceable records of ancient civilizations.
+
+TRACCERR's objective is to help preserve, study, and interpret these records while respecting the expertise of historians, archaeologists, linguists, and the institutions that maintain historical collections.
+
+AI-generated readings should be clearly identified as machine-generated research drafts. Researchers must independently verify interpretations before publishing historical conclusions.
+
+Licensing, attribution and acknowledgements for the training data are maintained on the dataset page: [TRACCERR/Sumtables-Cuneiform-Full-Fable5-Remaster](https://huggingface.co/datasets/TRACCERR/Sumtables-Cuneiform-Full-Fable5-Remaster).
+
+Users should review the relevant source terms before redistributing materials or derivative works.
+
+## The future of TRACCERR
+
+Sumerian cuneiform is only the beginning.
+
+Our broader goal is to develop increasingly capable AI systems that can assist with the interpretation of ancient languages and writing systems worldwide.
+
+Future research priorities include improving whole-tablet and photographic reading accuracy, reducing invented interpretations, strengthening literary translation, and expanding to additional forms of ancient writing. A pre-processor to identify symbols and shapes more accurately before reading is already in development.
+
+**Learn more:** [TRACCERR on Hugging Face](https://huggingface.co/TRACCERR)
+
+**GoFundMe:** [https://gofund.me/3cc4114e3](https://gofund.me/3cc4114e3)
+
+## Citation
+
+TRACCERR. (2026). *Qwen3-VL-8B-Instruct-Cuneiform-v4 (November 2026): A vision-language model adapted for Sumerian cuneiform reading and translation.* Hugging Face.
+
+Researchers should also cite the original [Qwen3-VL model](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct) and the [TRACCERR Sumtablets Full dataset](https://huggingface.co/datasets/TRACCERR/Sumtables-Cuneiform-Full-Fable5-Remaster).
+
+---
+
+**TRACCERR — Using artificial intelligence to help recover, understand, and preserve humanity's written history.**

@@ -1,0 +1,198 @@
+---
+license: agpl-3.0
+license_name: agpl-3.0
+license_link: LICENSE
+language:
+- en
+---
+🎭 NoPaywall_AI_Roleplay
+🖥️ A self-hosted Windows AI roleplay and image-generation stack. NoPaywall_AI_Roleplay brings together Ollama, SillyTavern, and ComfyUI so you can chat with character cards and generate images locally, without depending on a paid hosted roleplay service.
+
+The setup is designed with modest NVIDIA hardware in mind. The project has been used on an RTX 3070 Ti with 8 GB of VRAM; actual performance and the models you can run depend on your settings and available memory.
+🚀 Quick character setup: once SillyTavern, Ollama, and ComfyUI are installed and connected, getting a character chat ready is simple: install the Ult_generation extension, download that character's LoRA from Civitai, and import the character card from Chub.ai. Name the LoRA file to match the character card's name and place it in ComfyUI/models/loras/. Open the character's individual chat in SillyTavern — the extension will automatically find the matching LoRA for image generation. See the installation notes below for the exact filename rules.
+
+This repository contains custom integration code and setup notes. SillyTavern, Ollama, ComfyUI, model files, and third-party extensions/nodes remain separate projects and retain their own licenses.
+
+❤️ Support the project
+
+If you find this project useful, you can support its development:
+
+- ☕ [Support me on Boosty](https://boosty.to/wetlabac)
+- ❤️ [Support me on Tribute](https://web.tribute.tg/e/1Pz)
+
+✨ Features
+- Local text generation: run compatible language models through Ollama and connect them to SillyTavern.
+- Character roleplay: use SillyTavern character cards and chat features.
+- Local image generation: send workflows from the SillyTavern Ult_generation extension to ComfyUI.
+- Character-aware LoRA selection: in an individual character chat, Ult_generation looks for a LoRA whose filename matches the active character name. Ambiguous or missing matches stop generation rather than silently selecting the wrong file.
+- LoRA trigger lookup: the extension requests trigger metadata from the ComfyUI endpoint /ult_generation/lora_metadata. The companion metadata node can read embedded LoRA metadata and use a Civitai lookup (by file hash) when embedded trigger information is unavailable. Generation is cancelled if no reliable trigger is returned.
+- Image tag analysis: Import tags analyzes a reference image using the DeepGelbooru and WD14 taggers, then opens an editor so you can review the imported scene tags before adding them to the SillyTavern prompt.
+- Character appearance filtering: imported identity, franchise, artist, and appearance tags are filtered so the active character's LoRA remains responsible for the character's visual identity. Scene and composition tags are retained where possible.
+- Favorite prompt tags: save reusable tags and add selected favorites to an edited prompt. Favorites are stored in the browser's local storage; lace_stockings is the default favorite in a fresh installation.
+- Text-to-image prompt mode: create an image from a manually written scene prompt.
+- Variation mode: analyze a reference image and use its scene tags to generate a new image with the active character's LoRA.
+- Telegram control: the included Telegram bot and batch launch/stop scripts provide remote control of the local stack.
+
+
+## 🖼️ Screenshots
+
+### 🤖 Telegram bot
+![Telegram bot](./screenshots/bot.png)
+
+### 🧩 SillyTavern extension menu
+![SillyTavern extension menu](./screenshots/Buttons_and_fuctions.png)
+
+### ⚙️ Extension settings
+![Extension settings](./screenshots/Extension.png)
+
+### 📝 Prompt and tag editor
+![Prompt and tag editor](./screenshots/Promt_edit_window.png)
+
+🏗️ Architecture
+Telegram bot (optional control)
+          |
+          v
+SillyTavern <----> Ollama (local language model)
+     |
+     | Ult_generation extension
+     v
+  ComfyUI ------> Checkpoint + character LoRA
+     |
+     +----------> WD14 / DeepGelbooru tag analysis
+Typical local endpoints used by the setup:
+Component	Default address
+SillyTavern	http://127.0.0.1:8000
+Ollama	http://127.0.0.1:11434
+ComfyUI	http://127.0.0.1:8188
+
+
+Your ports may differ if you changed the application settings.
+🧰 Components and credits
+💻 Core applications
+- SillyTavern — frontend for character chats and model connections. Documentation. AGPL-3.0.
+- ComfyUI — node-based local image-generation interface. Portable Windows build. GPL-3.0.
+- Ollama — local model runner. MIT.
+🧠 Models referenced by this setup
+- Text generation: Ministral-3-8B-Nymphaea-RP by 0xA50C1A1 (Apache-2.0). You can use another Ollama-compatible model instead.
+- Image checkpoint: WAI-NSFW-Illustrious-17 by WAI0731. Check the model page for its current license and usage conditions.
+- WD14 tagger: wd-eva02-large-tagger-v3 (downloaded by the corresponding ComfyUI node).
+- DeepGelbooru: v2ray/deepgelbooru by v2ray (MIT).
+🔌 Custom extensions and ComfyUI nodes
+- Ult_generation — this repository's SillyTavern extension, based on Image-gen-kazuma by Arif-salah (MIT), with substantial modifications for the dual-tagger workflow, character LoRA selection, prompt handling, and ComfyUI API integration.
+- ComfyUI-WD-Timm-Tagger — bedovyy/ComfyUI-WD-Timm-Tagger (MIT).
+- comfyui-imgutils — xiaden/comfyui-imgutils (MIT).
+- LoRA metadata companion node — exposes the /ult_generation/lora_metadata endpoint used by Ult_generation to retrieve a trigger word. Install the companion node supplied with the project, if it is included in your checkout, into ComfyUI's custom_nodes directory and restart ComfyUI. The extension cannot perform this lookup if the endpoint is missing.
+Please retain the original licenses and attribution notices for all third-party components.
+🚀 Installation guide (Windows 10/11)
+📦 1. Install the prerequisites
+1. Install the current Node.js LTS release.
+2. Install Git for Windows.
+3. Install Ollama for Windows.
+4. Install ComfyUI or use its portable Windows build.
+5. Make sure your NVIDIA driver is up to date.
+An NVIDIA GPU is recommended for image generation. The project has been used on an RTX 3070 Ti with 8 GB VRAM, but generation speed and model compatibility vary.
+💬 2. Install SillyTavern
+Open Command Prompt or PowerShell and run:
+cd E:\AI
+git clone https://github.com/SillyTavern/SillyTavern -b release
+cd SillyTavern
+npm install
+Start SillyTavern using its Windows launcher or the start command supplied by your SillyTavern release. Open http://127.0.0.1:8000 in your browser.
+🦙 3. Install and start Ollama
+Install Ollama, then download a model. For example, if you want to use the roleplay model referenced above, follow its model page and Ollama's import/model instructions. The exact model tag depends on how you have added it to Ollama.
+
+Check that Ollama is running and that its local API responds at:
+http://127.0.0.1:11434
+In SillyTavern, create a connection profile using the Ollama API type, enter the Ollama address, select the model shown by your Ollama installation, and connect.
+🎨 4. Install ComfyUI custom nodes and models
+Install the following custom nodes using ComfyUI Manager where available, or follow the installation instructions in each upstream repository:
+- ComfyUI-WD-Timm-Tagger
+- comfyui-imgutils
+Restart ComfyUI after installing nodes. Confirm that the nodes used by the analysis workflow are available in ComfyUI.
+
+Place your image-generation checkpoint in:
+ComfyUI/models/checkpoints/
+Place character LoRA files in:
+ComfyUI/models/loras/
+For automatic character LoRA selection, the LoRA filename (without its extension) must match the corresponding SillyTavern character card name. The safest option is to use the exact same name:
+Character Name.png   (SillyTavern character card name)
+Character Name.safetensors
+How filename matching works: Ult_generation normalizes both names before comparing them: it ignores letter case and removes spaces and all characters other than Unicode letters and numbers. This means separators and punctuation do not need to match. For example, if the character card is named Miyabi Hoshimi, all of these LoRA filenames normalize to the same name:
+Miyabi Hoshimi.safetensors
+Miyabi_Hoshimi.safetensors
+Miyabi-Hoshimi.safetensors
+Miyabi (Hoshimi).safetensors
+Letters (including non-English letters) and numbers are used for matching. Common filename symbols such as spaces, _, -, ., (), [], {}, +, &, !, @, #, $, %, ,, and ; are allowed in Windows filenames and are ignored by the match logic. Windows does not allow < > : " / \ | ? * or control characters; a filename must not end with a space or period.
+
+The extension first looks for an exact normalized match; if none exists, it also accepts a filename whose normalized name starts with the character name. Keep the character name at the beginning of the LoRA filename and avoid extra LoRAs with the same normalized name or prefix. If more than one file matches, generation is stopped rather than choosing one at random.
+
+If your checkout contains the companion LoRA metadata node, copy its folder into:
+ComfyUI/custom_nodes/
+Restart ComfyUI after copying it. The node must register the /ult_generation/lora_metadata route. Without this endpoint, automatic trigger lookup in Ult_generation will fail.
+🧩 5. Install Ult_generation in SillyTavern
+Copy the Ult_generation extension folder from this repository into SillyTavern's third-party extensions directory:
+SillyTavern/data/<your-user-folder>/extensions/third-party/Ult_generation/
+The folder should contain the extension's index.js file. If your SillyTavern version uses a different extension installation layout, follow the current SillyTavern third-party extension documentation.
+
+Restart or reload SillyTavern. Open Extensions and find Ult_generation. In its settings:
+1. Set the ComfyUI Address (normally http://127.0.0.1:8188).
+2. Click Save.
+3. Select a checkpoint from the Checkpoint list.
+4. Open an individual character chat before using automatic character LoRA selection.
+🌐 6. Optional: local translation with Ollama
+SillyTavern's built-in Chat Translation extension offers third-party translation providers such as Google, but it does not directly select an Ollama model as its translator.
+
+An optional approach is to use a separate translation extension that can work with SillyTavern connection profiles, such as UwU Magic Translation. If installed and compatible with your SillyTavern version:
+1. Create and connect an Ollama connection profile in SillyTavern.
+2. In UwU Magic Translation, select that connection profile.
+3. Set the target language (for example, Russian).
+4. Choose the desired automatic translation mode.
+5. Disable automatic translation in the built-in Google translator to avoid translating the same message twice.
+This is an optional user-side configuration; the translation extension is not bundled with this repository. For example, the local profile can point to an Ollama model such as ministral-rp:latest, provided that exact model is installed on your machine.
+🎮 Using Ult_generation
+The extension adds a camera button near the SillyTavern message input. Its menu contains three actions:
+🔄 Variation
+1. Choose a reference image.
+2. The extension sends it to ComfyUI for analysis with DeepGelbooru and WD14.
+3. Imported tags are cleaned: duplicate tags, identity/franchise/artist tags, appearance tags, and common censor/blur/watermark artifacts are filtered.
+4. The extension finds the LoRA matching the active character and requests its trigger word.
+5. ComfyUI generates an image using the selected checkpoint, the character LoRA, its trigger word, and the extracted scene tags.
+6. The generated image is saved and inserted into the current SillyTavern chat.
+🏷️ Import tags
+1. Choose a reference image.
+2. Review the extracted scene tags in the editor.
+3. Remove or add tags as needed. You can also select saved favorite tags or add new favorites.
+4. Click Add to prompt to insert the tags into the SillyTavern message input. This action does not start image generation by itself.
+✍️ Create image (from text)
+1. Open the prompt editor.
+2. Enter a scene description (the current prompt field suggests English).
+3. Start generation. The extension uses the active character's matching LoRA and trigger metadata.
+⭐ Favorite tags
+Favorite tags are saved locally in the browser. Click a favorite tag to include or remove it from the current prompt. Use the adjacent remove control to delete a favorite, or enter a new tag and save it. A fresh setup starts with lace_stockings as its default favorite.
+⚠️ Important limitations
+- Automatic character LoRA selection is designed for individual character chats. Group chats are rejected by the current implementation.
+- The LoRA filename must match the active character name; ambiguous matches stop generation.
+- The metadata endpoint must be available and return a reliable trigger. If no trigger is found, generation is cancelled rather than proceeding with an unknown character trigger.
+- Tag category lookup uses the Danbooru API. If it is unavailable, the extension logs a warning and keeps unknown tags; local appearance and forbidden-tag filters still run.
+- Image generation requires ComfyUI to be running and the selected checkpoint, LoRA, and required custom nodes to be installed.
+🤖 Telegram bot and batch scripts
+The repository includes ai_bot.py, start_all.bat, start_bot.bat, start_bot.vbs, and stop_all.bat for launching and controlling the local stack. Configure the bot credentials and local application paths in the relevant files before use. Keep bot credentials private; never commit API tokens or secrets to Git.
+
+The bot and batch scripts are convenience tools, not required for SillyTavern, Ollama, or ComfyUI to run independently.
+🛠️ Troubleshooting
+Problem	What to check
+SillyTavern cannot connect to Ollama	Confirm Ollama is running and the URL is http://127.0.0.1:11434. Check the selected model name in Ollama.
+Ult_generation cannot reach ComfyUI	Confirm ComfyUI is running, check its port, and save the correct address in the extension settings.
+No checkpoint appears	Confirm the checkpoint is in ComfyUI/models/checkpoints/, then restart or refresh ComfyUI and reload the extension settings.
+No LoRA found	Confirm the file is in ComfyUI/models/loras/ and its name matches the active SillyTavern character.
+Multiple LoRAs match	Rename files so only one LoRA matches the active character name.
+Trigger lookup fails	Confirm the companion metadata node is installed, ComfyUI was restarted, and /ult_generation/lora_metadata is available.
+Image analysis fails	Confirm both tagger nodes are installed and visible in ComfyUI. Check the ComfyUI console for missing-node errors.
+Imported tags omit clothing or appearance	This is intentional in the current workflow: character appearance is delegated to the active character's LoRA. Add scene-specific details manually in the editor if needed.
+
+
+When reporting a problem, include the SillyTavern browser console output and the ComfyUI console error. Remove API keys, bot tokens, and other private information first.
+
+Your support helps keep the project maintained and available to the community. Thank you!
+License
+This repository includes an AGPL-3.0 license. Third-party applications, models, extensions, and custom nodes retain their own licenses; check their original project pages before use or redistribution.

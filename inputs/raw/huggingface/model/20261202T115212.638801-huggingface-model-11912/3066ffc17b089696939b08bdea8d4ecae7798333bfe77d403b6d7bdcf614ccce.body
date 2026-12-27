@@ -1,0 +1,39 @@
+---
+license: apache-2.0
+tags:
+- mlx
+- mixture-of-experts
+---
+# Inkling 2 Mini — mixed affine experts for MLX
+
+This experimental MLX checkpoint converts [Thinking Machines' Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini), snapshot `6e7c8248f75265bdd4fbab5273304243b5d8c2cb`, to a native MLX layout. All 48 expert projections are affine-quantized in a mix of 4-bit and 8-bit formats; non-expert tensors are also MLX-compatible and retain their existing BF16 or FP32 precision. It retains `inkling2_loop` and uses the existing native oMLX Inkling 2 implementation. See [INSTALL.md](INSTALL.md) for the pinned source route; a fresh installation and server setup have not been verified.
+
+## Representation
+
+All 48 routed-expert projections use MLX affine quantization, with different settings by physical layer:
+
+| Layers | Expert format |
+|---|---|
+| 0–5, 18–19 | 8-bit, group 64 |
+| 6–17 | 4-bit, group 128 |
+| 20–23 | 8-bit, group 32 |
+
+Non-expert tensors are stored in native MLX-compatible layouts at their existing BF16 or FP32 precision. The checkpoint is neither uniformly 8-bit nor full precision. The source expert weights use mixed NVFP4/MXFP8 quantization. Decoding source experts to FP32 and rounding to BF16 gives wider carriers but does not add information. Native layout conversion also rearranges and widens some other tensors; it does not preserve every source dtype or byte representation. [METHODS.md](METHODS.md) describes the scope.
+
+The 13 main shards and separate MTP file occupy 24,309,405,906 bytes, compared with 20,161,820,584 bytes for the source main and MTP weight files (+20.57%). Vision tensors and the MTP asset remain on disk.
+
+## Bounded observations
+
+The following compare this artifact with the source in the same native MLX runtime, not with the model provider's CUDA implementation. They are not general quality or performance guarantees.
+
+- On one machine, a repeated-token 2,048-token prompt, greedy 128-token cap, one warmup and three timed repetitions per run yielded roughly 43 decode tokens/s for both formats. The rate uses 127 decode forwards and a timer including the initial selection and host extraction. Observed prefill rates were about 2.2–2.8% higher for the converted format in the paired runs; decode was similar. Different routing/work prevents a controlled speedup claim. The affine representation provides a base for further MLX quantization and performance experiments.
+- On eight cached WikiText-2 test prefixes (8,192 target tokens), perplexity was 6.31557 for the source and 6.33031 for the conversion (+0.23346%). Training overlap and dataset licensing were not established; this is a small prose diagnostic, not a formal benchmark.
+- For 20 authored chat items, source format produced thinking on all 20 requests despite the requested no-thinking setting; this behavior was not changed. A **secondary post-hoc** final-answer diagnostic scored 12/16 for both, or 12/13 among completed objective outputs. Manual testing with the converted model resulted in successful reasoning, coding, and tool use. Formal tool-calling and coding benchmarks were not run.
+
+## Requirements and environment
+
+All development and evaluations used Apple silicon, MLX 0.32.4, oMLX 0.8.3 native Inkling 2 code and a pinned development revision of mlx-lm. The proposed installation uses the full pinned oMLX source; stock `mlx-lm` alone is not established as sufficient. The source-install recipe, processor and server path have not been freshly verified. Vision, MTP, long context, provider parity and fine-tuning were not validated. See [INSTALL.md](INSTALL.md) and [NOTICES.md](NOTICES.md).
+
+## Future work
+
+This conversion is intended as an experimental base for MLX fine-tuning and further quantization research. Training compatibility and outcomes have not yet been evaluated.

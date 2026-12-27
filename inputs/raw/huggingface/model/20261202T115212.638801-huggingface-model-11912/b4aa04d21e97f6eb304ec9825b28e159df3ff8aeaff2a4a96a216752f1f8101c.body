@@ -1,0 +1,95 @@
+---
+license: apache-2.0
+---
+# SenseNova-RoboRSI-27B GGUF
+
+GGUF quantization of [**SenseNova-RoboRSI-27B**](https://huggingface.co/sensenova/SenseNova-RoboRSI-27B).
+
+## Available files
+
+Choose one main weight file:
+
+| Weights | Download size | File |
+| --- | ---: | --- |
+| Q4_K_M | 16.74 GB | [SenseNova-RoboRSI-27B-Q4_K_M.gguf](./SenseNova-RoboRSI-27B-Q4_K_M.gguf) |
+| Q5_K_M | 19.33 GB | [SenseNova-RoboRSI-27B-Q5_K_M.gguf](./SenseNova-RoboRSI-27B-Q5_K_M.gguf) |
+| Q8_0 | 28.60 GB | [SenseNova-RoboRSI-27B-Q8_0.gguf](./SenseNova-RoboRSI-27B-Q8_0.gguf) |
+| BF16 (unquantized) | 53.81 GB | [SenseNova-RoboRSI-27B-BF16.gguf](./SenseNova-RoboRSI-27B-BF16.gguf) |
+
+For image input, pair any of these weights with the [F16 vision projector](./mmproj-SenseNova-RoboRSI-27B-F16.gguf) (0.93 GB).
+
+## Quickstart
+
+### 1. Install llama.cpp
+
+On a Linux machine with an NVIDIA GPU, install Git, CMake, a C++ compiler, and the CUDA Toolkit. Check that `nvidia-smi` detects the GPU and `nvcc --version` reports your CUDA compiler. Then build the server from [llama.cpp release b12767](https://github.com/ggml-org/llama.cpp/releases/tag/b12767):
+
+```bash
+git clone --depth 1 --branch b12767 https://github.com/ggml-org/llama.cpp.git
+cmake -S llama.cpp -B llama.cpp/build -DGGML_CUDA=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build llama.cpp/build --config Release --target llama-server -j 4
+export LLAMA_SERVER="$PWD/llama.cpp/build/bin/llama-server"
+"$LLAMA_SERVER" --list-devices
+```
+
+### 2. Download the model
+
+Download one main weight file and the matching vision projector. You can also download both from **Files and versions**.
+
+```bash
+python3 -m pip install -U huggingface_hub
+export REPO_ID="sensenova/SenseNova-RoboRSI-27B-GGUF"
+export MODEL_DIR="$PWD/roborsi-27b-gguf"
+export VARIANT=Q4_K_M  # Choose Q4_K_M, Q5_K_M, Q8_0, or BF16
+export MODEL_FILE="SenseNova-RoboRSI-27B-${VARIANT}.gguf"
+
+hf download "$REPO_ID" \
+  "$MODEL_FILE" \
+  mmproj-SenseNova-RoboRSI-27B-F16.gguf \
+  --local-dir "$MODEL_DIR"
+```
+
+### 3. Start the service
+
+Run the following in the same terminal. This example serves one request at a time with a 32K context window. Increase `--ctx-size` if your workload needs longer inputs and your GPU has enough free memory for the cache.
+
+```bash
+"$LLAMA_SERVER" \
+  --model "$MODEL_DIR/$MODEL_FILE" \
+  --mmproj "$MODEL_DIR/mmproj-SenseNova-RoboRSI-27B-F16.gguf" \
+  --alias sensenova-roborsi-27b \
+  --gpu-layers 99 --split-mode layer --flash-attn on \
+  --ctx-size 32768 --parallel 1 --reasoning off \
+  --host 127.0.0.1 --port 8000
+```
+
+### 4. Check the endpoint
+
+Open a second terminal. Once the weights are loaded, the health check should return HTTP 200 and the model list should include `sensenova-roborsi-27b`.
+
+```bash
+curl -fsS http://localhost:8000/health
+curl -fsS http://localhost:8000/v1/models
+```
+
+To test vision, save a camera frame showing a mug and a coaster as `scene.jpg`, then run the example from the same directory. It asks the model to plan the placement and explain how to check that the mug is stable before release.
+
+```python
+import base64
+from pathlib import Path
+
+from openai import OpenAI  # Install with: python3 -m pip install openai
+
+client = OpenAI(base_url="http://localhost:8000/v1", api_key="local")
+image = base64.b64encode(Path("scene.jpg").read_bytes()).decode("ascii")
+reply = client.chat.completions.create(
+    model="sensenova-roborsi-27b",
+    messages=[{"role": "user", "content": [
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image}"}},
+        {"type": "text", "text": "A robot needs to place a mug on a coaster. Give a short plan and explain how to verify that the mug is stable before releasing it."},
+    ]}],
+    temperature=1.0,
+    max_tokens=8192,
+)
+print(reply.choices[0].message.content)
+```

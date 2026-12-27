@@ -1,0 +1,59 @@
+---
+license: apache-2.0
+base_model: Qwen/Qwen3.5-0.8B
+base_model_relation: quantized
+tags:
+  - qwen3.5
+  - text-encoder
+  - int8
+  - convrot
+  - comfyui
+  - moss-image
+---
+
+# Qwen3.5-0.8B INT8 ConvRot (ComfyUI)
+
+An INT8 ConvRot quantization of [Qwen/Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) for loading as a text encoder in ComfyUI. I made it for the 0.8B adapter of [MOSS-Image Smaller Encoder](https://github.com/bakapotatolord/moss-image-smaller-encoder), because INT8 ConvRot versions were already available for 2B and 4B but not for 0.8B.
+
+| File | Size | SHA-256 |
+| --- | ---: | --- |
+| `qwen3.5_0.8b_int8_convrot.safetensors` | 1.11 GiB | `7ec86502613a751ae59419c63a2dbd47880a52fb9a297639cab9d26e278d1eb2` |
+
+The BF16 source is 1.63 GiB, so this saves about 0.5 GiB.
+
+## Use with MOSS-Image
+
+1. Put `qwen3.5_0.8b_int8_convrot.safetensors` in `ComfyUI/models/text_encoders/`.
+2. Install the [MOSS Smaller Encoder Adapter node](https://github.com/bakapotatolord/moss-image-smaller-encoder) and download the 0.8B adapter, [`moss_qwen35_08b_to_9b_1600_train.safetensors`](https://github.com/bakapotatolord/moss-image-smaller-encoder/releases/download/adapter-1600-train/moss_qwen35_08b_to_9b_1600_train.safetensors), into `ComfyUI/models/moss_encoder_adapters/`.
+3. In **Load CLIP**, select this file and set **type** to **moss_image**.
+4. Connect it to **MOSS Smaller Encoder Adapter**, select the 0.8B adapter, then use the normal **CLIP Text Encode** node.
+
+This combination has been run successfully in ComfyUI with MOSS-Image. The 0.8B adapter reconstructs the original 9B encoder's features less closely than the 4B adapter, so expect larger differences from the original encoder. Image quality has not been benchmarked.
+
+Your ComfyUI installation must support Qwen3.5 text encoders and the INT8 ConvRot (`int8_tensorwise` with ConvRot) quantization format.
+
+## What is quantized
+
+The layout follows the community [`qwen3.5_2b_int8_convrot`](https://huggingface.co/Winnougan/Qwen-3.5-INT8-Convrot-Comfy) checkpoint:
+
+| Tensors | Format |
+| --- | --- |
+| Language-model projections in layers 1–23: `self_attn.q/k/v/o_proj`, `linear_attn.in_proj_qkv`, `in_proj_z`, `out_proj`, `mlp.gate/up/down_proj` | INT8 ConvRot |
+| Vision-block projections in blocks 1–11: `attn.qkv`, `attn.proj`, `mlp.linear_fc1/fc2` | INT8 ConvRot |
+| Token embeddings, language layer 0, vision block 0 | BF16 (unchanged) |
+| Norms, `linear_attn.in_proj_a/b`, `conv1d`, `A_log`, `dt_bias`, vision merger, patch and position embeddings, `mtp.*` | Unchanged |
+
+- **Format:** INT8 weights with per-row FP32 scales, after a block Hadamard rotation of group size 256. Each quantized layer has a `comfy_quant` marker: `{"format": "int8_tensorwise", "convrot": true, "convrot_groupsize": 256}`.
+- **Counts:** 188 weights quantized; 300 tensors copied bit-exactly from the source.
+- **Weight reconstruction:** every quantized weight was dequantized and compared with BF16. Relative L2 error averages 0.82%, with a maximum of 0.93% (`layers.23.mlp.down_proj`).
+
+These are weight-level measurements, not language-model benchmarks.
+
+## Source
+
+- Base model: [Qwen/Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B), `model.safetensors-00001-of-00001.safetensors`, SHA-256 `04b1c301231dd422b8860db31311ab2721511346a32cb1e079c4c4e5f1fe4696`.
+- Converted with PotatoForge's streaming `int8_convrot` quantizer on CUDA.
+
+## License
+
+Released under Apache 2.0, the license of the Qwen3.5-0.8B base model; see the included `LICENSE` file from Qwen. All model weights originate from Qwen; this repository only changes their storage format.

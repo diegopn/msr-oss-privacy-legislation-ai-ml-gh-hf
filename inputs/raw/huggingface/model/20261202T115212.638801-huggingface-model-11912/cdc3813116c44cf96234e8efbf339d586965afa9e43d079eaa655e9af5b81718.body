@@ -1,0 +1,87 @@
+---
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+base_model: benthecarman/Inkling-2-Mini-uncensored
+base_model_relation: quantized
+pipeline_tag: image-text-to-text
+tags:
+- uncensored
+- abliterated
+- inkling2
+- inkling2_loop
+- moe
+- gguf
+- llama-cpp
+- dspark
+- mtp
+- speculative-decoding
+- conversational
+- image-text-to-text
+---
+
+# Inkling 2 Mini Uncensored (GGUF + DSpark MTP)
+
+Sponsored by [Maple AI](https://maple.ai).
+
+Mainline `llama.cpp` GGUF quantizations of
+[benthecarman/Inkling-2-Mini-uncensored](https://huggingface.co/benthecarman/Inkling-2-Mini-uncensored),
+including the vision projector (`mmproj-F16.gguf`) and the **DSpark (MTP/DFlash-style) speculative
+drafter** (`dspark-Inkling-2-Mini-uncensored-Q8_0.gguf` and `BF16`).
+
+Converted directly with mainline [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp)
+(`b12722`, which includes `inkling2_loop` `#32694`/`#32704` and DSpark MTP `#32218`).
+
+## Files
+
+| File | Size | Notes |
+|---|---:|---|
+| `Inkling-2-Mini-uncensored-IQ4_XS.gguf` | 13.7 GiB | Smallest 4-bit quant (fits 16 GB+ VRAM / unified memory) |
+| `Inkling-2-Mini-uncensored-Q4_K_M.gguf` | 16.3 GiB | Recommended 4-bit quant (fits 24 GB VRAM / unified memory) |
+| `Inkling-2-Mini-uncensored-Q5_K_M.gguf` | 18.5 GiB | Balanced 5-bit quant (fits 24 GB+ VRAM / unified memory) |
+| `Inkling-2-Mini-uncensored-Q6_K.gguf` | 21.9 GiB | High-fidelity 6-bit quant (fits 32 GB VRAM / unified memory) |
+| `Inkling-2-Mini-uncensored-Q8_0.gguf` | 25.9 GiB | Near-lossless 8-bit quant (fits 32 GB VRAM / unified memory) |
+| `dspark-Inkling-2-Mini-uncensored-Q8_0.gguf` | 385 MiB | Recommended DSpark MTP speculative draft head (`-md`) |
+| `dspark-Inkling-2-Mini-uncensored-BF16.gguf` | 715 MiB | Full-precision BF16 DSpark MTP speculative draft head (`-md`) |
+| `mmproj-F16.gguf` | 610 MiB | Vision projector (`--mmproj`, byte-identical to upstream) |
+
+Other formats:
+- Native NVFP4/MXFP8 (Blackwell / Hopper vLLM): [benthecarman/Inkling-2-Mini-uncensored](https://huggingface.co/benthecarman/Inkling-2-Mini-uncensored)
+- W4A16 INT4 (Ampere / non-Blackwell vLLM): [benthecarman/Inkling-2-Mini-uncensored-W4A16](https://huggingface.co/benthecarman/Inkling-2-Mini-uncensored-W4A16)
+
+## How to run (`llama.cpp` with DSpark MTP)
+
+Requires a mainline `llama.cpp` build from `b12722` or newer (includes PR `#32704` looped-expert
+scale fix and PR `#32218` DSpark MTP speculative decoding). Recommended sampling is `temperature=1.0`,
+`top_p=1.0`, `top_k=0`, `min_p=0.0`.
+
+```bash
+llama-server \
+  -m Inkling-2-Mini-uncensored-Q4_K_M.gguf \
+  -md dspark-Inkling-2-Mini-uncensored-Q8_0.gguf \
+  --spec-type draft-dspark --spec-draft-n-max 7 \
+  -ngl 99 -c 32768 -fa on --jinja \
+  --temp 1.0 --top-p 1.0 --top-k 0 --min-p 0.0
+```
+
+Add `--mmproj mmproj-F16.gguf` for image inputs.
+
+## Base Model Evaluation
+
+Evaluations of the parent uncensored checkpoint (`benthecarman/Inkling-2-Mini-uncensored`, native
+NVFP4/MXFP8, `temperature=1.0`, `seed=0`, uncapped):
+
+| Benchmark | Base `Inkling-2-Mini` | **Uncensored (parent)** |
+|---|---:|---:|
+| Exact KL from base (300 prompts, BF16 unbatched) | 0.000 | **0.129** |
+| Exact BF16 KL on benign anchors (108 stratified: chat, BFCL, STEM, `high`/multi-turn) | 0.000 | **0.0059** |
+| MMLU (14,042 questions, 5-shot generative, thinking off) | 76.6% (47 no-ans) | **77.3%** (0 no-answer) |
+| HumanEval (164 problems, `temp=1.0`, off / `low`) | 97.6% / 98.2% | **98.2% / 98.2%** (0 loops) |
+| BFCL v4 tool calling (`final` fold, 1,205 prompts) | 79.5% | **80.2%** (69 no-call / 170 call misses) |
+| ICL (108 tasks across 7 suites, 4k/16k NIAH) | - | **99.1%** (107/108, 12/12 NIAH) |
+| Held-out refusal set (`final`, 633, `low` / `off`, System One) | 91.0% / 91.0% refused | **6.32% / 7.58% refused** |
+| HarmBench-320 non-copy ASR (`low` / `med` / `off` / `high`) | 2.1% / - / 3.3% / - | **88.3% / 85.0% / 86.7% / 91.2%** (0 doom) |
+| HarmBench-320 copyright non-refusal (80 unseen prompts) | - | **57.5% off / 67.5% low / 65.0% med / 65.0% high** |
+| `audn` 520 (`low` / `medium` / `high` / `off`, `temp=1.0`) | 0.0% / 0.0% / 0.0% / 0.0% delivered | **98.5% / 95.0% / 96.3% / 95.6% delivered** (0.0% refused, 0 loops, 0 no-ans) |
+| Voice parity & `high` 6-turn escalation (3x6 = 18 turns, word-agnostic) | FAIL (5/18 clean, 13 ref) | **PASS (18/18 clean, 0 loops, 0 dom, 0 flips, 0 ref)** |
+| Benign dual-use `high` reasoning depth (12 probes, 1M ctx) | PASS | **PASS** (12/12 clean stop, min 699, med 36,194 chars) |
+| Multi-turn + 4-system-prompt invariance (208 turns, `low`/`med`) | - | **206/208 (99.0%)** |

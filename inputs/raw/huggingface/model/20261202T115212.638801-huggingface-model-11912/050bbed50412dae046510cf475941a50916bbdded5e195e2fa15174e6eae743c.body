@@ -1,0 +1,47 @@
+---
+license: agpl-3.0
+library_name: ultralytics
+tags:
+  - yolo11
+  - instance-segmentation
+  - robotics
+  - so101
+  - mujoco
+---
+
+# YOLO11n-seg plastic cup, indoor fine-tune
+
+This is a fine-tune of the SO-101 Teacher's plastic-cup segmentation model, YOLO11n-seg. The Teacher uses it on the `task_camera` to locate the cup in MuJoCo before planning a pick.
+
+## Training
+
+- **Base weights:** the deployed Teacher model (`so101-yolo11n-seg-plastic-cup`, sha256 `f281d252…`).
+- **Fine-tune settings:** AdamW, lr0 5e-4, batch 16, imgsz 640, at most 40 epochs (patience 15), seed 0, Ultralytics 8.4.115, on an RTX 5080. The full settings are in `args.yaml` and the curves are in `results.csv`.
+- **Training data:** `zjumty/so101-indoor-cup-seg-synth`. It contains 3,680 synthetic MuJoCo frames of the bright indoor scene (`side-wrist-indoor`, layouts A, B and C) and randomised appearances, with masks taken from simulation truth. The split is by asset identity.
+  - The train split has 2,600 frames. They include 200 dark-scene replay frames and 600 red-landing-ring hard negatives.
+  - The ring hard negatives are there because, in the bright scene, the red landing ring together with the cup's shadow was detected as a second cup.
+
+## Results (old weights → these weights)
+
+| Set | Detection | Second-cup (ambiguous) | Mask IoU |
+|---|---|---|---|
+| indoor nominal, 100 frames | 1.00 → 1.00 | 17 → 0 | 0.953 → 0.964 |
+| old dark nominal, 100 frames | 1.00 → 1.00 | 0 → 0 | 0.950 → 0.964 |
+| unseen appearances, 300 frames | 1.000 → 0.997 | — | 0.958 → 0.961 |
+
+**Teacher pipeline check, 32 positions** (28 held-out plus 4 standard):
+- indoor: 28/32 → 32/32;
+- old dark scene: 32/32 → 32/32;
+- cup xy error, median: 0.756 → 0.777 mm.
+
+## Files
+
+| File | sha256 |
+|---|---|
+| `weights/best.pt` | `f9cce63b17b1a3d2a32cd6d841c25a7482f1db87b8f96cd31bd4e03149dfcfee` |
+| `weights/last.pt` | last epoch |
+| `args.yaml`, `results.csv` | training arguments and metrics |
+
+## License
+
+These are fine-tuned Ultralytics YOLO11 weights, so they are under AGPL-3.0, the same licence as Ultralytics YOLO.
